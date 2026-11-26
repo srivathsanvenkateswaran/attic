@@ -27,6 +27,9 @@ log.workspace = true
 env_logger.workspace = true
 anyhow.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [[bin]]
 name = "attic"
 path = "src/main.rs"

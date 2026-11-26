@@ -8,6 +8,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+pub use attic_core::backup::Interests;
+
 use crate::Result;
 use crate::Store;
 
@@ -118,31 +120,6 @@ impl TransitionSetting {
             mode: TransitionMode::Off,
             seconds: DEFAULT_CROSSFADE_SECONDS,
         }
-    }
-}
-
-/// Moods, genres and languages picked for mood mixes. `updated_at` is 0 until the first save.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Interests {
-    /// Mood ids, in the order picked.
-    pub moods: Vec<String>,
-    /// Genre keys.
-    pub genres: Vec<String>,
-    /// Language codes.
-    pub languages: Vec<String>,
-    /// Milliseconds since the epoch when the picks were last saved.
-    pub updated_at: i64,
-}
-
-impl Interests {
-    /// True when no picks have been made.
-    pub fn is_empty(&self) -> bool {
-        self.moods.is_empty() && self.genres.is_empty() && self.languages.is_empty()
-    }
-
-    /// True when a restore may still fill these in: never saved, and no picks.
-    pub fn is_unset(&self) -> bool {
-        self.updated_at == 0 && self.is_empty()
     }
 }
 
