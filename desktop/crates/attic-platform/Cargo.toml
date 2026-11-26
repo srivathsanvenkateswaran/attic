@@ -16,6 +16,10 @@ thiserror.workspace = true
 log.workspace = true
 image.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# MPRIS over zbus: pure Rust, so no libdbus headers are needed to build the media controls.
+souvlaki = { workspace = true, features = ["use_zbus"] }
+
 [dev-dependencies]
 eframe.workspace = true
 egui.workspace = true

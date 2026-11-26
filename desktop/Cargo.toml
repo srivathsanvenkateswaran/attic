@@ -47,7 +47,9 @@ ort = { version = "=2.0.0-rc.15", features = ["download-binaries"] }
 eframe = { version = "0.37", features = ["wgpu", "persistence"] }
 egui = "0.37"
 egui_extras = { version = "0.37", features = ["image"] }
-souvlaki = "0.9"
+# Linux selects use_zbus in attic-platform's target-specific dependency so MPRIS needs no libdbus.
+# The default use_dbus feature is off everywhere; souvlaki's macOS and Windows backends have no features.
+souvlaki = { version = "0.9", default-features = false }
 tray-icon = "0.27"
 muda = "0.22"
 rfd = "0.18"

@@ -1,0 +1,75 @@
+#!/bin/bash
+# Builds Attic for Linux and assembles dist/Attic.AppDir, ready for appimagetool.
+# Usage: desktop/scripts/bundle-linux.sh [debug|release]   (default: release)
+# ATTIC_TARGET chooses the Cargo target folder; APPIMAGETOOL can name a tool outside PATH.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+export CARGO_TARGET_DIR="${ATTIC_TARGET:-$HOME/.cache/attic-desktop-target}"
+export CARGO_TERM_COLOR=never
+
+mode="${1:-release}"
+case "$mode" in
+  debug|release) ;;
+  *) echo "usage: $0 [debug|release]" >&2; exit 2 ;;
+esac
+profile_flag=()
+[ "$mode" = release ] && profile_flag=(--release)
+
+version=$(awk '/^\[workspace.package\]/{inside=1; next} /^\[/{inside=0} inside && /^version[[:space:]]*=/{split($0, parts, "\""); print parts[2]; exit}' Cargo.toml)
+if [ -z "$version" ]; then
+  echo "could not read the workspace version from Cargo.toml" >&2
+  exit 1
+fi
+
+echo "+ cargo build -p attic-app ${profile_flag[*]}"
+cargo build -p attic-app "${profile_flag[@]}"
+
+binary="$CARGO_TARGET_DIR/$mode/attic"
+if [ ! -f "$binary" ]; then
+  echo "missing binary: $binary" >&2
+  exit 1
+fi
+
+appdir=dist/Attic.AppDir
+rm -rf "$appdir"
+mkdir -p "$appdir/usr/bin" \
+  "$appdir/usr/share/applications" \
+  "$appdir/usr/share/metainfo" \
+  "$appdir/usr/share/attic/assets" \
+  "$appdir/usr/share/doc/attic" \
+  "$appdir/usr/share/icons/hicolor"
+
+cp "$binary" "$appdir/usr/bin/attic"
+cp ../app/src/main/assets/discogs-effnet-bsdynamic-1.onnx "$appdir/usr/share/attic/assets/"
+cp ../app/src/main/assets/discogs-effnet-bsdynamic-1.json "$appdir/usr/share/attic/assets/"
+cp -R ../app/src/main/assets/moods "$appdir/usr/share/attic/assets/moods"
+cp packaging/linux/attic.desktop "$appdir/usr/share/applications/attic.desktop"
+cp packaging/linux/app.attic.desktop.metainfo.xml "$appdir/usr/share/metainfo/"
+cp -R packaging/linux/icons/hicolor/. "$appdir/usr/share/icons/hicolor/"
+cp ../../LICENSE "$appdir/usr/share/doc/attic/LICENSE"
+cp ../../third_party/*.txt "$appdir/usr/share/doc/attic/"
+
+# AppRun keeps the analysis models next to the bundled binary until attic-analysis knows the
+# installed Linux path. The installed .desktop file keeps Exec=attic %F.
+cat > "$appdir/AppRun" <<'APP_RUN'
+#!/bin/sh
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export ATTIC_ASSETS="$here/usr/share/attic/assets"
+exec "$here/usr/bin/attic" "$@"
+APP_RUN
+chmod +x "$appdir/AppRun"
+sed 's|^Exec=.*|Exec=AppRun %F|' packaging/linux/attic.desktop > "$appdir/attic.desktop"
+cp packaging/linux/icons/hicolor/512x512/apps/attic.png "$appdir/attic.png"
+ln -sf usr/share/icons/hicolor/512x512/apps/attic.png "$appdir/.DirIcon"
+
+tool="${APPIMAGETOOL:-appimagetool}"
+if command -v "$tool" >/dev/null 2>&1; then
+  image="dist/Attic-$version-$(uname -m).AppImage"
+  echo "+ $tool $appdir $image"
+  ARCH="$(uname -m)" "$tool" "$appdir" "$image"
+  echo "Built $image"
+else
+  echo "appimagetool is not on PATH; the AppDir is ready at $appdir"
+fi
+echo "Built $appdir ($version)"

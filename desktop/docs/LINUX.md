@@ -1,0 +1,110 @@
+# Attic on Linux
+
+The Linux port is assembled on macOS from the same workspace as the macOS app. It has not been run on Linux yet, so the package lists below are the ones to verify on a real machine. The macOS merge gate stays green with the Linux dependency choices.
+
+## Cargo features
+
+| Crate | Choice | Effect on Linux |
+| --- | --- | --- |
+| `souvlaki` 0.9 | `default-features = false` in `desktop/Cargo.toml`, `use_zbus` in `desktop/crates/attic-platform/Cargo.toml` under `cfg(target_os = "linux")` | MPRIS runs on zbus, written in pure Rust. The `dbus` and `dbus-crossroads` crates, which need libdbus headers, are not built. The default features are off on macOS too, but souvlaki's macOS backend has no features, so that build is unchanged. |
+| `rfd` 0.18 | left at its defaults, `xdg-portal` and `wayland` | File dialogs go through the XDG Desktop Portal, not GTK. This version of `rfd` does not use `ashpd`; it declares the portal D-Bus calls itself, loads libdbus at runtime and falls back to Zenity. A GTK build dependency is avoided, but a portal backend and Zenity are still needed at runtime. |
+| `tray-icon` 0.27 | left at its default, `libappindicator` | The tray needs GTK 3 development files at build time and either `libayatana-appindicator3.so.1` or `libappindicator3.so.1` at runtime. Its `libappindicator` feature turns on `muda/gtk3`, so the native menus need GTK as well. The alternative `ksni` backend removes GTK, but it delivers tray click events and would change the click behaviour this app relies on, so it was not chosen. |
+| `eframe` 0.37, `winit` 0.30 | defaults: `wgpu`, `x11`, `wayland` | winit loads X11 and Wayland libraries at runtime. wgpu needs a Vulkan loader and driver, or Mesa. Checking `attic-platform` on its own makes `rfd` ask pkg-config for `wayland-client`; a full app build also enables winit's `wayland-dlopen` and skips that probe. |
+| `cpal` 0.18 | default ALSA backend | `alsa-sys` asks pkg-config for ALSA at build time. On a PipeWire system, install `pipewire-alsa` so ALSA applications have a device. |
+| `rusqlite` (bundled), the Opus build | build tools | Bundled SQLite and libopus compile C and need a compiler, `cmake` and `pkg-config`. |
+
+## Build packages
+
+Ubuntu 24.04:
+
+```sh
+sudo apt update
+sudo apt install build-essential cmake pkg-config \
+  libgtk-3-dev libayatana-appindicator3-dev \
+  libasound2-dev libwayland-dev
+```
+
+Fedora 40:
+
+```sh
+sudo dnf install gcc gcc-c++ cmake pkgconf-pkg-config \
+  gtk3-devel libayatana-appindicator-gtk3-devel \
+  alsa-lib-devel wayland-devel
+```
+
+## Runtime packages
+
+Ubuntu 24.04:
+
+```sh
+sudo apt install libgtk-3-0t64 libayatana-appindicator3-1 \
+  libasound2t64 libx11-6 libxcursor1 libxi6 libxrandr2 \
+  libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 \
+  libdbus-1-3 libvulkan1 zenity \
+  xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-gnome
+```
+
+Fedora 40:
+
+```sh
+sudo dnf install gtk3 libayatana-appindicator-gtk3 alsa-lib \
+  libX11 libXcursor libXi libXrandr libxkbcommon libxkbcommon-x11 \
+  wayland-libs-client dbus-libs vulkan-loader zenity \
+  xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-gnome
+```
+
+KDE systems can use `xdg-desktop-portal-kde` instead of the GNOME portal backend. PipeWire users should add `pipewire-alsa` (Fedora: `pipewire-alsa`) for audio. A software Vulkan driver such as `mesa-vulkan-drivers` is enough when there is no GPU.
+
+## X11 and Wayland
+
+winit picks Wayland when `WAYLAND_DISPLAY` is set and X11 otherwise. Starting Attic with `WAYLAND_DISPLAY` unset forces X11. Both backends get a system title bar, keep the rail's mark as the button that opens the application menu, and use MPRIS over D-Bus for media keys and the system Now Playing panel.
+
+The tray is the part that depends on the desktop. On KDE Plasma the Status Notifier Item is built in. On GNOME the shell needs the AppIndicator / KStatusNotifierItem extension (`gnome-shell-extension-appindicator`, or the same extension from GNOME Extensions); without it the tray icon does not appear. Other Wayland compositors need a panel with Status Notifier Item support, such as a recent Waybar. On X11 a classic system tray works with the same AppIndicator library.
+
+Dialogs work on both display servers through the portal. The wlroots portal backend does not implement the file chooser interface that `rfd` uses, so a GNOME, KDE or GTK portal backend has to be present. Zenity shows message dialogs and covers file dialogs when the portal is unavailable.
+
+## Build and bundle
+
+From the repository root:
+
+```sh
+desktop/scripts/bundle-linux.sh release
+```
+
+The script builds `attic-app`, fills `desktop/dist/Attic.AppDir` with `usr/bin/attic`, the analysis models and mood files in `usr/share/attic/assets`, the desktop file, the hicolor icons, the metainfo and the licences, and writes `AppRun`. When `appimagetool` is on PATH it also writes `desktop/dist/Attic-<version>-<arch>.AppImage`; `APPIMAGETOOL=/path/to/appimagetool` works too. `ATTIC_TARGET` selects the Cargo target folder, as it does for the macOS bundle script.
+
+`AppRun` sets `ATTIC_ASSETS` to `usr/share/attic/assets` inside the AppDir. `desktop/crates/attic-analysis/src/effnet.rs` currently looks at `ATTIC_ASSETS` and then at `<exe>/../Resources/assets`; the installed Linux path `<exe>/../share/attic/assets` still needs to be added there, after which the explicit environment variable is no longer needed.
+
+## Debian package
+
+`cargo-deb` is not a workspace dependency. Install it outside the workspace and add metadata to `desktop/crates/attic-app/Cargo.toml`:
+
+```toml
+[package.metadata.deb]
+maintainer = "Srivathsan V <srivathsan.v@silq.net>"
+copyright = "2026 Srivathsan V"
+license-file = ["../../../LICENSE", "4"]
+extended-description = "Attic plays the music files on your computer: no account, no streaming, no ads."
+section = "sound"
+priority = "optional"
+depends = "$auto, libgtk-3-0t64, libayatana-appindicator3-1, libasound2t64, libdbus-1-3, xdg-desktop-portal, zenity"
+assets = [
+  ["../../target/release/attic", "usr/bin/attic", "755"],
+  ["../../packaging/linux/attic.desktop", "usr/share/applications/attic.desktop", "644"],
+  ["../../packaging/linux/app.attic.desktop.metainfo.xml", "usr/share/metainfo/app.attic.desktop.metainfo.xml", "644"],
+  ["../../packaging/linux/icons/hicolor/48x48/apps/attic.png", "usr/share/icons/hicolor/48x48/apps/attic.png", "644"],
+  ["../../packaging/linux/icons/hicolor/64x64/apps/attic.png", "usr/share/icons/hicolor/64x64/apps/attic.png", "644"],
+  ["../../packaging/linux/icons/hicolor/128x128/apps/attic.png", "usr/share/icons/hicolor/128x128/apps/attic.png", "644"],
+  ["../../packaging/linux/icons/hicolor/256x256/apps/attic.png", "usr/share/icons/hicolor/256x256/apps/attic.png", "644"],
+  ["../../packaging/linux/icons/hicolor/512x512/apps/attic.png", "usr/share/icons/hicolor/512x512/apps/attic.png", "644"],
+  ["../../../app/src/main/assets/discogs-effnet-bsdynamic-1.onnx", "usr/share/attic/assets/discogs-effnet-bsdynamic-1.onnx", "644"],
+  ["../../../app/src/main/assets/discogs-effnet-bsdynamic-1.json", "usr/share/attic/assets/discogs-effnet-bsdynamic-1.json", "644"],
+  ["../../../app/src/main/assets/moods", "usr/share/attic/assets/moods", "644"],
+]
+```
+
+The asset paths are relative to `desktop/crates/attic-app` and assume Cargo's normal workspace target folder, `desktop/target`. Run `cargo deb -p attic-app` from `desktop/` on the Linux machine. The `depends` line uses Ubuntu 24.04 package names; change those names for Fedora or another distribution.
+
+## What has not been verified here
+
+`rustup target add x86_64-unknown-linux-gnu` succeeded. `cargo check -p attic-platform --target x86_64-unknown-linux-gnu` stopped in `wayland-sys` because pkg-config refuses to probe a foreign target without a sysroot. With `PKG_CONFIG_ALLOW_CROSS=1` the next stop was `gdk-sys`, which needs `gdk-3.0` from GTK 3. No system packages were installed on the Mac and the cross-build target folder was removed. A Linux machine still has to run the full workspace build, the AppDir script, the AppImage and the .deb, and check tray visibility, dialogs, media keys and audio on X11 and Wayland.
