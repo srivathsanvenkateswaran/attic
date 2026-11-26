@@ -126,12 +126,183 @@ pub const CONTEXT_START_LISTENING: &str = "Start listening";
 pub const CONTEXT_YOUR_LIBRARY: &str = "Your library";
 pub const CONTEXT_YOUR_TOP_SONGS: &str = "Your top songs";
 pub const CREATE: &str = "Create";
-pub const DESKTOP_ADD_MUSIC_FOLDER: &str = "Add music folder";
+pub const DESKTOP_ABOUT_DESCRIPTION: &str =
+    "Attic plays your own music files, from any folder. It has no account and no streaming.";
+pub const DESKTOP_ABOUT_LICENCE: &str = "Free software under the GNU General Public License v3.0.";
+pub const DESKTOP_ABOUT_PRIVACY: &str = "Privacy policy";
+pub const DESKTOP_ABOUT_SOURCE: &str = "Source code";
+pub const DESKTOP_ABOUT_TITLE: &str = "About Attic";
+pub const DESKTOP_ABOUT_VERSION: &str = "Version %1$s";
+pub const DESKTOP_ABOUT_WEBSITE: &str = "Website";
+pub const DESKTOP_ANALYSIS_COUNT: &str = "%1$s of %2$s songs";
+pub const DESKTOP_ANALYSIS_PAUSED_TITLE: &str = "Song analysis paused";
+pub const DESKTOP_ANALYSIS_RESUME: &str = "Resume";
+pub const DESKTOP_ANALYSIS_WAITING: &str = "Continues when this computer is plugged in.";
+pub const DESKTOP_BACKUP_FILE_TYPE: &str = "Attic backup";
+pub const DESKTOP_COLLECTION_GONE_BODY: &str = "It may have been removed from this computer.";
+pub const DESKTOP_DROP_AUDIO_TITLE: &str = "Drop to play";
+pub const DESKTOP_DROP_FOLDER_BODY: &str = "Attic will scan %1$s and the folders inside it.";
+pub const DESKTOP_DROP_FOLDERS_TITLE: &str = "Drop to add to your library";
+pub const DESKTOP_DROP_MIXED_BODY: &str = "Folders join your library. Audio files play now.";
+pub const DESKTOP_DROP_MIXED_TITLE: &str = "Drop to add and play";
+pub const DESKTOP_DROP_UNSUPPORTED_BODY: &str = "Drop a folder of music, or audio files.";
+pub const DESKTOP_DROP_UNSUPPORTED_TITLE: &str = "Attic can't play this";
+pub const DESKTOP_EMPTY_FOLDER_DENIED_BODY: &str =
+    "Check that your account is allowed to read this folder, then try again.";
+pub const DESKTOP_EMPTY_FOLDER_DENIED_BODY_MACOS: &str = "Allow Attic to use this folder in System Settings, under Privacy & Security, Files and Folders. Then try again.";
+pub const DESKTOP_EMPTY_FOLDER_DENIED_TITLE: &str = "Attic can't read %1$s";
+pub const DESKTOP_EMPTY_FOLDER_MISSING_BODY: &str =
+    "It may be on a drive that isn't connected. Its songs come back when the folder does.";
+pub const DESKTOP_EMPTY_FOLDER_MISSING_TITLE: &str = "Can't find %1$s";
+pub const DESKTOP_EMPTY_LIBRARY_SETTINGS: &str = "Library settings";
+pub const DESKTOP_EMPTY_NO_FOLDERS_BODY: &str =
+    "Add the folders that hold your music, or drop them on this window.";
+pub const DESKTOP_EMPTY_NO_FOLDERS_TITLE: &str = "No music folders yet";
+pub const DESKTOP_EMPTY_NO_SONGS_BODY: &str =
+    "Copy music files into one of your music folders, then rescan the library.";
+pub const DESKTOP_EMPTY_NO_SONGS_TITLE: &str = "No songs in your music folders";
+pub const DESKTOP_FAVOURITES_EMPTY_BODY: &str = "Click the heart on a song to save it.";
+pub const DESKTOP_FOLDER_ADDED: &str = "Added %1$s";
+pub const DESKTOP_FOLDER_ALREADY_ADDED: &str = "%1$s is already in your library";
+pub const DESKTOP_FOLDER_MISSING: &str = "Missing";
+pub const DESKTOP_FOLDER_MISSING_BODY: &str =
+    "Attic can't reach this folder. Its songs are hidden until it is back.";
+pub const DESKTOP_FOLDER_PICKER_TITLE: &str = "Add music folder";
+pub const DESKTOP_FOLDER_REMOVE_BODY: &str = "This takes %1$s out of your library. The files stay on this computer, and their favourites, playlists and history come back if you add the folder again.";
+pub const DESKTOP_FOLDER_REMOVE_CD: &str = "Remove %1$s";
+pub const DESKTOP_FOLDER_REMOVE_CONFIRM: &str = "Remove folder";
+pub const DESKTOP_FOLDER_REMOVE_TITLE: &str = "Remove %1$s from your library?";
+pub const DESKTOP_FOLDER_SUBTITLE: &str = "Playlist from a folder on this computer";
+pub const DESKTOP_FOLDERS_ADD_ANOTHER: &str = "Add another folder";
+pub const DESKTOP_FOLDERS_CHOOSE: &str = "Choose folders";
+pub const DESKTOP_INTERESTS_INTRO: &str =
+    "The Moods shelf on Home follows what you pick here. It all stays on this computer.";
+pub const DESKTOP_LYRICS_NOT_DOWNLOADED: &str = "Download once and they stay on this computer.";
+pub const DESKTOP_MENU_ABOUT: &str = "About Attic";
+pub const DESKTOP_MENU_ACTUAL_SIZE: &str = "Actual Size";
+pub const DESKTOP_MENU_ADD_FOLDER: &str = "Add Music Folder…";
+pub const DESKTOP_MENU_BACK_UP: &str = "Back Up…";
+pub const DESKTOP_MENU_CLOSE_WINDOW: &str = "Close Window";
+pub const DESKTOP_MENU_EDIT: &str = "Edit";
+pub const DESKTOP_MENU_EQUALISER: &str = "Equaliser…";
+pub const DESKTOP_MENU_EXIT_FULL_SCREEN: &str = "Exit Full Screen";
+pub const DESKTOP_MENU_FILE: &str = "File";
+pub const DESKTOP_MENU_FIND: &str = "Find";
+pub const DESKTOP_MENU_FULL_SCREEN: &str = "Enter Full Screen";
+pub const DESKTOP_MENU_HELP: &str = "Help";
+pub const DESKTOP_MENU_HELP_SITE: &str = "Attic Help";
+pub const DESKTOP_MENU_MUTE: &str = "Mute";
+pub const DESKTOP_MENU_NEW_PLAYLIST: &str = "New Playlist…";
+pub const DESKTOP_MENU_NOW_PLAYING: &str = "Now Playing";
+pub const DESKTOP_MENU_PLAYBACK: &str = "Playback";
+pub const DESKTOP_MENU_PRIVACY: &str = "Privacy Policy";
+pub const DESKTOP_MENU_QUIT: &str = "Quit Attic";
+pub const DESKTOP_MENU_REMOVE_FROM_QUEUE: &str = "Remove from queue";
+pub const DESKTOP_MENU_REPEAT: &str = "Repeat";
+pub const DESKTOP_MENU_REPEAT_ALL: &str = "All";
+pub const DESKTOP_MENU_REPEAT_OFF: &str = "Off";
+pub const DESKTOP_MENU_REPEAT_ONE: &str = "One";
+pub const DESKTOP_MENU_REPORT: &str = "Report an Issue";
+pub const DESKTOP_MENU_RESCAN: &str = "Rescan Library";
+pub const DESKTOP_MENU_RESTORE: &str = "Restore…";
+pub const DESKTOP_MENU_SEEK_BACK: &str = "Seek Back";
+pub const DESKTOP_MENU_SEEK_FORWARD: &str = "Seek Forward";
+pub const DESKTOP_MENU_SETTINGS: &str = "Settings…";
+pub const DESKTOP_MENU_SHUFFLE: &str = "Shuffle";
+pub const DESKTOP_MENU_SLEEP_TIMER: &str = "Sleep Timer…";
+pub const DESKTOP_MENU_UNMUTE: &str = "Unmute";
+pub const DESKTOP_MENU_UP_NEXT: &str = "Up Next";
+pub const DESKTOP_MENU_VIEW: &str = "View";
+pub const DESKTOP_MENU_VOLUME_DOWN: &str = "Volume Down";
+pub const DESKTOP_MENU_VOLUME_UP: &str = "Volume Up";
+pub const DESKTOP_MENU_WINDOW: &str = "Window";
+pub const DESKTOP_MENU_ZOOM_IN: &str = "Zoom In";
+pub const DESKTOP_MENU_ZOOM_OUT: &str = "Zoom Out";
+pub const DESKTOP_MESSAGE_COPIED_IMAGE: &str = "Image copied";
+pub const DESKTOP_MESSAGE_COPY_FAILED: &str = "Couldn't copy the image";
+pub const DESKTOP_MESSAGE_FILE_COPIED: &str = "File copied";
+pub const DESKTOP_MESSAGE_IMAGE_COPIED: &str = "Image copied";
+pub const DESKTOP_MESSAGE_SAVED_IMAGE: &str = "Image saved";
+pub const DESKTOP_MINI_EMPTY: &str = "Nothing playing";
+pub const DESKTOP_MINI_OPEN: &str = "Open Attic";
+pub const DESKTOP_MINI_SHOW: &str = "Show mini player";
+pub const DESKTOP_MINI_STATUS_CD: &str = "Attic mini player";
+pub const DESKTOP_MOOD_GONE_BODY: &str = "Not enough of your songs fit this mood today. Mixes are made again each day and as more songs are analysed.";
 pub const DESKTOP_MUSIC_FOLDERS: &str = "Music folders";
-pub const DESKTOP_QUIT: &str = "Quit Attic";
+pub const DESKTOP_MUTE: &str = "Mute";
+pub const DESKTOP_ONBOARDING_FOLDERS_BODY: &str = "Choose the folders that hold your music. Attic plays the files where they are and never moves, copies or uploads them.";
+pub const DESKTOP_ONBOARDING_FOLDERS_DROP: &str = "Or drop folders anywhere on this window.";
+pub const DESKTOP_ONBOARDING_RADIO_NOTE: &str = "Radio analyses your songs while Attic is open and this computer is plugged in. It all happens on this computer.";
+pub const DESKTOP_ONBOARDING_WELCOME_BODY: &str = "Attic plays the music files on this computer. There's no account, and everything works offline.";
+pub const DESKTOP_OPEN_PRIVACY_SETTINGS: &str = "Open Privacy settings";
+pub const DESKTOP_PLAYLIST_EMPTY_BODY: &str =
+    "Click the plus above to add songs from your library.";
+pub const DESKTOP_PNG_FILE_TYPE: &str = "PNG image";
+pub const DESKTOP_QUEUE_REMOVE: &str = "Remove from queue";
+pub const DESKTOP_RECAP_TOP_SONGS_CONTEXT: &str = "Your top songs";
 pub const DESKTOP_REMOVE_MUSIC_FOLDER: &str = "Remove";
+pub const DESKTOP_REPEAT_ALL_CD: &str = "Repeat all, click to repeat one";
+pub const DESKTOP_REPEAT_OFF_CD: &str = "Repeat off, click to repeat all";
+pub const DESKTOP_REPEAT_ONE_CD: &str = "Repeat one, click to turn off";
 pub const DESKTOP_RESCAN: &str = "Rescan";
+pub const DESKTOP_RESTORE_CONFIRM_BODY: &str = "Made %1$s, with %2$s, %3$s, %4$s and %5$s. They are added to what is on this computer, and nothing here is deleted. Theme, autoplay and the equaliser change to the backup's.";
+pub const DESKTOP_RESTORE_DONE_MISSING: &str = "The rest keep their place in your favourites, playlists and history, and show up when their files are added to this computer.";
+pub const DESKTOP_RESTORE_DONE_NOTHING: &str =
+    "Everything in this backup was already on this computer.";
+pub const DESKTOP_SCAN_DONE_ADDED: &str = "Added %1$s";
+pub const DESKTOP_SCAN_DONE_BOTH: &str = "Added %1$s and removed %2$s";
+pub const DESKTOP_SCAN_DONE_NONE: &str = "No new songs found";
+pub const DESKTOP_SCAN_DONE_REMOVED: &str = "Removed %1$s";
+pub const DESKTOP_SCAN_FOLDERS_VALUE: &str = "%1$s of %2$s";
+pub const DESKTOP_SCAN_STAT_FILES: &str = "Files found";
+pub const DESKTOP_SCAN_STAT_FOLDERS: &str = "Folders";
+pub const DESKTOP_SCAN_STAT_SONGS: &str = "Songs added";
+pub const DESKTOP_SCAN_TOOLTIP: &str = "Scanning your music folders";
+pub const DESKTOP_SCAN_TOOLTIP_COUNT: &str = "%1$s added";
+pub const DESKTOP_SCROLL_BACK: &str = "Scroll back";
+pub const DESKTOP_SCROLL_FORWARD: &str = "Scroll forward";
+pub const DESKTOP_SETTINGS_ABOUT_BODY: &str = "Attic plays your own music files, from any folder. It has no account and no streaming. %1$s on this computer.";
+pub const DESKTOP_SETTINGS_ANALYSE_NOW: &str = "Analyse now on battery";
+pub const DESKTOP_SETTINGS_ANALYSIS_PAUSED: &str =
+    "%1$s of %2$s songs analysed. Analysis is paused.";
+pub const DESKTOP_SETTINGS_ANALYSIS_WAITING: &str =
+    "%1$s of %2$s songs analysed. The rest continue when this computer is plugged in.";
+pub const DESKTOP_SETTINGS_BACKUP_NOTE: &str =
+    "Song analysis isn't in the file, so another computer or phone analyses the songs again.";
+pub const DESKTOP_SETTINGS_BACKUP_RESTORE_BODY: &str =
+    "Adds a backup to what is on this computer. Nothing here is deleted.";
+pub const DESKTOP_SETTINGS_BACKUP_SAVE_BODY: &str = "Saves favourites, playlists, listening history, saved lyrics and settings in one file. Keep it somewhere other than this computer.";
+pub const DESKTOP_SETTINGS_FOLDERS_ADD: &str = "Add music folder…";
+pub const DESKTOP_SETTINGS_FOLDERS_ADD_BODY: &str =
+    "Attic plays the audio files in the folders you add and in the folders inside them.";
+pub const DESKTOP_SETTINGS_FOLDERS_EMPTY: &str =
+    "No music folders yet. Add one to build your library.";
+pub const DESKTOP_SETTINGS_FOLDERS_LAST_SCANNED: &str = "Last scanned %1$s";
+pub const DESKTOP_SETTINGS_FOLDERS_NEVER_SCANNED: &str = "Not scanned yet";
+pub const DESKTOP_SETTINGS_FOLDERS_RESCAN: &str = "Rescan library";
+pub const DESKTOP_SETTINGS_LYRICS_SAVED: &str =
+    "%1$s of %2$s songs have lyrics saved on this computer. Saved lyrics work offline.";
+pub const DESKTOP_SETTINGS_RADIO_PRIVACY: &str = "Radio finds similar songs by listening to your files. This happens on this computer, and nothing is uploaded.";
+pub const DESKTOP_SETTINGS_THEME_SYSTEM: &str = "Match system";
+pub const DESKTOP_SHARE_COPY_FILE: &str = "Copy file";
+pub const DESKTOP_SHARE_COPY_IMAGE: &str = "Copy image";
+pub const DESKTOP_SHARE_REVEAL: &str = "Show in folder";
+pub const DESKTOP_SHARE_SAVE_COPY: &str = "Save a copy…";
+pub const DESKTOP_SHARE_SAVE_IMAGE: &str = "Save as…";
+pub const DESKTOP_SHOW_IN_FILE_MANAGER: &str = "Show in file manager";
 pub const DESKTOP_SHOW_WINDOW: &str = "Show Attic";
+pub const DESKTOP_STORY_COPY: &str = "Copy image";
+pub const DESKTOP_STORY_SAVE: &str = "Save image…";
+pub const DESKTOP_STORY_SAVE_TITLE: &str = "Save image";
+pub const DESKTOP_TEXT_COPY: &str = "Copy";
+pub const DESKTOP_TEXT_CUT: &str = "Cut";
+pub const DESKTOP_TEXT_PASTE: &str = "Paste";
+pub const DESKTOP_TEXT_SELECT_ALL: &str = "Select all";
+pub const DESKTOP_TRY_AGAIN: &str = "Try again";
+pub const DESKTOP_UNMUTE: &str = "Unmute";
+pub const DESKTOP_VOLUME_CD: &str = "Volume, %1$d%%";
+pub const DESKTOP_VOLUME_MUTED_CD: &str = "Volume, muted";
+pub const DESKTOP_VOLUME_PERCENT: &str = "%1$d%%";
 pub const DIALOG_DELETE_PLAYLIST_BODY: &str =
     "The playlist goes away. The songs stay in your library.";
 pub const DIALOG_DELETE_PLAYLIST_CONFIRM: &str = "Delete playlist";
@@ -613,6 +784,41 @@ pub fn card_highlight_first_plays(n: i64) -> &'static str {
 pub fn card_hours(n: i64) -> &'static str {
     if n == 1 { "%1$s hour" } else { "%1$s hours" }
 }
+pub fn desktop_drop_audio_body(n: i64) -> &'static str {
+    if n == 1 {
+        "%1$s audio file"
+    } else {
+        "%1$s audio files"
+    }
+}
+pub fn desktop_drop_folders_body(n: i64) -> &'static str {
+    if n == 1 {
+        "Attic will scan %1$s folder and the folders inside it."
+    } else {
+        "Attic will scan %1$s folders and the folders inside them."
+    }
+}
+pub fn desktop_empty_folders_missing_title(n: i64) -> &'static str {
+    if n == 1 {
+        "%1$s music folder can't be found"
+    } else {
+        "%1$s music folders can't be found"
+    }
+}
+pub fn desktop_folders_added(n: i64) -> &'static str {
+    if n == 1 {
+        "Added %1$s folder"
+    } else {
+        "Added %1$s folders"
+    }
+}
+pub fn desktop_restore_done_matched(n: i64) -> &'static str {
+    if n == 1 {
+        "%1$s of %2$s song in the backup is on this computer."
+    } else {
+        "%1$s of %2$s songs in the backup are on this computer."
+    }
+}
 pub fn home_favourites_unit(n: i64) -> &'static str {
     if n == 1 { "song" } else { "songs" }
 }
@@ -707,5 +913,14 @@ mod tests {
         assert_eq!(fmt("%1$s by %2$s", &[&"Song", &"Artist"]), "Song by Artist");
         assert_eq!(fmt("%2$d of %1$d", &[&10, &3]), "3 of 10");
         assert_eq!(fmt("%s and %s, 100%%", &[&"a", &"b"]), "a and b, 100%");
+    }
+    #[test]
+    fn desktop_strings_are_generated() {
+        assert_eq!(DESKTOP_MENU_ADD_FOLDER, "Add Music Folder…");
+        assert_eq!(DESKTOP_SETTINGS_THEME_SYSTEM, "Match system");
+        assert_eq!(DESKTOP_SCAN_FOLDERS_VALUE, "%1$s of %2$s");
+        assert_eq!(desktop_folders_added(1), "Added %1$s folder");
+        assert_eq!(desktop_folders_added(2), "Added %1$s folders");
+        assert_eq!(desktop_drop_audio_body(1), "%1$s audio file");
     }
 }
