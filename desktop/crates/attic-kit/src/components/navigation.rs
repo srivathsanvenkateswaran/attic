@@ -135,6 +135,8 @@ pub enum AppBarSurface {
 pub struct BarResponse {
     /// True on the frame the back button was activated.
     pub back: bool,
+    /// True once a page using the bar has scrolled past its title's collapse point.
+    pub collapsed: bool,
 }
 
 /// What leads the search field, from `SearchField` in `Navigation.kt`.
@@ -700,7 +702,10 @@ pub fn detail_app_bar(
 
     if ui.is_sizing_pass() || !ui.is_visible() {
         actions(ui);
-        return BarResponse { back: false };
+        return BarResponse {
+            back: false,
+            collapsed: surface == AppBarSurface::Scrolled,
+        };
     }
 
     let over_t = motion::spring(
@@ -806,7 +811,10 @@ pub fn detail_app_bar(
         let drag = ui.interact(gap, id.with("drag"), Sense::click_and_drag());
         drag_window(ui, &drag);
     }
-    BarResponse { back: back_clicked }
+    BarResponse {
+        back: back_clicked,
+        collapsed: surface == AppBarSurface::Scrolled,
+    }
 }
 
 /// The search field's lead, text and end boxes inside a pill `width` wide.
@@ -1770,11 +1778,23 @@ mod tests {
         let pressed = click_twice(vec2(1184.0, 64.0), spot, |ui| {
             detail_app_bar(ui, "Album", AppBarSurface::Plain, true, |_| {})
         });
-        assert_eq!(pressed, Some(BarResponse { back: true }));
+        assert_eq!(
+            pressed,
+            Some(BarResponse {
+                back: true,
+                collapsed: false,
+            })
+        );
         let no_back = plain(vec2(1184.0, 64.0), |ui| {
             detail_app_bar(ui, "Album", AppBarSurface::Plain, false, |_| {})
         });
-        assert_eq!(no_back, Some(BarResponse { back: false }));
+        assert_eq!(
+            no_back,
+            Some(BarResponse {
+                back: false,
+                collapsed: false,
+            })
+        );
     }
 
     #[test]

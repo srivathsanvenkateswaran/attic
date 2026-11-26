@@ -28,9 +28,9 @@ pub use layout::{
 };
 pub use progress::{circular_progress, circular_sweep, linear_progress, linear_progress_parts};
 pub use settings::{
-    BarResponse, RadioOpts, SetIcon, SetIconOpts, SwitchOpts, large_title, large_title_page, radio,
+    RadioOpts, SetIcon, SetIconOpts, SwitchOpts, large_title, large_title_page, radio, radio_value,
     row_title, set_icon_row, set_note, set_note_status, set_radio_row, set_row, set_switch_row,
-    settings_section, status, supporting_text, switch,
+    settings_section, status, supporting_text, switch, switch_value,
 };
 pub use snackbar::{
     SnackbarPlacement, SnackbarState, push_snackbar, snackbar, snackbar_at, snackbar_duration,

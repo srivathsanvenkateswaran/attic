@@ -4,12 +4,16 @@
 
 use attic_kit::color::Scheme;
 use attic_kit::components::lists::{
-    CellOpts, CollectionRowOpts, DragResult, RowLead, SetIcon, SetIconOpts, SongRowOpts,
-    collection_row, group_cell, group_cell_color, group_items, large_title, large_title_page,
-    liftable_cell, list_group, list_label, readable_padding, reorderable_items, row_add_toggle,
-    row_count, row_drag_handle, row_more_button, row_remove_button, row_smart_pick_mark, row_title,
-    section_header, set_icon_row, set_note, set_note_status, set_radio_row, set_row,
-    set_switch_row, settings_section, song_row, status, supporting_text, with_group_cell_color,
+    CellOpts, CollectionRowOpts, DragResult, RowLead, SongRowOpts, collection_row, group_cell,
+    group_cell_color, group_items, liftable_cell, list_group, reorderable_items, row_add_toggle,
+    row_count, row_drag_handle, row_more_button, row_remove_button, row_smart_pick_mark, song_row,
+    with_group_cell_color,
+};
+use attic_kit::components::navigation::{list_label, section_header};
+use attic_kit::components::surfaces::{
+    SetIcon, SetIconOpts, large_title, large_title_page, readable_padding, row_title, set_icon_row,
+    set_note, set_note_status, set_radio_row, set_row, set_switch_row, settings_section, status,
+    supporting_text,
 };
 use attic_kit::{
     ScrollOpts, Symbol, TextStyle, install, scroll_area, set_app_scheme, symbol, text,
@@ -344,7 +348,7 @@ impl Demo {
             |ui| {
                 row_title(ui, "Favourites");
                 supporting_text(ui, "Songs you marked with the heart.");
-                status(ui, "Synced on this device");
+                status(ui, "Synced on this device", false);
             },
         );
         settings_section(ui, "Backup");

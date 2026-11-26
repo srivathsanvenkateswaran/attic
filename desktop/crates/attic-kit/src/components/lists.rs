@@ -1,6 +1,5 @@
-//! Port of DESIGN.md's Lists section: group cells, song and collection rows, settings rows,
-//! reorderable rows and the virtualised list helper. The Android sources are `Lists.kt`,
-//! `Surfaces.kt`, `ExpressiveSettings.kt`, `ExpressiveLicences.kt` and `ExpressiveQueue.kt`.
+//! Port of DESIGN.md's Lists section: group cells, song and collection rows, reorderable rows
+//! and the virtualised list helper. The Android source is `Lists.kt`.
 //!
 //! A list sits in a group: cells 2 apart, outer corners 20 and inner corners 4. Row components
 //! take plain values and closures; they never read app state. A click is reported through
@@ -19,12 +18,10 @@ use crate::Symbol;
 use crate::color::Scheme;
 use crate::foundation::motion::{DEFAULT_EFFECTS, FAST_EFFECTS, FAST_SPATIAL, WAVE_PERIOD_MS};
 use crate::foundation::state::LayoutBox;
-use crate::foundation::text::{
-    TextStyle, measure_text, text, text_colored, text_job, text_max_lines, text_width,
-};
+use crate::foundation::text::{TextStyle, measure_text, text, text_colored, text_job, text_width};
 use crate::foundation::{
-    Elevation, ScrollOpts, ScrollOutput, command_shortcut, elevation_shadows,
-    focus_ring_if_focused, scheme, scroll_area, state_layer, tooltip,
+    Elevation, ScrollOpts, ScrollOutput, elevation_shadows, focus_ring_if_focused, scheme,
+    scroll_area, state_layer, tooltip,
 };
 use crate::shapes::{self, CornerRadii, NOW_AMPLITUDE, NOW_STROKE, NOW_WAVELENGTH, Wave};
 
@@ -196,30 +193,6 @@ pub struct DragResult {
     pub offset: f32,
 }
 
-/// The head of a [`set_icon_row`]. Ports the two `SetIconRow` overloads.
-pub enum SetIcon<'a> {
-    /// A 20 point glyph in the row's 40 point tonal circle.
-    Symbol(Symbol),
-    /// Custom art, drawn centred in the 40 point circle.
-    Custom(&'a mut dyn FnMut(&mut Ui)),
-}
-
-/// Options for [`set_icon_row`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SetIconOpts {
-    /// Centre a one-line row's parts instead of top-aligning them.
-    pub center: bool,
-    /// Give the row the cell's state layer and focus ring. True by default through [`Self::default`]? No: false.
-    pub clickable: bool,
-}
-
-/// What [`large_title_page`] reports. The same shape as the navigation bar's `BarResponse`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct BarResponse {
-    /// Whether the back button was clicked.
-    pub back: bool,
-}
-
 // ---------------------------------------------------------------------------
 // Private drawing helpers.
 // ---------------------------------------------------------------------------
@@ -334,7 +307,11 @@ fn paint_cell(
     ui.painter().set(at, Shape::Vec(shapes));
 }
 
-fn row_key_state(ui: &Ui, response: &Response, has_menu: bool) -> (bool, bool, Option<Pos2>) {
+pub(crate) fn row_key_state(
+    ui: &Ui,
+    response: &Response,
+    has_menu: bool,
+) -> (bool, bool, Option<Pos2>) {
     if !response.has_focus() {
         return (false, false, None);
     }
@@ -857,7 +834,11 @@ fn row_fill(ui: &Ui, id: Id, opts: SongRowOpts, lifted: bool) -> Color32 {
     spring_color(ui, id.with("row_fill"), target, DEFAULT_EFFECTS)
 }
 
-fn row_frame(ui: &mut Ui, height: f32, clickable: bool) -> (Rect, Response, CornerRadii) {
+pub(crate) fn row_frame(
+    ui: &mut Ui,
+    height: f32,
+    clickable: bool,
+) -> (Rect, Response, CornerRadii) {
     let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
     let sense = if clickable {
         Sense::click()
@@ -1377,612 +1358,6 @@ pub fn collection_row(
 // Labels.
 // ---------------------------------------------------------------------------
 
-/// A section heading. Ports `SectionHeader`.
-///
-/// 16 at the sides, 28 above, 12 below; an optional overline sits 2 above the title, and a
-/// trailing control sits 8 after the text with its bottom on the title's bottom.
-pub fn section_header(
-    ui: &mut Ui,
-    title: &str,
-    overline: Option<&str>,
-    trailing: Option<impl FnOnce(&mut Ui)>,
-) -> Response {
-    let colors = scheme(ui);
-    ui.add_space(28.0);
-    let start = ui.cursor().min;
-    let width = ui.available_width();
-    ui.scope_builder(
-        UiBuilder::new()
-            .max_rect(Rect::from_min_max(
-                pos2(start.x + 16.0, start.y),
-                pos2(start.x + width - 16.0, start.y + 400.0),
-            ))
-            .layout(Layout::top_down(Align::LEFT)),
-        |ui| {
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            if let Some(overline) = overline {
-                ui.add(
-                    egui::Label::new(text_job(
-                        TextStyle::BodyMedium,
-                        overline,
-                        colors.on_surface_variant,
-                        ui.available_width(),
-                        usize::MAX,
-                        Align::LEFT,
-                    ))
-                    .selectable(false),
-                );
-                ui.add_space(2.0);
-            }
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
-                let available = ui.available_width();
-                ui.add(
-                    egui::Label::new(text_job(
-                        TextStyle::TitleLargeEmphasized,
-                        title,
-                        colors.on_surface,
-                        available,
-                        usize::MAX,
-                        Align::LEFT,
-                    ))
-                    .selectable(false),
-                );
-                if let Some(add) = trailing {
-                    ui.add_space(8.0);
-                    add(ui);
-                }
-            });
-        },
-    );
-    let bottom = ui.cursor().min.y;
-    ui.add_space(12.0);
-    ui.interact(
-        Rect::from_min_max(start, pos2(start.x + width, bottom)),
-        ui.scope_id().with("section_header"),
-        Sense::hover(),
-    )
-}
-
-/// A small label directly above a group. Ports `ListLabel`.
-pub fn list_label(ui: &mut Ui, value: &str) -> Response {
-    let colors = scheme(ui);
-    ui.add_space(20.0);
-    ui.add_space(32.0);
-    let response = ui.add(
-        egui::Label::new(text_job(
-            TextStyle::Button,
-            value,
-            colors.on_surface_variant,
-            (ui.available_width() - 32.0).max(0.0),
-            1,
-            Align::LEFT,
-        ))
-        .selectable(false),
-    );
-    ui.add_space(32.0);
-    ui.add_space(8.0);
-    response
-}
-
-// ---------------------------------------------------------------------------
-// Settings rows.
-// ---------------------------------------------------------------------------
-
-/// A settings section heading. Ports `SettingsSection`.
-pub fn settings_section(ui: &mut Ui, title: &str) -> Response {
-    let colors = scheme(ui);
-    ui.add_space(24.0);
-    ui.add_space(32.0);
-    let response = ui.add(
-        egui::Label::new(text_job(
-            TextStyle::Button,
-            title,
-            colors.primary,
-            (ui.available_width() - 32.0).max(0.0),
-            1,
-            Align::LEFT,
-        ))
-        .selectable(false),
-    );
-    ui.add_space(8.0);
-    response
-}
-
-/// A settings row. Ports `SetRow`.
-///
-/// 64 minimum, 16 at the sides, 12 above and below, 16 between parts. The title wraps over an
-/// optional summary and the trailing control. Put the row in a [`group_cell`].
-pub fn set_row(
-    ui: &mut Ui,
-    title: &str,
-    summary: Option<&str>,
-    leading: Option<Symbol>,
-    trailing: Option<impl FnOnce(&mut Ui)>,
-    clickable: bool,
-) -> RowResponse {
-    // A wrapped title or summary grows the row past its 64 point minimum.
-    let text_width =
-        (ui.available_width() - 16.0 * 4.0 - if leading.is_some() { 24.0 } else { 0.0 } - 52.0)
-            .max(1.0);
-    let lines = measure_text(ui, TextStyle::SettingTitle, title, text_width, usize::MAX).y
-        + summary.map_or(0.0, |value| {
-            measure_text(ui, TextStyle::BodyMedium, value, text_width, usize::MAX).y
-        });
-    let height = SETTINGS_ROW_HEIGHT + (lines - 44.0).max(0.0);
-    let (rect, response, corners) = row_frame(ui, height, clickable);
-    let colors = scheme(ui);
-    if clickable {
-        state_layer(
-            ui,
-            &response,
-            crate::foundation::LayerShape::Rect(rect, corners),
-            colors.on_surface,
-        );
-        focus_ring_if_focused(ui, &response, rect, corners, true);
-    }
-    let (activated, menu_requested, menu_at) = if clickable {
-        row_key_state(ui, &response, false)
-    } else {
-        (false, false, None)
-    };
-
-    let content = Rect::from_min_max(
-        pos2(rect.min.x + 16.0, rect.min.y + 12.0),
-        pos2(rect.max.x - 16.0, rect.max.y - 12.0),
-    );
-    ui.scope_builder(
-        UiBuilder::new()
-            .max_rect(content)
-            .layout(Layout::left_to_right(Align::Center)),
-        |ui| {
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            if let Some(glyph) = leading {
-                ui.add_space(16.0);
-                crate::foundation::symbol(ui, glyph, 24.0, false, colors.on_surface_variant);
-            }
-            ui.add_space(16.0);
-            let width = ui.available_width().max(0.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
-                ui.add(
-                    egui::Label::new(text_job(
-                        TextStyle::SettingTitle,
-                        title,
-                        colors.on_surface,
-                        width,
-                        usize::MAX,
-                        Align::LEFT,
-                    ))
-                    .selectable(false),
-                );
-                if let Some(summary) = summary {
-                    ui.add(
-                        egui::Label::new(text_job(
-                            TextStyle::BodyMedium,
-                            summary,
-                            colors.on_surface_variant,
-                            width,
-                            usize::MAX,
-                            Align::LEFT,
-                        ))
-                        .selectable(false),
-                    );
-                }
-            });
-            ui.add_space(16.0);
-            if let Some(add) = trailing {
-                add(ui);
-            }
-        },
-    );
-    RowResponse {
-        response,
-        activated,
-        menu_requested,
-        menu_at,
-    }
-}
-
-fn switch_decoration(ui: &mut Ui, checked: bool) -> Response {
-    let colors = scheme(ui);
-    let track = ui.allocate_response(vec2(52.0, 32.0), Sense::hover()).rect;
-    let id = ui.scope_id().with("attic_kit::switch_decoration");
-    let track_color = spring_color(
-        ui,
-        id.with("track"),
-        if checked {
-            colors.primary
-        } else {
-            colors.surface_container_highest
-        },
-        FAST_EFFECTS,
-    );
-    let border = if checked {
-        Color32::TRANSPARENT
-    } else {
-        spring_color(ui, id.with("border"), colors.outline, FAST_EFFECTS)
-    };
-    let outline = shapes::pill_outline(track);
-    shapes::paint_shape(
-        ui.painter(),
-        &outline,
-        track_color,
-        egui::epaint::PathStroke::new(2.0, border),
-    );
-    let t = crate::foundation::spring(
-        ui.ctx(),
-        id.with("thumb"),
-        if checked { 1.0 } else { 0.0 },
-        FAST_SPATIAL,
-    );
-    let x = 16.0 + 20.0 * t.clamp(0.0, 1.0);
-    let center = pos2(track.min.x + x, track.center().y);
-    let glyph_color = if checked {
-        colors.primary
-    } else {
-        colors.surface_container_highest
-    };
-    ui.painter().circle_filled(
-        center,
-        12.0,
-        if checked {
-            colors.on_primary
-        } else {
-            colors.outline
-        },
-    );
-    let glyph = if checked {
-        Symbol::Check
-    } else {
-        Symbol::Close
-    };
-    ui.put(
-        Rect::from_center_size(center, Vec2::splat(16.0)),
-        egui::Label::new(symbol_job(glyph, 16.0, false, glyph_color)).selectable(false),
-    );
-    ui.response().clone()
-}
-
-fn radio_decoration(ui: &mut Ui, selected: bool) -> Response {
-    let colors = scheme(ui);
-    let rect = ui.allocate_response(Vec2::splat(24.0), Sense::hover()).rect;
-    let center = rect.center();
-    let color = spring_color(
-        ui,
-        ui.scope_id().with("attic_kit::radio"),
-        if selected {
-            colors.primary
-        } else {
-            colors.on_surface_variant
-        },
-        FAST_EFFECTS,
-    );
-    ui.painter()
-        .circle_stroke(center, 9.0, egui::Stroke::new(2.0, color));
-    let radius = 5.0
-        * crate::foundation::spring(
-            ui.ctx(),
-            ui.scope_id().with("attic_kit::radio_dot"),
-            if selected { 1.0 } else { 0.0 },
-            FAST_SPATIAL,
-        )
-        .clamp(0.0, 1.0);
-    if radius > 0.01 {
-        ui.painter().circle_filled(center, radius, color);
-    }
-    ui.response().clone()
-}
-
-/// A settings row whose whole cell toggles a switch. Ports `SetSwitchRow`.
-pub fn set_switch_row(
-    ui: &mut Ui,
-    title: &str,
-    checked: bool,
-    summary: Option<&str>,
-    leading: Option<Symbol>,
-) -> RowResponse {
-    set_row(
-        ui,
-        title,
-        summary,
-        leading,
-        Some(|ui: &mut Ui| {
-            switch_decoration(ui, checked);
-        }),
-        true,
-    )
-}
-
-/// A settings row whose whole cell selects a radio. Ports `SetRadioRow`.
-pub fn set_radio_row(
-    ui: &mut Ui,
-    title: &str,
-    selected: bool,
-    summary: Option<&str>,
-) -> RowResponse {
-    set_row(
-        ui,
-        title,
-        summary,
-        None,
-        Some(|ui: &mut Ui| {
-            radio_decoration(ui, selected);
-        }),
-        true,
-    )
-}
-
-/// A paragraph in a group cell, with room under it for progress and a status line.
-/// Ports `SetNote`.
-pub fn set_note(ui: &mut Ui, value: &str, extra: impl FnOnce(&mut Ui)) -> Response {
-    let colors = scheme(ui);
-    let start = ui.cursor().min;
-    let width = ui.available_width();
-    ui.scope_builder(
-        UiBuilder::new().max_rect(Rect::from_min_max(
-            pos2(start.x + 16.0, start.y + 16.0),
-            pos2(start.x + width - 16.0, start.y + 1000.0),
-        )),
-        |ui| {
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            ui.add(
-                egui::Label::new(text_job(
-                    TextStyle::BodyMedium,
-                    value,
-                    colors.on_surface_variant,
-                    ui.available_width(),
-                    usize::MAX,
-                    Align::LEFT,
-                ))
-                .selectable(false),
-            );
-            extra(ui);
-        },
-    );
-    let bottom = ui.cursor().min.y + 16.0;
-    ui.allocate_rect(
-        Rect::from_min_max(start, pos2(start.x + width, bottom)),
-        Sense::hover(),
-    )
-}
-
-/// The small status line under a [`set_note`]'s progress. Ports `SetNoteStatus`.
-pub fn set_note_status(ui: &mut Ui, value: &str) -> Response {
-    let colors = scheme(ui);
-    ui.add_space(6.0);
-    secondary_text_line(ui, TextStyle::BodySmall, value, colors.on_surface_variant)
-}
-
-/// A settings row with a 40 point tonal circle at its head. Ports `SetIconRow`.
-pub fn set_icon_row(
-    ui: &mut Ui,
-    icon: SetIcon<'_>,
-    opts: SetIconOpts,
-    trailing: Option<impl FnOnce(&mut Ui)>,
-    content: impl FnOnce(&mut Ui),
-) -> RowResponse {
-    let (rect, response, corners) = row_frame(ui, SETTINGS_ROW_HEIGHT, opts.clickable);
-    let colors = scheme(ui);
-    if opts.clickable {
-        state_layer(
-            ui,
-            &response,
-            crate::foundation::LayerShape::Rect(rect, corners),
-            colors.on_surface,
-        );
-        focus_ring_if_focused(ui, &response, rect, corners, true);
-    }
-    let (activated, menu_requested, menu_at) = if opts.clickable {
-        row_key_state(ui, &response, false)
-    } else {
-        (false, false, None)
-    };
-    let align = if opts.center {
-        Align::Center
-    } else {
-        Align::TOP
-    };
-    let content_rect = Rect::from_min_max(
-        pos2(rect.min.x + 16.0, rect.min.y + 12.0),
-        pos2(rect.max.x - 16.0, rect.max.y - 12.0),
-    );
-    ui.scope_builder(
-        UiBuilder::new()
-            .max_rect(content_rect)
-            .layout(Layout::left_to_right(align)),
-        |ui| {
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            let circle_rect = ui.allocate_space(Vec2::splat(40.0)).1;
-            let outline = shapes::pill_outline(circle_rect);
-            shapes::paint_filled(ui.painter(), &outline, colors.secondary_container);
-            ui.scope_builder(
-                UiBuilder::new()
-                    .max_rect(circle_rect)
-                    .layout(Layout::centered_and_justified(Direction::TopDown)),
-                |ui| match icon {
-                    SetIcon::Symbol(glyph) => {
-                        crate::foundation::symbol(
-                            ui,
-                            glyph,
-                            20.0,
-                            false,
-                            colors.on_secondary_container,
-                        );
-                    }
-                    SetIcon::Custom(add) => add(ui),
-                },
-            );
-            ui.add_space(16.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
-                content(ui);
-            });
-            ui.add_space(16.0);
-            if let Some(add) = trailing {
-                add(ui);
-            }
-        },
-    );
-    RowResponse {
-        response,
-        activated,
-        menu_requested,
-        menu_at,
-    }
-}
-
-/// The title line inside a [`set_icon_row`]. Ports `RowTitle`.
-pub fn row_title(ui: &mut Ui, value: &str) -> Response {
-    let colors = scheme(ui);
-    text_max_lines(
-        ui,
-        TextStyle::SettingTitle,
-        value,
-        colors.on_surface,
-        usize::MAX,
-    )
-}
-
-/// The supporting line inside a [`set_icon_row`]. Ports `SupportingText`.
-pub fn supporting_text(ui: &mut Ui, value: &str) -> Response {
-    let colors = scheme(ui);
-    text_max_lines(
-        ui,
-        TextStyle::BodyMedium,
-        value,
-        colors.on_surface_variant,
-        usize::MAX,
-    )
-}
-
-/// A small line inside a [`set_icon_row`]. Ports `Status`.
-pub fn status(ui: &mut Ui, value: &str) -> Response {
-    let colors = scheme(ui);
-    text_max_lines(
-        ui,
-        TextStyle::BodySmall,
-        value,
-        colors.on_surface_variant,
-        usize::MAX,
-    )
-}
-
-fn secondary_text_line(ui: &mut Ui, style: TextStyle, value: &str, color: Color32) -> Response {
-    ui.add(
-        egui::Label::new(text_job(
-            style,
-            value,
-            color,
-            ui.available_width(),
-            usize::MAX,
-            Align::LEFT,
-        ))
-        .selectable(false),
-    )
-}
-
-/// The first item of a page under Settings. Ports `LargeTitle`.
-pub fn large_title(ui: &mut Ui, value: &str, bottom: f32) -> Response {
-    let colors = scheme(ui);
-    ui.add_space(8.0);
-    ui.add_space(16.0);
-    let response = ui.add(
-        egui::Label::new(text_job(
-            TextStyle::RootTitle,
-            value,
-            colors.on_surface,
-            (ui.available_width() - 16.0).max(0.0),
-            usize::MAX,
-            Align::LEFT,
-        ))
-        .selectable(false),
-    );
-    ui.add_space(16.0);
-    ui.add_space(bottom.max(0.0));
-    response
-}
-
-/// The side inset that keeps a settings list at most 720 wide. Ports `readablePadding`.
-pub fn readable_padding(content_width: f32) -> f32 {
-    ((content_width - 752.0) * 0.5).max(8.0)
-}
-
-/// A page under Settings whose large title collapses into the bar. Ports `LargeTitlePage`.
-///
-/// The bar is 64 tall. Above `scroll_offset > 44` it carries the title and `surfaceContainer`;
-/// below that its title is empty and the bar is clear.
-pub fn large_title_page(
-    ui: &mut Ui,
-    title: &str,
-    scroll_offset: f32,
-    back: bool,
-    content: impl FnOnce(&mut Ui),
-) -> BarResponse {
-    let colors = scheme(ui);
-    let area = ui.available_rect_before_wrap();
-    let bar = Rect::from_min_size(area.min, vec2(area.width(), 64.0));
-    let background = ui.painter().add(Shape::Noop);
-    let collapsed = scroll_offset > 44.0;
-    if collapsed {
-        paint_cell(
-            ui,
-            background,
-            bar,
-            CornerRadii::same(0.0),
-            colors.surface_container,
-            false,
-        );
-    } else {
-        ui.painter().set(background, Shape::Noop);
-    }
-
-    let mut result = BarResponse::default();
-    ui.scope_builder(
-        UiBuilder::new()
-            .max_rect(bar)
-            .layout(Layout::left_to_right(Align::Center)),
-        |ui| {
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            ui.add_space(12.0);
-            if back {
-                let shortcut = command_shortcut("[");
-                if standard_icon(
-                    ui,
-                    Symbol::ArrowBack,
-                    24.0,
-                    false,
-                    colors.on_surface,
-                    "Back",
-                    Some(&shortcut),
-                    Sense::click(),
-                )
-                .clicked()
-                {
-                    result.back = true;
-                }
-            }
-            ui.add_space(4.0);
-            if collapsed {
-                ui.add(
-                    egui::Label::new(text_job(
-                        TextStyle::BarTitle,
-                        title,
-                        colors.on_surface,
-                        ui.available_width(),
-                        1,
-                        Align::LEFT,
-                    ))
-                    .selectable(false),
-                );
-            }
-        },
-    );
-    ui.allocate_rect(bar, Sense::hover());
-    content(ui);
-    result
-}
-
 // ---------------------------------------------------------------------------
 // Tests.
 // ---------------------------------------------------------------------------
@@ -1990,7 +1365,6 @@ pub fn large_title_page(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foundation::symbol;
     use crate::{install, set_app_scheme};
     use egui::Context;
 
@@ -2028,15 +1402,6 @@ mod tests {
         assert!((autoscroll_speed(0.0) - 12.0).abs() < 1e-6);
         assert!((autoscroll_speed(24.0) - 6.0).abs() < 1e-6);
         assert_eq!(autoscroll_speed(-2.0), 12.0);
-    }
-
-    #[test]
-    fn readable_padding_is_clamped() {
-        assert_eq!(readable_padding(864.0), 56.0);
-        assert_eq!(readable_padding(1184.0), 216.0);
-        assert_eq!(readable_padding(1504.0), 376.0);
-        assert_eq!(readable_padding(752.0), 8.0);
-        assert_eq!(readable_padding(400.0), 8.0);
     }
 
     #[test]
@@ -2234,69 +1599,16 @@ mod tests {
                 assert!(ui.cursor().min.x > before);
             });
             let before = ui.cursor().min.y;
-            section_header(ui, "All songs", Some("Library"), None::<fn(&mut Ui)>);
+            crate::components::navigation::section_header(
+                ui,
+                "All songs",
+                Some("Library"),
+                None::<fn(&mut Ui)>,
+            );
             assert!(ui.cursor().min.y > before + 28.0);
             let before = ui.cursor().min.y;
-            list_label(ui, "Up next, 9 songs");
+            crate::components::navigation::list_label(ui, "Up next, 9 songs");
             assert!(ui.cursor().min.y > before + 28.0);
-        });
-    }
-
-    #[test]
-    fn settings_rows_are_sixty_four_tall() {
-        frame(|ui| {
-            let row = set_row(
-                ui,
-                "Theme",
-                Some("System, dark or light"),
-                Some(Symbol::Palette),
-                None::<fn(&mut Ui)>,
-                true,
-            );
-            assert_eq!(row.rect.height(), SETTINGS_ROW_HEIGHT);
-            let row = set_switch_row(ui, "Shuffle", true, None, None);
-            assert_eq!(row.rect.height(), SETTINGS_ROW_HEIGHT);
-            let row = set_radio_row(ui, "Dark", true, None);
-            assert_eq!(row.rect.height(), SETTINGS_ROW_HEIGHT);
-            let mut glyph = |ui: &mut Ui| {
-                symbol(
-                    ui,
-                    Symbol::Info,
-                    20.0,
-                    false,
-                    scheme(ui).on_secondary_container,
-                );
-            };
-            let row = set_icon_row(
-                ui,
-                SetIcon::Custom(&mut glyph),
-                SetIconOpts::default(),
-                None::<fn(&mut Ui)>,
-                |ui| {
-                    row_title(ui, "Open-source licences");
-                },
-            );
-            assert_eq!(row.rect.height(), SETTINGS_ROW_HEIGHT);
-            let note = set_note(ui, "Backups stay on this device.", |ui| {
-                set_note_status(ui, "Saving…");
-            });
-            assert!(note.rect.height() >= 48.0);
-            settings_section(ui, "Appearance");
-            large_title(ui, "Settings", 24.0);
-        });
-    }
-
-    #[test]
-    fn large_title_page_collapses_at_forty_four() {
-        frame(|ui| {
-            let bar = large_title_page(ui, "Settings", 45.0, true, |ui| {
-                ui.allocate_space(vec2(100.0, 10.0));
-            });
-            assert!(!bar.back);
-        });
-        frame(|ui| {
-            let bar = large_title_page(ui, "Settings", 0.0, false, |_| {});
-            assert!(!bar.back);
         });
     }
 

@@ -186,7 +186,7 @@ impl App for SurfacesExample {
                         self.checked,
                         SwitchOpts {
                             enabled: true,
-                            dense: false,
+                            ..SwitchOpts::default()
                         },
                     );
                     if ui.ctx().input(|input| input.key_pressed(egui::Key::Space)) {
