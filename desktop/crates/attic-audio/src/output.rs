@@ -59,6 +59,7 @@ pub struct Output {
     device: Option<cpal::DeviceId>,
     failed: Arc<AtomicBool>,
     changed: Arc<AtomicBool>,
+    lost: bool,
 }
 
 impl Output {
@@ -75,6 +76,7 @@ impl Output {
                 device: device_id,
                 failed,
                 changed,
+                lost: false,
             },
             format,
             producer,
@@ -95,16 +97,20 @@ impl Output {
     pub fn poll(&mut self) -> OutputChange {
         let rerouted = self.changed.swap(false, Ordering::AcqRel);
         if !rerouted && self.failed.swap(false, Ordering::AcqRel) {
-            return OutputChange::Lost("the output stream reported a device error".to_owned());
+            if !self.lost {
+                self.lost = true;
+                return OutputChange::Lost("the output stream reported a device error".to_owned());
+            }
+            return OutputChange::None;
         }
         let current = match self.host.default_output_device() {
             Some(device) => device,
-            None => return OutputChange::Lost("no default output device".to_owned()),
+            None => return self.lost_once("no default output device"),
         };
         let id = current.id().ok();
         let config = match current.default_output_config() {
             Ok(config) => config,
-            Err(err) => return OutputChange::Lost(err.to_string()),
+            Err(err) => return self.lost_once(&err.to_string()),
         };
         let format = OutputFormat {
             sample_rate: config.sample_rate(),
@@ -119,17 +125,27 @@ impl Output {
                     self.device = device_id;
                     self.failed = failed;
                     self.changed = changed;
+                    self.lost = false;
                     // The callback now owns a fresh ring; the old producer was dropped with the
                     // stream. Playback resumes from the mixer's current position.
                     OutputChange::Reopened(new_format, producer)
                 }
                 Err(err) => {
                     self.device = id;
-                    OutputChange::Lost(err.to_string())
+                    self.lost_once(&err.to_string())
                 }
             }
         } else {
             OutputChange::None
+        }
+    }
+
+    fn lost_once(&mut self, reason: &str) -> OutputChange {
+        if self.lost {
+            OutputChange::None
+        } else {
+            self.lost = true;
+            OutputChange::Lost(reason.to_owned())
         }
     }
 }
