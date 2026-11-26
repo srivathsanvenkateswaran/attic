@@ -1,29 +1,31 @@
 //! The menu-bar mini player, standing in for the home-screen widget in
-//! `app/src/main/java/app/attic/player/widget/PlayerWidget.kt`. The item shows the current song,
-//! playback controls and five recent albums; clicking an album plays it.
+//! `app/src/main/java/app/attic/player/widget/PlayerWidget.kt`.
+//!
+//! The status item is native: the Headroom mark on macOS, the app mark in the tray on Windows and
+//! Linux. A left click on it toggles the mini player, which is **not** a native menu. The app must
+//! draw it as a borderless, transparent, always-on-top egui viewport with one 320 × 273 rounded
+//! surface; see the menu-bar mini player section of `DESIGN.md` and [`TrayState`] for the model it
+//! reads. This module owns the icon, the click event and the native fallback menu opened by a right
+//! click (or by the only click a Linux tray delivers). The app menu's Quit row is shared with
+//! [`crate::menus::AppMenu`] by using its id here.
 
 use attic_core::strings;
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use muda::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem};
+use muda::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use thiserror::Error;
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use tray_icon::{
+    Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent, TrayIconId,
+};
 
-/// New desktop strings, kept here so the rest of the app reads from one place.
-const NOT_PLAYING: &str = "Not playing";
-const SHUFFLE: &str = "Shuffle";
-const REPEAT: &str = "Repeat";
-const SONG_SEPARATOR: &str = " — ";
-
-const ID_SONG: &str = "tray.song";
+const ID_ICON: &str = "tray.mini";
 const ID_PLAY_PAUSE: &str = "tray.play_pause";
 const ID_NEXT: &str = "tray.next";
 const ID_PREVIOUS: &str = "tray.previous";
-const ID_LIKE: &str = "tray.like";
-const ID_SHUFFLE: &str = "tray.shuffle";
-const ID_REPEAT: &str = "tray.repeat";
-const ID_ALBUM_PREFIX: &str = "tray.album.";
-const ID_SHOW: &str = "tray.show";
-const ID_QUIT: &str = "tray.quit";
+const ID_SHOW_POPOVER: &str = "tray.show_popover";
+const ID_OPEN: &str = "tray.open";
+/// The app menu's Quit row, inserted into the fallback menu with the app menu's id so that
+/// `AppMenu::handle_event`, not `Tray::handle_event`, claims the click.
+const APP_QUIT_ID: &str = "menu.quit";
 
 /// How many album shortcuts the widget draws.
 pub const RECENT_ALBUMS: usize = 5;
@@ -44,220 +46,195 @@ pub enum TrayError {
 /// Result type for this module.
 pub type Result<T> = std::result::Result<T, TrayError>;
 
-/// What the menu-bar item knows about playback.
+/// What the menu-bar item and the app-drawn popover know about playback.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrayState {
     /// The song currently loaded in the player, if any.
     pub track: Option<TrayTrack>,
-    /// Whether the player is running.
+    /// Whether the player is running. The popover's play button is round while paused.
     pub playing: bool,
-    /// Whether shuffle is on.
-    pub shuffle: bool,
-    /// Whether repeat is on.
-    pub repeat: bool,
-    /// Whether the current song is liked.
+    /// Whether the current song is liked. The heart is drawn only when the song is in the library.
     pub liked: bool,
-    /// Albums to offer as shortcuts, most recent first. The first five are shown.
+    /// Albums to offer as shortcuts, most recent first. The app uses the first five.
     pub recent_albums: Vec<RecentAlbum>,
 }
 
-/// The title and artist shown on the disabled song row.
+/// One song's titles, position and cover identity, for the popover.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrayTrack {
-    /// Song title.
+    /// Library key of the song, used to load its centre-cropped cover. Empty for a file opened
+    /// from outside the library.
+    pub key: String,
+    /// Song title, drawn in `sheetHeaderTitle` on one line.
     pub title: String,
-    /// Artist name.
+    /// Artist line, drawn in `bodyMedium` on one line.
     pub artist: String,
+    /// Elapsed time, in milliseconds.
+    pub position_ms: u64,
+    /// Song length, in milliseconds.
+    pub duration_ms: u64,
+    /// Whether the song is in the library. A file from outside it has no heart.
+    pub in_library: bool,
 }
 
-/// One album shortcut. `key` comes back in [`TrayAction::PlayAlbum`].
+/// One album shortcut. `key` comes back in [`TrayAction::OpenAlbum`]; the app loads the cover from
+/// it and uses `name` as the tooltip.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecentAlbum {
-    /// Library key, returned in [`TrayAction::PlayAlbum`].
+    /// Library key of the album.
     pub key: String,
-    /// Album name shown in the menu.
+    /// Album name shown in the tooltip.
     pub name: String,
 }
 
-/// An action picked in the menu-bar item's menu.
+/// An action picked in the status item's menu, or a click on the item itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrayAction {
-    /// Toggle play and pause.
+    /// Toggle play and pause, from the fallback menu or the popover's play button.
     TogglePlayback,
     /// Skip to the next song.
     Next,
     /// Return to the previous song.
     Previous,
-    /// Like or unlike the current song.
+    /// Like or unlike the current song, from the popover's heart.
     ToggleLike,
-    /// Turn shuffle on or off.
-    ToggleShuffle,
-    /// Turn repeat on or off.
-    ToggleRepeat,
-    /// Play the album with this library key.
-    PlayAlbum {
-        /// Library key of the album to play.
+    /// The status item was clicked: open the popover if closed, close it if open.
+    TogglePopover,
+    /// "Show mini player" in the fallback menu: open the popover.
+    ShowPopover,
+    /// Bring the main window forward on this album's page, closing any overlay.
+    OpenAlbum {
+        /// Library key of the album to open.
         key: String,
     },
-    /// Bring the app's window forward.
+    /// "Open Attic": bring the main window forward as it was and close the popover.
     Show,
-    /// Quit the app.
-    Quit,
 }
 
 struct TrayItems {
-    song: MenuItem,
     play_pause: MenuItem,
     next: MenuItem,
     previous: MenuItem,
-    like: MenuItem,
-    shuffle: CheckMenuItem,
-    repeat: CheckMenuItem,
-    albums: [MenuItem; RECENT_ALBUMS],
-    show: MenuItem,
+    show_popover: MenuItem,
+    open: MenuItem,
     quit: MenuItem,
 }
 
-/// The macOS menu-bar item and its context menu.
+/// The macOS menu-bar item, or the Windows and Linux tray icon, and its native fallback menu.
 ///
-/// On macOS this must be built on the main thread, after the winit event loop has started: with
-/// eframe, build it in the app creator passed to `run_native`, which runs from the first
-/// `StartCause::Init`. Windows needs a message loop on that thread; Linux needs the same and, for
-/// tray-icon's default AppIndicator backend, GTK 3 and libappindicator installed (enable the
-/// `ksni` feature to use D-Bus instead). Both muda menus and AppKit status items are main-thread
-/// only on macOS; don't move this type to a worker.
+/// Build this on the main thread, after the winit event loop has started: with eframe, build it in
+/// the app creator passed to `run_native`, which runs from the first `StartCause::Init`. Windows
+/// needs a message loop on that thread; Linux needs the same and, for tray-icon's default
+/// AppIndicator backend, GTK 3 and libappindicator installed (enable the `ksni` feature to use
+/// D-Bus instead). AppKit status items and muda menus are main-thread only on macOS; don't move
+/// this type to a worker.
 ///
-/// The app installs one global [`MenuEvent`] handler, forwards each event to
-/// [`Tray::handle_event`] (and to the application menu's handler), and reads the resulting actions
-/// from [`Tray::actions`] on the main thread.
+/// The app installs one global [`MenuEvent`] handler and one
+/// [`TrayIconEvent::set_event_handler`] handler. Both wake the event loop; the app forwards each
+/// event here (and menu events to [`crate::menus::AppMenu`]) from `update` on the main thread and
+/// reads actions from [`Tray::actions`]. A left click emits [`TrayAction::TogglePopover`]; a right
+/// click opens the fallback menu, which the OS handles. On the Linux AppIndicator backend no click
+/// event is delivered, so a click opens that menu instead, as the spec requires.
 pub struct Tray {
-    // Kept alive: dropping the last handle removes the status item.
-    _icon: TrayIcon,
+    // Kept alive: dropping the last handle removes the status item or tray icon.
+    icon: TrayIcon,
     _menu: Menu,
     items: TrayItems,
     action_tx: Sender<TrayAction>,
     action_rx: Receiver<TrayAction>,
-    album_keys: [Option<String>; RECENT_ALBUMS],
     last_state: Option<TrayState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Change {
-    Song(String),
     PlayPause(String),
-    Like(String),
-    Shuffle(bool),
-    Repeat(bool),
-    Albums(Vec<Option<RecentAlbum>>),
+    Enabled(bool),
 }
 
 impl Tray {
-    /// Creates the status item and its menu. See the type docs for the thread requirements.
+    /// Creates the status item and its fallback menu. See the type docs for thread requirements.
     pub fn new() -> Result<Self> {
         let items = TrayItems {
-            song: MenuItem::with_id(ID_SONG, NOT_PLAYING, false, None),
-            play_pause: MenuItem::with_id(ID_PLAY_PAUSE, strings::PLAY, true, None),
-            next: MenuItem::with_id(ID_NEXT, strings::NEXT, true, None),
-            previous: MenuItem::with_id(ID_PREVIOUS, strings::PREVIOUS, true, None),
-            like: MenuItem::with_id(ID_LIKE, strings::FAVOURITE_ADD, true, None),
-            shuffle: CheckMenuItem::with_id(ID_SHUFFLE, SHUFFLE, true, false, None),
-            repeat: CheckMenuItem::with_id(ID_REPEAT, REPEAT, true, false, None),
-            albums: std::array::from_fn(|i| {
-                MenuItem::with_id(format!("{ID_ALBUM_PREFIX}{i}"), "", false, None)
-            }),
-            show: MenuItem::with_id(ID_SHOW, strings::DESKTOP_SHOW_WINDOW, true, None),
-            quit: MenuItem::with_id(ID_QUIT, strings::DESKTOP_MENU_QUIT, true, None),
+            play_pause: MenuItem::with_id(ID_PLAY_PAUSE, strings::PLAY, false, None),
+            next: MenuItem::with_id(ID_NEXT, strings::NEXT, false, None),
+            previous: MenuItem::with_id(ID_PREVIOUS, strings::PREVIOUS, false, None),
+            show_popover: MenuItem::with_id(
+                ID_SHOW_POPOVER,
+                strings::DESKTOP_MINI_SHOW,
+                true,
+                None,
+            ),
+            open: MenuItem::with_id(ID_OPEN, strings::DESKTOP_MINI_OPEN, true, None),
+            quit: MenuItem::with_id(APP_QUIT_ID, strings::DESKTOP_MENU_QUIT, true, None),
         };
         let menu = Menu::with_items(&[
-            &items.song,
             &items.play_pause,
             &items.next,
             &items.previous,
-            &items.like,
-            &items.shuffle,
-            &items.repeat,
-            &muda::PredefinedMenuItem::separator(),
-            &items.albums[0],
-            &items.albums[1],
-            &items.albums[2],
-            &items.albums[3],
-            &items.albums[4],
-            &muda::PredefinedMenuItem::separator(),
-            &items.show,
+            &PredefinedMenuItem::separator(),
+            &items.show_popover,
+            &items.open,
             &items.quit,
         ])?;
 
         let icon = template_icon()?;
+        let builder = TrayIconBuilder::new()
+            .with_id(ID_ICON)
+            .with_menu(Box::new(menu.clone()))
+            .with_tooltip(strings::DESKTOP_MINI_STATUS_CD)
+            // Left clicks come to us as events; right clicks keep opening the native menu.
+            .with_menu_on_left_click(false);
         #[cfg(target_os = "macos")]
-        let icon = TrayIconBuilder::new()
-            .with_menu(Box::new(menu.clone()))
-            .with_tooltip(strings::APP_NAME)
-            .with_icon_templated(icon)
-            .build()?;
+        let icon = builder.with_icon_templated(icon).build()?;
         #[cfg(not(target_os = "macos"))]
-        let icon = TrayIconBuilder::new()
-            .with_menu(Box::new(menu.clone()))
-            .with_tooltip(strings::APP_NAME)
-            .with_icon(icon)
-            .build()?;
+        let icon = builder.with_icon(icon).build()?;
 
         let (action_tx, action_rx) = unbounded();
         Ok(Self {
-            _icon: icon,
+            icon,
             _menu: menu,
             items,
             action_tx,
             action_rx,
-            album_keys: Default::default(),
             last_state: None,
         })
     }
 
-    /// Updates the labels, check marks and album shortcuts that differ from the last state.
-    /// Equal states do nothing: playback reports several events for one change.
+    /// Updates the fallback menu's Play/Pause title and enabled state. The rest of `state` is the
+    /// model the app reads when it draws the popover; it is stored so equal updates do no work.
     pub fn update(&mut self, state: &TrayState) {
-        let changes = changes(self.last_state.as_ref(), state);
-        if changes.is_empty() {
-            return;
-        }
-        for change in changes {
+        for change in changes(self.last_state.as_ref(), state) {
             match change {
-                Change::Song(text) => self.items.song.set_text(text),
                 Change::PlayPause(text) => self.items.play_pause.set_text(text),
-                Change::Like(text) => self.items.like.set_text(text),
-                Change::Shuffle(value) => self.items.shuffle.set_checked(value),
-                Change::Repeat(value) => self.items.repeat.set_checked(value),
-                Change::Albums(albums) => {
-                    for (slot, album) in albums.into_iter().enumerate() {
-                        let item = &self.items.albums[slot];
-                        match album {
-                            Some(album) => {
-                                item.set_text(album.name);
-                                item.set_enabled(true);
-                                self.album_keys[slot] = Some(album.key);
-                            }
-                            None => {
-                                item.set_text("");
-                                item.set_enabled(false);
-                                self.album_keys[slot] = None;
-                            }
-                        }
-                    }
+                Change::Enabled(enabled) => {
+                    self.items.play_pause.set_enabled(enabled);
+                    self.items.next.set_enabled(enabled);
+                    self.items.previous.set_enabled(enabled);
                 }
             }
         }
         self.last_state = Some(state.clone());
     }
 
-    /// Actions produced by [`Tray::handle_event`].
+    /// Actions produced by [`Tray::handle_event`] and [`Tray::handle_icon_event`].
     pub fn actions(&self) -> &Receiver<TrayAction> {
         &self.action_rx
     }
 
     /// Maps one menu event to an action and queues it on the action channel.
-    /// Returns whether the event belonged to this menu.
+    /// Returns whether the event belonged to this fallback menu.
     pub fn handle_event(&self, event: &MenuEvent) -> bool {
-        let Some(action) = action_for_id(&event.id, &self.album_keys) else {
+        let Some(action) = action_for_id(&event.id) else {
+            return false;
+        };
+        let _ = self.action_tx.send(action);
+        true
+    }
+
+    /// Maps a click on the status item to an action. Returns whether the event was a left click on
+    /// this item; right clicks are left to the OS, which opens the fallback menu.
+    pub fn handle_icon_event(&self, event: &TrayIconEvent) -> bool {
+        let Some(action) = action_for_icon_event(self.icon.id(), event) else {
             return false;
         };
         let _ = self.action_tx.send(action);
@@ -283,18 +260,8 @@ fn template_icon() -> Result<Icon> {
     )?)
 }
 
-fn song_text(track: &Option<TrayTrack>) -> String {
-    match track {
-        Some(track) => format!("{}{}{}", track.title, SONG_SEPARATOR, track.artist),
-        None => NOT_PLAYING.to_owned(),
-    }
-}
-
 fn changes(old: Option<&TrayState>, new: &TrayState) -> Vec<Change> {
     let mut out = Vec::new();
-    if old.is_none_or(|old| old.track != new.track) {
-        out.push(Change::Song(song_text(&new.track)));
-    }
     let play_pause = if new.playing {
         strings::PAUSE
     } else {
@@ -303,154 +270,158 @@ fn changes(old: Option<&TrayState>, new: &TrayState) -> Vec<Change> {
     if old.is_none_or(|old| old.playing != new.playing) {
         out.push(Change::PlayPause(play_pause.to_owned()));
     }
-    let like = if new.liked {
-        strings::FAVOURITE_REMOVE
-    } else {
-        strings::FAVOURITE_ADD
-    };
-    if old.is_none_or(|old| old.liked != new.liked) {
-        out.push(Change::Like(like.to_owned()));
-    }
-    if old.is_none_or(|old| old.shuffle != new.shuffle) {
-        out.push(Change::Shuffle(new.shuffle));
-    }
-    if old.is_none_or(|old| old.repeat != new.repeat) {
-        out.push(Change::Repeat(new.repeat));
-    }
-    if old.is_none_or(|old| {
-        old.recent_albums
-            .iter()
-            .take(RECENT_ALBUMS)
-            .ne(new.recent_albums.iter().take(RECENT_ALBUMS))
-    }) {
-        let albums = (0..RECENT_ALBUMS)
-            .map(|slot| new.recent_albums.get(slot).cloned())
-            .collect();
-        out.push(Change::Albums(albums));
+    if old.is_none_or(|old| old.track.is_some() != new.track.is_some()) {
+        out.push(Change::Enabled(new.track.is_some()));
     }
     out
 }
 
-fn action_for_id(id: &MenuId, album_keys: &[Option<String>; RECENT_ALBUMS]) -> Option<TrayAction> {
+fn action_for_id(id: &MenuId) -> Option<TrayAction> {
     match id.as_ref() {
         ID_PLAY_PAUSE => Some(TrayAction::TogglePlayback),
         ID_NEXT => Some(TrayAction::Next),
         ID_PREVIOUS => Some(TrayAction::Previous),
-        ID_LIKE => Some(TrayAction::ToggleLike),
-        ID_SHUFFLE => Some(TrayAction::ToggleShuffle),
-        ID_REPEAT => Some(TrayAction::ToggleRepeat),
-        ID_SHOW => Some(TrayAction::Show),
-        ID_QUIT => Some(TrayAction::Quit),
-        ID_SONG => None,
-        other => {
-            let slot = other.strip_prefix(ID_ALBUM_PREFIX)?.parse::<usize>().ok()?;
-            let key = album_keys.get(slot)?.clone()?;
-            Some(TrayAction::PlayAlbum { key })
-        }
+        ID_SHOW_POPOVER => Some(TrayAction::ShowPopover),
+        ID_OPEN => Some(TrayAction::Show),
+        // The app menu's Quit row belongs to AppMenu, which maps its id to MenuAction::Quit.
+        APP_QUIT_ID => None,
+        _ => None,
+    }
+}
+
+fn action_for_icon_event(own_id: &TrayIconId, event: &TrayIconEvent) -> Option<TrayAction> {
+    let TrayIconEvent::Click {
+        id,
+        button,
+        button_state,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    if id != own_id || *button_state != MouseButtonState::Up {
+        return None;
+    }
+    match button {
+        MouseButton::Left => Some(TrayAction::TogglePopover),
+        // Right clicks open the native menu in the OS. Middle clicks do nothing in the spec.
+        MouseButton::Right | MouseButton::Middle => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tray_icon::dpi::PhysicalPosition;
 
-    fn album(slot: usize, name: &str) -> RecentAlbum {
-        RecentAlbum {
-            key: format!("key-{slot}"),
-            name: name.to_owned(),
+    fn click(id: &str, button: MouseButton, state: MouseButtonState) -> TrayIconEvent {
+        TrayIconEvent::Click {
+            id: TrayIconId::new(id),
+            position: PhysicalPosition::new(0.0, 0.0),
+            rect: Default::default(),
+            button,
+            button_state: state,
         }
     }
 
-    fn state() -> TrayState {
+    fn state(track: bool, playing: bool) -> TrayState {
         TrayState {
-            track: Some(TrayTrack {
+            track: track.then(|| TrayTrack {
+                key: "song-key".into(),
                 title: "Song".into(),
                 artist: "Artist".into(),
+                position_ms: 12_000,
+                duration_ms: 180_000,
+                in_library: true,
             }),
-            playing: true,
-            shuffle: false,
-            repeat: false,
+            playing,
             liked: false,
-            recent_albums: vec![album(0, "Album one"), album(1, "Album two")],
+            recent_albums: Vec::new(),
         }
     }
 
     #[test]
-    fn maps_fixed_ids_to_actions() {
-        let keys = Default::default();
+    fn maps_fallback_menu_ids_to_actions() {
         let expected = [
             (ID_PLAY_PAUSE, TrayAction::TogglePlayback),
             (ID_NEXT, TrayAction::Next),
             (ID_PREVIOUS, TrayAction::Previous),
-            (ID_LIKE, TrayAction::ToggleLike),
-            (ID_SHUFFLE, TrayAction::ToggleShuffle),
-            (ID_REPEAT, TrayAction::ToggleRepeat),
-            (ID_SHOW, TrayAction::Show),
-            (ID_QUIT, TrayAction::Quit),
+            (ID_SHOW_POPOVER, TrayAction::ShowPopover),
+            (ID_OPEN, TrayAction::Show),
         ];
         for (id, action) in expected {
-            assert_eq!(action_for_id(&MenuId::new(id), &keys), Some(action));
+            assert_eq!(action_for_id(&MenuId::new(id)), Some(action));
         }
-        assert_eq!(action_for_id(&MenuId::new(ID_SONG), &keys), None);
-        assert_eq!(action_for_id(&MenuId::new("elsewhere"), &keys), None);
+        assert_eq!(action_for_id(&MenuId::new(APP_QUIT_ID)), None);
+        assert_eq!(action_for_id(&MenuId::new("elsewhere")), None);
     }
 
     #[test]
-    fn maps_album_ids_to_library_keys() {
-        let mut keys: [Option<String>; RECENT_ALBUMS] = Default::default();
-        keys[1] = Some("album-key".into());
+    fn left_click_toggles_the_popover() {
+        let id = TrayIconId::new(ID_ICON);
+        let left_up = click(ID_ICON, MouseButton::Left, MouseButtonState::Up);
         assert_eq!(
-            action_for_id(&MenuId::new("tray.album.1"), &keys),
-            Some(TrayAction::PlayAlbum {
-                key: "album-key".into()
-            })
+            action_for_icon_event(&id, &left_up),
+            Some(TrayAction::TogglePopover)
         );
-        assert_eq!(action_for_id(&MenuId::new("tray.album.0"), &keys), None);
-        assert_eq!(action_for_id(&MenuId::new("tray.album.5"), &keys), None);
-        assert_eq!(action_for_id(&MenuId::new("tray.album.x"), &keys), None);
-    }
-
-    #[test]
-    fn unchanged_state_has_no_changes() {
-        let state = state();
-        assert!(changes(None, &state).len() > 1);
-        assert!(changes(Some(&state), &state).is_empty());
-    }
-
-    #[test]
-    fn only_changed_fields_produce_changes() {
-        let before = state();
-        let mut after = before.clone();
-        after.playing = false;
-        after.liked = true;
-        let diff = changes(Some(&before), &after);
         assert_eq!(
-            diff,
+            action_for_icon_event(
+                &id,
+                &click(ID_ICON, MouseButton::Left, MouseButtonState::Down)
+            ),
+            None
+        );
+        assert_eq!(
+            action_for_icon_event(
+                &id,
+                &click(ID_ICON, MouseButton::Right, MouseButtonState::Up)
+            ),
+            None
+        );
+        assert_eq!(
+            action_for_icon_event(
+                &id,
+                &click("elsewhere", MouseButton::Left, MouseButtonState::Up)
+            ),
+            None
+        );
+        assert_eq!(
+            action_for_icon_event(
+                &id,
+                &TrayIconEvent::Leave {
+                    id: id.clone(),
+                    rect: Default::default(),
+                    position: PhysicalPosition::new(0.0, 0.0)
+                }
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn fallback_menu_tracks_play_state_and_queue() {
+        let before = state(true, false);
+        assert_eq!(
+            changes(None, &before),
             vec![
                 Change::PlayPause(strings::PLAY.to_owned()),
-                Change::Like(strings::FAVOURITE_REMOVE.to_owned()),
+                Change::Enabled(true)
             ]
         );
-    }
-
-    #[test]
-    fn album_changes_replace_all_five_slots() {
-        let before = state();
         let mut after = before.clone();
-        after.recent_albums = vec![album(0, "Other")];
-        let diff = changes(Some(&before), &after);
-        assert_eq!(diff.len(), 1);
-        let Change::Albums(albums) = &diff[0] else {
-            panic!("expected album change");
-        };
-        assert_eq!(albums.len(), RECENT_ALBUMS);
-        assert_eq!(albums[0], Some(album(0, "Other")));
-        assert_eq!(albums[1], None);
-    }
-
-    #[test]
-    fn song_row_uses_title_and_artist_or_not_playing() {
-        assert_eq!(song_text(&state().track), "Song — Artist");
-        assert_eq!(song_text(&None), NOT_PLAYING);
+        after.playing = true;
+        assert_eq!(
+            changes(Some(&before), &after),
+            vec![Change::PlayPause(strings::PAUSE.to_owned())]
+        );
+        after.track = None;
+        assert_eq!(
+            changes(Some(&before), &after),
+            vec![
+                Change::PlayPause(strings::PAUSE.to_owned()),
+                Change::Enabled(false)
+            ]
+        );
+        assert!(changes(Some(&after), &after).is_empty());
     }
 }
