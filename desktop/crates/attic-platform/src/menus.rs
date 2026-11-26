@@ -1,5 +1,6 @@
-//! The application menu bar: AppKit's global menu on macOS, per-window menus on Windows and
-//! Linux. Every row comes from the [`ITEMS`] table, so the layout can be changed in one place.
+//! The application menu bar: AppKit's global menu on macOS. Windows and Linux have no menu bar;
+//! the app puts the same commands in the rail's menu instead. Every row comes from the [`ITEMS`]
+//! table, so the layout can be changed in one place.
 //!
 //! The table holds the menus in `DESIGN.md`: the seven top-level sections, the separators, the
 //! Playback › Repeat submenu and the shortcuts from Input › Keyboard. Labels come from
@@ -1234,11 +1235,10 @@ struct MenuState {
 
 /// The application's menu bar.
 ///
-/// Build this on the main thread. On macOS [`AppMenu::new`] installs the menu on `NSApp`; call it
-/// from eframe's app creator, once the event loop is running. On Windows the menu must be attached
-/// to each window with [`Menu::init_for_hwnd`](muda::Menu::init_for_hwnd) using [`AppMenu::menu`],
-/// and on Linux with `init_for_gtk_window` for the GTK backend in use (muda's default needs GTK 3
-/// development libraries installed).
+/// Build this on the main thread, in eframe's app creator once the event loop is running; on
+/// macOS [`AppMenu::new`] installs it on `NSApp`. Windows and Linux show no menu bar: the app's rail
+/// menu carries those commands, with Ctrl in place of ⌘. [`AppMenu::menu`] is only the root handle
+/// for a window that attaches a muda menu itself.
 ///
 /// Predefined items (About, Services, Hide, Show All, the Edit commands, Minimise, Zoom and Bring
 /// All to Front) act on their own and emit no event. The app installs one global [`MenuEvent`]
@@ -1398,7 +1398,7 @@ impl AppMenu {
         })
     }
 
-    /// The root menu, for attaching to a window on Windows and Linux.
+    /// The root menu handle, for a window that attaches a muda menu itself.
     pub fn menu(&self) -> &Menu {
         &self.menu
     }
