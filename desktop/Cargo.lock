@@ -634,6 +634,8 @@ dependencies = [
  "attic-core",
  "crossbeam-channel",
  "directories",
+ "eframe",
+ "egui",
  "log",
  "muda",
  "rfd",
