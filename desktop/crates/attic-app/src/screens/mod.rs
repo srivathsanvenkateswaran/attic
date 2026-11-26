@@ -20,6 +20,8 @@ pub mod queue;
 pub mod recap;
 pub mod search;
 pub mod settings;
+#[cfg(test)]
+pub mod shots;
 pub mod song_menu;
 
 use crate::services::library::CoverKey;
