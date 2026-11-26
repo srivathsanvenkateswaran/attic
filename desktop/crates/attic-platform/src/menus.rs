@@ -1,6 +1,7 @@
 //! The application menu bar: AppKit's global menu on macOS. Windows and Linux have no menu bar;
-//! the app puts the same commands in the rail's menu instead. Every row comes from the [`ITEMS`]
-//! table, so the layout can be changed in one place.
+//! the app puts the same commands in the rail's menu instead. On Windows that mark opens this menu
+//! as a popup against the main window with `AppMenu::show_as_popup`. Every row comes from the
+//! [`ITEMS`] table, so the layout can be changed in one place.
 //!
 //! The table holds the menus in `DESIGN.md`: the seven top-level sections, the separators, the
 //! Playback › Repeat submenu and the shortcuts from Input › Keyboard. Labels come from
@@ -15,6 +16,9 @@ use muda::{
     PredefinedMenuItem, Submenu, accelerator::KeyAccelerator,
 };
 use thiserror::Error;
+
+#[cfg(target_os = "windows")]
+use muda::ContextMenu;
 
 // Labels the spec names without giving them a string id. The system draws these itself.
 const SERVICES: &str = "Services";
@@ -1401,6 +1405,25 @@ impl AppMenu {
     /// The root menu handle, for a window that attaches a muda menu itself.
     pub fn menu(&self) -> &Menu {
         &self.menu
+    }
+
+    /// Opens the menu as a popup, the way the rail's mark does on Windows. `position` is the mark's
+    /// position relative to the window's top-left corner; muda scales logical coordinates with the
+    /// window's DPI. `hwnd` comes from [`crate::media_controls::window_hwnd`] and must stay alive
+    /// while the menu is open. Choices arrive on the global [`MenuEvent`] receiver as usual.
+    ///
+    /// Returns whether a row was chosen.
+    #[cfg(target_os = "windows")]
+    pub fn show_as_popup(
+        &self,
+        hwnd: *mut std::ffi::c_void,
+        position: muda::dpi::Position,
+    ) -> bool {
+        // SAFETY: the caller keeps the main window alive until tracking ends.
+        unsafe {
+            self.menu
+                .show_context_menu_for_hwnd(hwnd as isize, Some(position))
+        }
     }
 
     /// Actions produced by [`AppMenu::handle_event`] and by the app's keyboard handling.
