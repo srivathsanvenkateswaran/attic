@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use attic_analysis::analyzer::SongAnalyzer;
 use attic_analysis::effnet;
 use attic_analysis::melody;
 use attic_analysis::transition_meter::{MIN_CONFIDENCE, TRANSITIONS_VERSION};
@@ -19,6 +20,7 @@ use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use parking_lot::{Mutex, RwLock};
 
 use super::home::{epoch_day_at, now_millis};
+use super::player::{RadioFeed, RadioSeed};
 
 /// Supplies the current library. The library service owns rescanning and swaps this snapshot.
 pub type LibrarySource = Arc<dyn Fn() -> Arc<Library> + Send + Sync>;
@@ -38,6 +40,15 @@ pub enum RadioError {
     Stopped,
     #[error("database: {0}")]
     Store(#[from] attic_store::StoreError),
+}
+
+/// What happened when the seed was checked before a session could start.
+enum SeedAnalysis {
+    Ready,
+    /// The file could not be decoded, so radio cannot play it.
+    Unreadable,
+    /// The model or the store failed; this says nothing about the file.
+    Unavailable,
 }
 
 /// What a screen can read without touching the worker: the Home grid and the last notice.
@@ -440,13 +451,55 @@ impl Worker {
             .unwrap_or_default();
     }
 
-    /// Prepares a session on its first pick. Returns false when the seed has no analysis.
+    /// Analyses the seed on the spot when background analysis has not reached it yet, as Android's
+    /// `ensureAnalyzed` does. Only a file that cannot be decoded is reported as unreadable.
+    fn ensure_analyzed(&mut self, key: &str) -> Result<SeedAnalysis, RadioError> {
+        if self.store.chroma(key)?.is_some() {
+            return Ok(SeedAnalysis::Ready);
+        }
+        let Some(track) = self.library().track(key).cloned() else {
+            return Ok(SeedAnalysis::Unreadable);
+        };
+        let mut analyzer = match SongAnalyzer::new() {
+            Ok(analyzer) => analyzer,
+            Err(error) => {
+                log::error!("could not load the sound model for the radio seed: {error}");
+                return Ok(SeedAnalysis::Unavailable);
+            }
+        };
+        let analysis = analyzer.analyze(key, &track.path, now_millis());
+        if analysis.sound.is_none() {
+            return Ok(SeedAnalysis::Unreadable);
+        }
+        if let Err(error) = self.store.save_song_analysis(
+            analysis.song_analysis.as_ref(),
+            analysis.styles.as_ref(),
+            Some(&analysis.loudness),
+            Some(&analysis.transitions),
+        ) {
+            log::warn!("could not save the analysis of radio seed {key}: {error}");
+            return Ok(SeedAnalysis::Unavailable);
+        }
+        // The seed's embedding was just written; the cached inputs must include it.
+        self.invalidate();
+        Ok(SeedAnalysis::Ready)
+    }
+
+    /// Prepares a session on its first pick. Returns false when the seed cannot be read.
     fn prepare(&mut self, current: &mut Session) -> Result<bool, RadioError> {
-        if self.store.chroma(&current.seed_key)?.is_none() {
-            self.notice(strings::MESSAGE_RADIO_UNREADABLE.to_owned());
-            self.stopped_context = Some(current.context_name.clone());
-            current.dead = true;
-            return Ok(false);
+        match self.ensure_analyzed(&current.seed_key)? {
+            SeedAnalysis::Ready => {}
+            SeedAnalysis::Unreadable => {
+                self.notice(strings::MESSAGE_RADIO_UNREADABLE.to_owned());
+                self.stopped_context = Some(current.context_name.clone());
+                current.dead = true;
+                return Ok(false);
+            }
+            SeedAnalysis::Unavailable => {
+                self.stopped_context = Some(current.context_name.clone());
+                current.dead = true;
+                return Ok(false);
+            }
         }
         let mut steer = current.seed_vector.clone();
         let mut languages = None;
@@ -1133,6 +1186,91 @@ impl Drop for RadioController {
     }
 }
 
+/// The player asks for songs without naming the session, so this adapter remembers the context
+/// `start` returned and passes it to the controller's context-aware calls. Genre and mood seeds
+/// arrive with their song already chosen in `StartRadio::first_keys`; the adapter opens the session
+/// under the seed song, using the mood's name to keep mood radio's limits.
+#[derive(Clone)]
+pub struct PlayerRadioFeed {
+    controller: RadioController,
+    context: Arc<RwLock<Option<String>>>,
+}
+
+impl PlayerRadioFeed {
+    /// Wraps a controller for the player's `RadioFeed` seam.
+    pub fn new(controller: RadioController) -> Self {
+        Self {
+            controller,
+            context: Arc::new(RwLock::new(None)),
+        }
+    }
+}
+
+impl RadioFeed for PlayerRadioFeed {
+    fn start(&self, seed: RadioSeed) -> Option<String> {
+        let context = match seed {
+            RadioSeed::Song { key, name } => {
+                self.controller
+                    .begin(key, Some(name), None, None, Vec::new())
+            }
+            RadioSeed::Genre { key, name } => {
+                self.controller
+                    .begin(key, Some(name), None, None, Vec::new())
+            }
+            RadioSeed::Mood { key, name } => {
+                let mood = Mood::from_id(&name.to_lowercase());
+                self.controller
+                    .begin(key, Some(name), None, mood, Vec::new())
+            }
+        };
+        if context.is_empty() {
+            return None;
+        }
+        *self.context.write() = Some(context.clone());
+        Some(context)
+    }
+
+    fn next(&self, n: usize, exclude: &[String]) -> Vec<String> {
+        let Some(context) = self.context.read().clone() else {
+            return Vec::new();
+        };
+        // The player tops up a running queue, so it is not at the very end when it asks.
+        self.controller.next(context, exclude.to_vec(), n, false)
+    }
+
+    fn played(&self, key: &str) {
+        if let Some(context) = self.context.read().clone() {
+            self.controller.played(context, vec![key.to_owned()]);
+        }
+    }
+
+    fn skipped(&self, key: &str) {
+        self.controller.skipped(key.to_owned());
+    }
+
+    fn stop(&self) {
+        let context = self.context.write().take();
+        self.controller.stop(context);
+    }
+
+    fn is_cross_pick(&self, key: &str) -> bool {
+        self.controller.is_cross_pick(key.to_owned())
+    }
+
+    fn resume(&self, seed: &str, context: &str) {
+        self.controller.resume(seed.to_owned(), context.to_owned());
+        *self.context.write() = Some(context.to_owned());
+    }
+
+    fn continue_from(&self, key: &str, from_context: Option<&str>) -> Option<String> {
+        let context = self
+            .controller
+            .continue_from(key.to_owned(), from_context.map(str::to_owned))?;
+        *self.context.write() = Some(context.clone());
+        Some(context)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
@@ -1366,6 +1504,105 @@ mod tests {
         assert_eq!(0.03, RadioTaste::affinity(true, 0, 0));
         assert!(RadioTaste::affinity(true, 3, 0) > RadioTaste::affinity(false, 3, 0));
         assert_eq!(10, RadioTaste::cross_every(0, 0));
+    }
+
+    #[test]
+    fn an_unreadable_seed_reports_the_radio_message() {
+        let store = attic_store::open(Path::new(":memory:")).unwrap();
+        let radio = controller(store, library(&[], None), |_| Vec::new());
+        let context = radio.begin("missing".to_owned(), None, None, None, Vec::new());
+        assert!(radio.next(context, Vec::new(), 1, false).is_empty());
+        assert_eq!(
+            Some(strings::MESSAGE_RADIO_UNREADABLE.to_owned()),
+            radio.snapshot().message
+        );
+    }
+
+    #[test]
+    fn player_feed_drives_the_queue() {
+        let keys = ["seed", "near", "third", "fourth", "far"];
+        let vectors = [
+            unit(vec![1.0, 0.0]),
+            unit(vec![0.95, 0.3]),
+            unit(vec![0.9, 0.4]),
+            unit(vec![0.85, 0.5]),
+            unit(vec![0.0, 1.0]),
+        ];
+        let store = store_with_songs(&keys, &vectors);
+        let feed = PlayerRadioFeed::new(controller(store, library(&keys, Some("English")), |_| {
+            Vec::new()
+        }));
+
+        let context = feed
+            .start(RadioSeed::Song {
+                key: "seed".to_owned(),
+                name: "Seed".to_owned(),
+            })
+            .unwrap();
+        assert_eq!("Radio · Seed", context);
+        let picks = feed.next(2, &["seed".to_owned()]);
+        assert_eq!(2, picks.len());
+        assert!(!picks.contains(&"seed".to_owned()));
+        feed.played(&picks[0]);
+        feed.skipped(&picks[1]);
+        let next = feed.next(1, &["seed".to_owned()]);
+        assert!(!next.contains(&picks[1]));
+        assert!(!feed.is_cross_pick(&picks[0]));
+
+        feed.stop();
+        assert!(feed.next(2, &[]).is_empty());
+    }
+
+    #[test]
+    fn player_feed_maps_genre_and_mood_seeds() {
+        let keys = ["seed", "near", "far"];
+        let vectors = [
+            unit(vec![1.0, 0.0]),
+            unit(vec![0.95, 0.3]),
+            unit(vec![0.9, 0.4]),
+        ];
+        let feed = PlayerRadioFeed::new(controller(
+            store_with_songs(&keys, &vectors),
+            library(&keys, Some("English")),
+            |_| Vec::new(),
+        ));
+        let genre = feed
+            .start(RadioSeed::Genre {
+                key: "seed".to_owned(),
+                name: "Rock".to_owned(),
+            })
+            .unwrap();
+        assert_eq!("Radio · Rock", genre);
+        assert!(!feed.next(2, &[]).is_empty());
+
+        let keys = ["seed", "local", "fit"];
+        let vectors = [
+            unit(vec![1.0, 0.0]),
+            unit(vec![0.95, 0.3]),
+            unit(vec![0.9, 0.4]),
+        ];
+        let store = store_with_songs(&keys, &vectors);
+        for (key, language) in [("seed", "ta"), ("local", "ta"), ("fit", "hi")] {
+            store
+                .save_language(&SongLanguage {
+                    track_key: key.to_owned(),
+                    language: language.to_owned(),
+                    source: "manual".to_owned(),
+                })
+                .unwrap();
+        }
+        let feed = PlayerRadioFeed::new(controller(store, library(&keys, None), |_| {
+            vec!["fit".to_owned(), "local".to_owned(), "seed".to_owned()]
+        }));
+        let mood = feed
+            .start(RadioSeed::Mood {
+                key: "seed".to_owned(),
+                name: "Chill".to_owned(),
+            })
+            .unwrap();
+        assert_eq!("Radio · Chill", mood);
+        // The mood's fit is closer in sound, but the Hindi song doesn't fit the Tamil seed.
+        assert_eq!(vec!["local".to_owned()], feed.next(2, &[]));
     }
 
     #[test]

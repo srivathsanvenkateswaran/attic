@@ -2,24 +2,20 @@
 //! from the library and saved corrections, then asks `attic_radio::recap` for every period Home
 //! offers. The work runs on one worker thread; screens copy a snapshot.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use attic_core::models::Library;
-use attic_core::records::ListenRow;
 use attic_core::{language_labels, strings};
-use attic_radio::recap::{self, ListenInput, Recap, RecapPeriod};
+use attic_radio::recap::{self, Recap, RecapPeriod};
 use attic_store::{Change, Store};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use parking_lot::RwLock;
 
-use super::home::{
-    Clock, epoch_day_at, epoch_day_of, local_midnight_of_day, local_offset_ms, now_millis,
-};
-
+use super::home::{Clock, epoch_day_of, now_millis};
 use super::radio::LibrarySource;
-
-const DAY_MS: i64 = 86_400_000;
 
 /// The Recap for each period, plus the listen count that decides whether Home shows its card.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,27 +66,6 @@ impl Default for RecapSnapshot {
     }
 }
 
-/// A stored listen moved onto the wall-clock timeline the Recap's UTC arithmetic expects.
-struct WallListen(recap::Listen);
-
-impl ListenInput for WallListen {
-    fn track_key(&self) -> &str {
-        &self.0.track_key
-    }
-    fn started_at(&self) -> i64 {
-        self.0.started_at
-    }
-    fn listened_ms(&self) -> i64 {
-        self.0.listened_ms
-    }
-    fn outcome(&self) -> &str {
-        &self.0.outcome
-    }
-    fn context_name(&self) -> Option<&str> {
-        self.0.context_name.as_deref()
-    }
-}
-
 type Reply<T> = Sender<T>;
 
 enum Command {
@@ -103,6 +78,7 @@ struct Worker {
     store: Store,
     library: LibrarySource,
     clock: Clock,
+    zone: TimeZone,
     snapshot: Arc<RwLock<Arc<RecapSnapshot>>>,
 }
 
@@ -111,58 +87,20 @@ impl Worker {
         *self.snapshot.write() = Arc::new(snapshot);
     }
 
-    /// Recap's arithmetic is UTC-based. Shifting instants by the local offset makes its hours and
-    /// days wall-clock hours and days, as `ZoneId.systemDefault()` does on Android.
-    fn wall_clock(listens: &[ListenRow]) -> Vec<WallListen> {
-        listens
-            .iter()
-            .map(|row| {
-                WallListen(recap::Listen {
-                    track_key: row.track_key.clone(),
-                    started_at: row
-                        .started_at
-                        .saturating_add(local_offset_ms(row.started_at)),
-                    listened_ms: row.listened_ms,
-                    outcome: row.outcome.clone(),
-                    context_name: row.context_name.clone(),
-                })
+    /// The calendar day containing an instant in the Recap's zone. Outside jiff's range the UTC
+    /// day is close enough for the once-a-second day-change check.
+    fn day(millis: i64, zone: &TimeZone) -> i64 {
+        Timestamp::from_millisecond(millis)
+            .map(|stamp| {
+                let date = stamp.to_zoned_datetime(zone.clone()).date();
+                epoch_day_of(date.year() as i32, date.month() as u8, date.day() as u8)
             })
-            .collect()
+            .unwrap_or_else(|_| millis.div_euclid(86_400_000))
     }
 
-    /// Undoes [`Self::wall_clock`] on an instant Recap copied back into its result.
-    fn instant(pseudo_ms: i64) -> i64 {
-        let offset = local_offset_ms(pseudo_ms);
-        let real = pseudo_ms.saturating_sub(offset);
-        pseudo_ms.saturating_sub(local_offset_ms(real))
-    }
-
-    /// Start of the period's first local day, inclusive, in epoch milliseconds.
-    fn start_of(period: RecapPeriod, now_ms: i64) -> i64 {
-        match period {
-            RecapPeriod::AllTime => 0,
-            RecapPeriod::Week => {
-                // Kotlin's Monday-first week, with epoch day 0 a Thursday.
-                let weekday = (epoch_day_at(now_ms) + 3).rem_euclid(7);
-                local_midnight_of_day(epoch_day_at(now_ms) - weekday)
-            }
-            RecapPeriod::Month => {
-                let (year, month, _) = super::home::local_date_at(now_ms);
-                local_midnight_of_day(epoch_day_of(year, month, 1))
-            }
-            RecapPeriod::Year => {
-                let (year, _, _) = super::home::local_date_at(now_ms);
-                local_midnight_of_day(epoch_day_of(year, 1, 1))
-            }
-        }
-    }
-
-    /// Stored corrections and lyrics win over the folder and album guesses in the crate.
-    fn song_info(
-        &self,
-        library: &Library,
-        listens: &[ListenRow],
-    ) -> HashMap<String, recap::SongInfo> {
+    /// Stored corrections and lyrics win over the folder and album guesses in the crate. The crate
+    /// takes these resolved codes and builds one song profile per library track.
+    fn resolved_languages(&self, library: &Library) -> HashMap<String, String> {
         let stored: HashMap<String, String> = self
             .store
             .stored_languages()
@@ -180,32 +118,19 @@ impl Worker {
                 (key, row)
             })
             .collect();
-        let heard: HashSet<&str> = listens.iter().map(|row| row.track_key.as_str()).collect();
         library
             .tracks
             .iter()
-            .filter(|track| heard.contains(track.key.as_str()))
-            .map(|track| {
+            .filter_map(|track| {
                 let text = lyrics.get(&track.key);
-                let language = language_labels::resolve(
+                language_labels::resolve(
                     track.folder.as_deref(),
                     track.album.as_deref(),
                     stored.get(&track.key).map(String::as_str),
                     text.and_then(|row| row.plain.as_deref().or(row.synced.as_deref())),
                     text.is_some_and(|row| row.instrumental),
-                );
-                (
-                    track.key.clone(),
-                    recap::SongInfo {
-                        artist_keys: track
-                            .artist_keys
-                            .iter()
-                            .filter(|key| library.artist_by_key.contains_key(*key))
-                            .cloned()
-                            .collect(),
-                        language,
-                    },
                 )
+                .map(|language| (track.key.clone(), language))
             })
             .collect()
     }
@@ -214,30 +139,25 @@ impl Worker {
         let now_ms = (self.clock)();
         let library = (self.library)();
         let listens = self.store.listens().unwrap_or_default();
-        let info = self.song_info(&library, &listens);
-        let shifted = Self::wall_clock(&listens);
-        let mut recaps = Vec::new();
-        for period in [
+        let resolved = self.resolved_languages(&library);
+        let recaps = [
             RecapPeriod::Week,
             RecapPeriod::Month,
             RecapPeriod::Year,
             RecapPeriod::AllTime,
-        ] {
-            let local_start = Self::start_of(period, now_ms);
-            let start = local_start.saturating_add(local_offset_ms(local_start));
-            let mut built = recap::build(&shifted, start..i64::MAX, &info);
-            if let Some(listen) = built.first_listen.as_mut() {
-                listen.started_at = Self::instant(listen.started_at);
-            }
-            if let Some(logged) = built.logged_since.as_mut() {
-                *logged = Self::instant(*logged);
-            }
-            recaps.push((period, built));
-        }
+        ]
+        .into_iter()
+        .map(|period| {
+            (
+                period,
+                recap::recap_in(period, &listens, &library, &resolved, now_ms, &self.zone),
+            )
+        })
+        .collect();
         let snapshot = RecapSnapshot {
             recaps,
             listen_count: self.store.listen_count().unwrap_or(0),
-            day: epoch_day_at(now_ms),
+            day: Self::day(now_ms, &self.zone),
         };
         if self.snapshot.read().as_ref() != &snapshot {
             self.publish(snapshot);
@@ -269,7 +189,7 @@ impl Worker {
                     }
                 },
                 recv(tick) -> _ => {
-                    if epoch_day_at((self.clock)()) != self.snapshot.read().day {
+                    if Self::day((self.clock)(), &self.zone) != self.snapshot.read().day {
                         self.refresh();
                     }
                 },
@@ -294,6 +214,11 @@ impl RecapRepository {
 
     /// The same repository with an injected clock, for tests.
     pub fn with_clock(store: Store, library: LibrarySource, clock: Clock) -> Self {
+        Self::with_zone(store, library, clock, TimeZone::system())
+    }
+
+    /// The same repository in a fixed zone, so local days are deterministic in tests.
+    fn with_zone(store: Store, library: LibrarySource, clock: Clock, zone: TimeZone) -> Self {
         let snapshot = Arc::new(RwLock::new(Arc::new(RecapSnapshot::default())));
         let (commands, receiver) = unbounded();
         let changes = store.subscribe();
@@ -302,6 +227,7 @@ impl RecapRepository {
             store,
             library,
             clock,
+            zone,
             snapshot: Arc::clone(&snapshot),
         };
         if let Err(error) = std::thread::Builder::new()
@@ -367,9 +293,18 @@ mod tests {
 
     use attic_core::models::{Album, Artist, FolderPlaylist, Track};
     use attic_core::records::{ListeningEvent, SongLanguage};
+    use jiff::civil::date;
 
-    use super::super::home::local_midnight_ms;
     use super::*;
+
+    const DAY_MS: i64 = 86_400_000;
+
+    fn local_ms(zone: &TimeZone, year: i16, month: i8, day: i8, hour: i8, minute: i8) -> i64 {
+        zone.to_zoned_datetime(date(year, month, day).at(hour, minute, 0, 0))
+            .unwrap()
+            .timestamp()
+            .as_millisecond()
+    }
 
     fn track(key: &str, folder: &str) -> Track {
         Track {
@@ -408,7 +343,8 @@ mod tests {
 
     #[test]
     fn recap_counts_the_listens_in_each_period() {
-        let now = local_midnight_ms(now_millis()) + 12 * 3_600_000;
+        let zone = TimeZone::get("Asia/Kolkata").unwrap();
+        let now = local_ms(&zone, 2026, 11, 26, 12, 0);
         let store = attic_store::open(Path::new(":memory:")).unwrap();
         let lib = Arc::new(Library::new(
             vec![
@@ -431,38 +367,66 @@ mod tests {
         store
             .save_language(&SongLanguage {
                 track_key: "two".to_owned(),
-                language: "ta".to_owned(),
+                language: "hi".to_owned(),
                 source: "manual".to_owned(),
             })
             .unwrap();
 
-        let repo = RecapRepository::new(store, Arc::new(move || Arc::clone(&lib)));
+        let repo = RecapRepository::with_zone(
+            store,
+            Arc::new(move || Arc::clone(&lib)),
+            Arc::new(move || now),
+            zone,
+        );
         let week = repo.recap(RecapPeriod::Week);
         assert_eq!(2, week.plays);
         assert_eq!(2, week.song_count);
         assert_eq!(180_000, week.listened_ms);
         assert_eq!(1.0, week.radio_share);
-        assert!(week.languages.iter().any(|share| share.language == "ta"));
+        assert!(week.languages.iter().any(|share| share.language == "hi"));
         let all_time = repo.recap(RecapPeriod::AllTime);
         assert_eq!(3, all_time.plays);
         assert_eq!(3, repo.snapshot().listen_count);
     }
 
     #[test]
-    fn hours_and_period_starts_follow_the_system_zone() {
-        let now = local_midnight_ms(now_millis()) + 12 * 3_600_000;
-        let start = Worker::start_of(RecapPeriod::Week, now);
-        assert!(start <= now);
-        assert_eq!(0, (epoch_day_at(start) + 3).rem_euclid(7));
-        let listens = [ListenRow {
-            track_key: "one".to_owned(),
-            started_at: now,
-            listened_ms: 60_000,
-            outcome: "finished".to_owned(),
-            context_name: None,
-        }];
-        let shifted = Worker::wall_clock(&listens);
-        assert_eq!(now + local_offset_ms(now), shifted[0].0.started_at);
-        assert_eq!(now, Worker::instant(shifted[0].0.started_at));
+    fn hours_and_period_starts_follow_the_zone() {
+        let zone = TimeZone::get("Asia/Kolkata").unwrap();
+        // Half past midnight in Kolkata on 2 November is 19:00 UTC the day before. 2 November
+        // 2026 is a Monday, so it is also the start of that week.
+        let started_at = local_ms(&zone, 2026, 11, 2, 0, 30);
+        assert_eq!(local_ms(&TimeZone::UTC, 2026, 11, 1, 19, 0), started_at);
+        let now = started_at + 3_600_000;
+        let store = attic_store::open(Path::new(":memory:")).unwrap();
+        let lib = Arc::new(Library::new(
+            vec![track("one", "English")],
+            Vec::<Album>::new(),
+            vec![Artist {
+                key: "artist".to_owned(),
+                name: "Artist".to_owned(),
+                tracks: Vec::new(),
+                albums: Vec::new(),
+            }],
+            Vec::<FolderPlaylist>::new(),
+        ));
+        listen(&store, "one", started_at);
+
+        let repo = RecapRepository::with_zone(
+            store,
+            Arc::new(move || Arc::clone(&lib)),
+            Arc::new(move || now),
+            zone.clone(),
+        );
+        let week = repo.recap(RecapPeriod::Week);
+        assert_eq!(1, week.plays);
+        assert_eq!(90_000, week.hours[0]);
+        assert_eq!(
+            Some(date(2026, 11, 2)),
+            week.biggest_day.map(|day| day.date)
+        );
+        assert_eq!(
+            local_ms(&zone, 2026, 11, 2, 0, 0),
+            RecapPeriod::Week.range(now, &zone).start
+        );
     }
 }

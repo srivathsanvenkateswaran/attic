@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use attic_analysis::analyzer::LOUDNESS_VERSION;
 use attic_analysis::transition_meter::TRANSITIONS_VERSION;
 use attic_audio::eq::{
     EqCurve, EqPreset as BuiltInPreset, EqScope, EqTarget, EqualiserState, presets,
@@ -25,9 +26,6 @@ use attic_store::settings::TransitionSetting;
 use crossbeam_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use thiserror::Error;
-
-/// Loudness rows written by the current analyser.
-const LOUDNESS_VERSION: i32 = 1;
 
 #[derive(Debug, Error)]
 pub enum EqualiserError {
@@ -1089,10 +1087,24 @@ mod tests {
         })
         .unwrap();
         db.set_equaliser_on(true).unwrap();
-        assert_eq!(PlaybackUpdate::Current, update(&rx));
-        assert_eq!(
-            Some(curve(0, 3.0).gains().to_vec()),
-            service.curve_for(&song)
-        );
+        // The watcher can report the saved curve before the on switch lands. Wait for the cached
+        // curve rather than treating the first notice as the finished refresh.
+        let wanted = curve(0, 3.0).gains().to_vec();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut saw_current = false;
+        while service.curve_for(&song) != Some(wanted.clone()) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the equaliser cache did not refresh"
+            );
+            if let Ok(notice) = rx.recv_timeout(std::time::Duration::from_millis(50)) {
+                saw_current |= matches!(notice, PlaybackUpdate::Current);
+            }
+        }
+        for notice in rx.try_iter() {
+            saw_current |= matches!(notice, PlaybackUpdate::Current);
+        }
+        assert!(saw_current, "no playback update");
+        assert_eq!(Some(wanted), service.curve_for(&song));
     }
 }
