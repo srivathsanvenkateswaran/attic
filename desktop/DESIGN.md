@@ -44,8 +44,8 @@ Contents: [rules](#rules) · [window](#window) · [colour](#colour) · [type](#t
 - No blur anywhere. Expressive separates surfaces by tone. Scrims are flat colour.
 - Nothing blocks the UI thread: scanning, cover decoding, cover colours, lyrics lookups and analysis
   run on worker threads and hand results to the models; a frame only reads.
-- User-facing strings come from `desktop/crates/attic-app/strings/en.toml`, generated from Android's
-  `res/values/strings.xml` plus the [new desktop strings](#new-strings). No literal in a screen.
+- User-facing strings are `attic_core::strings` constants, generated from Android's
+  `res/values/strings.xml` plus [the new desktop strings](#new-strings). No literal in a screen.
 - Never write the name of another company's product in code, strings or docs.
 
 ## Window
@@ -5961,8 +5961,8 @@ arcs sampled, drawn as a dashed line. Classify the drag once when it enters, not
 ## Copy
 
 - Every string Android has is used under its Android id, from `app/src/main/res/values/strings.xml`.
-  `desktop/tools/strings.py` turns that file and the table below into
-  `desktop/crates/attic-app/strings/en.toml`; plurals keep their `one` and `other` forms and
+  `desktop/scripts/strings.py` turns that file and `desktop/scripts/strings-desktop.txt` into
+  `desktop/crates/attic-core/src/strings.rs`; plurals keep their `one` and `other` forms and
   `%1$s` placeholders.
 - The names are the Android app's: Home, Search, Library, Favourites, Recap, Instant mixes, Mixes,
   Songs, Albums, Artists, Playlists, Up next, Now playing.
