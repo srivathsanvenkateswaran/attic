@@ -12,3 +12,4 @@ rand.workspace = true
 regex.workspace = true
 unicode-normalization.workspace = true
 flate2 = "1"
+unicode-general-category = "1.1"
