@@ -9,6 +9,7 @@ attic-core.workspace = true
 symphonia.workspace = true
 cpal.workspace = true
 rubato.workspace = true
+rtrb.workspace = true
 crossbeam-channel.workspace = true
 parking_lot.workspace = true
 thiserror.workspace = true

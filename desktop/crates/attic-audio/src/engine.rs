@@ -9,7 +9,27 @@
 //! equaliser curve -> its own levelling gain, and the voices are summed with the crossfade gains,
 //! so a song keeps its own curve through a crossfade, as on Android.
 
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use parking_lot::Mutex;
+use rtrb::Producer;
+
+use crate::{
+    effect::{AudioEffect, EffectParam},
+    output::{Output, OutputChange, OutputFormat},
+};
+
+mod mixer;
+
+#[cfg(test)]
+mod tests;
+
+pub use mixer::{FadeCurve, equal_power};
 
 /// One song to play, with the per-song settings the effects need.
 #[derive(Debug, Clone, PartialEq)]
@@ -97,24 +117,55 @@ pub enum EngineEvent {
     Error { key: String, message: String },
 }
 
+/// Builds the effect chain for one voice. The app supplies the equaliser and levelling effects.
+pub type EffectFactory = Arc<dyn Fn(&SongSource) -> Vec<Box<dyn AudioEffect>> + Send + Sync>;
+
 /// Handle to the engine thread. Cheap to clone.
 #[derive(Clone)]
 pub struct Engine {
     commands: crossbeam_channel::Sender<EngineCommand>,
     events: crossbeam_channel::Receiver<EngineEvent>,
     state: std::sync::Arc<parking_lot::Mutex<EngineState>>,
+    fade_curve: mixer::SharedFadeCurve,
 }
 
 impl Engine {
-    /// Starts the engine thread on the default output device.
+    /// Starts the engine thread on the default output device, with a ramped gain per voice.
     pub fn start() -> Self {
-        let (commands, _command_rx) = crossbeam_channel::unbounded();
-        let (_event_tx, events) = crossbeam_channel::unbounded();
+        let factory: EffectFactory = Arc::new(|song: &SongSource| {
+            vec![Box::new(RampedGain::new(song.gain_db)) as Box<dyn AudioEffect>]
+        });
+        Self::start_with(factory)
+    }
+
+    /// Starts the engine thread with the effect chains the app wants on each voice.
+    pub fn start_with(factory: EffectFactory) -> Self {
+        let (commands, command_rx) = crossbeam_channel::unbounded();
+        let (event_tx, events) = crossbeam_channel::unbounded();
+        let state = Arc::new(Mutex::new(EngineState::default()));
+        let fade_curve = mixer::default_fade_curve();
+        let thread_state = Arc::clone(&state);
+        let thread_fade = Arc::clone(&fade_curve);
+        if let Err(err) = thread::Builder::new()
+            .name("attic-audio".to_owned())
+            .spawn(move || {
+                run(command_rx, event_tx, thread_state, thread_fade, factory);
+            })
+        {
+            log::error!("cannot start the audio thread: {err}");
+        }
         Self {
             commands,
             events,
-            state: Default::default(),
+            state,
+            fade_curve,
         }
+    }
+
+    /// Replaces the crossfade curve used from the next transition on. Progress runs 0 to 1 and
+    /// the pair is the outgoing and incoming gain.
+    pub fn set_fade_curve(&self, curve: FadeCurve) {
+        *self.fade_curve.lock() = curve;
     }
 
     pub fn send(&self, command: EngineCommand) {
@@ -130,4 +181,163 @@ impl Engine {
     pub fn state(&self) -> EngineState {
         self.state.lock().clone()
     }
+}
+
+const BLOCK_FRAMES: usize = 512;
+const STATE_INTERVAL: Duration = Duration::from_millis(100);
+const DEVICE_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const FALLBACK_FORMAT: OutputFormat = OutputFormat {
+    sample_rate: 48_000,
+    channels: 2,
+};
+
+fn run(
+    commands: crossbeam_channel::Receiver<EngineCommand>,
+    events: crossbeam_channel::Sender<EngineEvent>,
+    state: Arc<Mutex<EngineState>>,
+    fade_curve: mixer::SharedFadeCurve,
+    factory: EffectFactory,
+) {
+    let mut output: Option<Output> = None;
+    let mut producer: Option<Producer<f32>> = None;
+    let format = match Output::open() {
+        Ok((out, opened_format, ring)) => {
+            output = Some(out);
+            producer = Some(ring);
+            opened_format
+        }
+        Err(err) => {
+            log::warn!("audio output is unavailable: {err}");
+            FALLBACK_FORMAT
+        }
+    };
+    let mut sink = mixer::Mixer::new(format.sample_rate, format.channels, factory, fade_curve);
+    let mut block = vec![0.0; BLOCK_FRAMES * format.channels];
+    let mut raised = Vec::new();
+    let mut last_state = Instant::now();
+    let mut last_poll = Instant::now();
+    let mut pending_state = false;
+
+    loop {
+        match commands.recv_timeout(Duration::from_millis(10)) {
+            Ok(command) => {
+                sink.command(command, &mut raised);
+                pending_state = true;
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        }
+
+        if last_poll.elapsed() >= DEVICE_POLL_INTERVAL {
+            last_poll = Instant::now();
+            match output.as_mut() {
+                Some(out) => match out.poll() {
+                    OutputChange::Reopened(new_format, ring) => {
+                        sink.set_output_format(
+                            new_format.sample_rate,
+                            new_format.channels,
+                            &mut raised,
+                        );
+                        producer = Some(ring);
+                        block.resize(BLOCK_FRAMES * new_format.channels, 0.0);
+                        pending_state = true;
+                    }
+                    OutputChange::Lost(reason) => {
+                        sink.device_lost(&reason, &mut raised);
+                        producer = None;
+                        pending_state = true;
+                    }
+                    OutputChange::None => {}
+                },
+                None => {
+                    if let Ok((out, new_format, ring)) = Output::open() {
+                        sink.set_output_format(
+                            new_format.sample_rate,
+                            new_format.channels,
+                            &mut raised,
+                        );
+                        producer = Some(ring);
+                        output = Some(out);
+                        block.resize(BLOCK_FRAMES * new_format.channels, 0.0);
+                        pending_state = true;
+                    }
+                }
+            }
+        }
+
+        let ready = producer.as_ref().is_some_and(|p| p.slots() >= block.len());
+        if ready {
+            sink.render_into(&mut block, &mut raised);
+            if let Some(producer) = producer.as_mut() {
+                for sample in &block {
+                    let _ = producer.push(*sample);
+                }
+            }
+        }
+
+        for event in raised.drain(..) {
+            if matches!(event, EngineEvent::State(_)) {
+                continue;
+            }
+            let _ = events.send(event);
+            pending_state = true;
+        }
+        pending_state |= sink.take_state_dirty();
+        if pending_state || (sink.state().playing && last_state.elapsed() >= STATE_INTERVAL) {
+            let snapshot = sink.state();
+            *state.lock() = snapshot.clone();
+            let _ = events.send(EngineEvent::State(snapshot));
+            last_state = Instant::now();
+            pending_state = false;
+        }
+    }
+}
+
+/// A gain that ramps changes over 20 ms, used by `Engine::start()` for `gain_db`.
+struct RampedGain {
+    target: f32,
+    current: f32,
+    step: f32,
+}
+
+impl RampedGain {
+    fn new(gain_db: f32) -> Self {
+        let target = db_to_gain(gain_db);
+        Self {
+            target,
+            current: target,
+            step: 0.0,
+        }
+    }
+}
+
+impl AudioEffect for RampedGain {
+    fn configure(&mut self, sample_rate: u32, _channels: usize) {
+        self.step = 1.0 / (sample_rate as f32 * 0.02);
+    }
+
+    fn process(&mut self, frames: &mut [f32]) {
+        if self.current < self.target {
+            self.current = (self.current + self.step).min(self.target);
+        } else if self.current > self.target {
+            self.current = (self.current - self.step).max(self.target);
+        }
+        for sample in frames {
+            *sample *= self.current;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.current = self.target;
+    }
+
+    fn set_param(&mut self, param: &EffectParam) {
+        if let EffectParam::GainDb(db) = param {
+            self.target = db_to_gain(*db);
+        }
+    }
+}
+
+fn db_to_gain(db: f32) -> f32 {
+    10.0_f32.powf(db / 20.0)
 }
