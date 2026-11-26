@@ -25,7 +25,7 @@ case "$action" in
   check|test)
     run cargo fmt --all -- --check || { echo "rustfmt: run 'cargo fmt --all' in desktop/"; status=1; }
     run cargo clippy $scope --all-targets "$@" -- -D warnings || status=1
-    if [ $status = 0 ] && [ "$action" = test ]; then run cargo test $scope "$@" || status=1; fi
+    if [ $status = 0 ] && [ "$action" = test ]; then run cargo test $scope --no-fail-fast "$@" || status=1; fi
     ;;
   build) run cargo build -p attic-app "$@" || status=1 ;;
   run) run cargo build -p attic-app "$@" || status=1; [ $status = 0 ] && exec "$CARGO_TARGET_DIR/debug/attic" ;;
