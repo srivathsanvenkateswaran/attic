@@ -656,12 +656,15 @@ dependencies = [
  "eframe",
  "egui",
  "image",
+ "libc",
  "log",
  "muda",
+ "raw-window-handle",
  "rfd",
  "souvlaki",
  "thiserror 2.0.21",
  "tray-icon",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -19,3 +19,25 @@ ATTIC_HOME=/tmp/attic-data open desktop/dist/Attic.app
 
 `ATTIC_ASSETS` points at a folder with the analysis models when running the binary outside the
 bundle; inside the bundle they are found in `Contents/Resources/assets`.
+
+## Windows
+
+Build on Windows with the MSVC toolchain, Rust 1.90+ and PowerShell:
+
+```
+desktop\scripts\bundle-windows.ps1
+```
+
+This builds `attic.exe` in release mode, copies the analysis models and the licence notices into
+`desktop\dist\Attic`, and zips that folder as `desktop\dist\Attic-windows-x64.zip`. Set
+`ATTIC_TARGET` to use a different Cargo target folder. The models sit in `assets` beside the
+executable; `ATTIC_ASSETS` can point somewhere else.
+
+`packaging\windows\Attic.iss` is the Inno Setup 6 installer script. After bundling, run
+`ISCC desktop\packaging\windows\Attic.iss`. It installs under `%LOCALAPPDATA%\Programs\Attic`, adds
+a Start menu entry, and registers the audio types in `OpenWithProgids`, so Attic appears in "Open
+with" without becoming the default player.
+
+The tray popover opens above the tray, and the app menu opens from the mark at the top of the rail;
+Windows has no native menu bar. `packaging\windows\make_icon.py` rebuilds the executable icon and
+the coloured tray icon from the macOS 1024 px PNG with Pillow.

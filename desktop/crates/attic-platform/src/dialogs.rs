@@ -4,6 +4,8 @@
 //! and their futures are polled on a small worker thread. Call these functions from egui's UI pass
 //! and poll the returned handle on the next frames. On macOS a dialog needs an app run loop; without
 //! a window rfd falls back to a modal panel, which blocks the calling thread until it is dismissed.
+//! On Windows rfd's backend starts its own single-threaded COM apartment for each dialog, so the
+//! worker thread here can poll the future without touching the UI thread.
 
 use std::future::Future;
 use std::path::PathBuf;

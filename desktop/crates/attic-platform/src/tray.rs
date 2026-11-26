@@ -1,10 +1,11 @@
 //! The menu-bar mini player, standing in for the home-screen widget in
 //! `app/src/main/java/app/attic/player/widget/PlayerWidget.kt`.
 //!
-//! The status item is native: the Headroom mark on macOS, the app mark in the tray on Windows and
-//! Linux. A left click on it toggles the mini player, which is **not** a native menu. The app must
-//! draw it as a borderless, transparent, always-on-top egui viewport with one 320 × 273 rounded
-//! surface; see the menu-bar mini player section of `DESIGN.md` and [`TrayState`] for the model it
+//! The status item is native: the Headroom mark as a tinted template on macOS, the coloured app
+//! mark at 32 px in the Windows tray and at 18 px on Linux. A left click toggles the mini player,
+//! which is **not** a native menu. The app draws it as a borderless, transparent, always-on-top egui
+//! viewport with one 320 × 273 rounded surface; see the menu-bar mini player section of
+//! `DESIGN.md` and [`TrayState`] for the model it
 //! reads. This module owns the icon, the click event and the native fallback menu opened by a right
 //! click (or by the only click a Linux tray delivers). The app menu's Quit row is shared with
 //! [`crate::menus::AppMenu`] by using its id here.
@@ -177,7 +178,7 @@ impl Tray {
             &items.quit,
         ])?;
 
-        let icon = template_icon()?;
+        let icon = status_icon()?;
         let builder = TrayIconBuilder::new()
             .with_id(ID_ICON)
             .with_menu(Box::new(menu.clone()))
@@ -242,11 +243,14 @@ impl Tray {
     }
 }
 
-/// Decodes the bundled template so the system recolours it for light and dark menu bars.
-fn template_icon() -> Result<Icon> {
+/// Decodes the bundled mark. macOS gets a template the system tints; Windows gets the coloured
+/// 32 px icon, so it stays legible on both light and dark taskbars.
+fn status_icon() -> Result<Icon> {
     #[cfg(target_os = "macos")]
     const PNG: &[u8] = include_bytes!("../assets/tray-template-36.png");
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    const PNG: &[u8] = include_bytes!("../assets/tray-32.png");
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     const PNG: &[u8] = include_bytes!("../assets/tray-template-18.png");
     let decoded = image::load_from_memory(PNG)?.to_rgba8();
     let (width, height) = decoded.dimensions();

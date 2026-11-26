@@ -3,7 +3,8 @@
 //! macOS registers remote commands against the app's run loop. Create [`MediaControls`] on the main
 //! thread in eframe's creation callback, after the window exists, and keep it in the app struct for
 //! as long as the app runs. Dropping it detaches the handlers. Linux uses MPRIS over D-Bus; Windows
-//! needs the winit window's HWND in `hwnd`.
+//! registers SMTC against the window's HWND. Get that handle from eframe with [`window_hwnd`],
+//! passing `&cc` in the app creator or `&frame` in `update`.
 //!
 //! Position is published as an anchor when playback state changes or the user seeks. The system
 //! advances the elapsed time itself, so routine progress reports do not need to be sent again.
@@ -18,6 +19,21 @@ use souvlaki::{MediaControlEvent, MediaMetadata, MediaPlayback, MediaPosition, P
 
 /// How far a reported position may drift before it counts as a seek.
 const SEEK_TOLERANCE: Duration = Duration::from_secs(2);
+
+/// Extracts the Win32 window handle from eframe's `Frame` or `CreationContext`.
+///
+/// Both implement `raw_window_handle::HasWindowHandle`. Pass `&cc` in the app creator or `&frame`
+/// in `update`; the main window must stay alive while the controls are registered. Returns `None`
+/// on macOS and Linux, and when eframe has no window yet.
+pub fn window_hwnd(handle: &impl raw_window_handle::HasWindowHandle) -> Option<*mut c_void> {
+    use raw_window_handle::RawWindowHandle;
+
+    let window = handle.window_handle().ok()?;
+    match window.as_raw() {
+        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as *mut c_void),
+        _ => None,
+    }
+}
 
 /// Commands from media keys, the lock screen or the system's Now Playing panel.
 #[derive(Clone, Debug, PartialEq)]
@@ -115,7 +131,8 @@ pub struct MediaControls {
 }
 
 impl MediaControls {
-    /// Register with the system. `hwnd` is the window handle; only Windows needs one.
+    /// Register with the system. Only Windows uses `hwnd`: pass [`window_hwnd`] of the eframe
+    /// `CreationContext`, and `None` elsewhere.
     pub fn new(app_name: &str, hwnd: Option<*mut c_void>) -> Result<Self, MediaControlsError> {
         let dbus = dbus_name(app_name);
         let config = PlatformConfig {

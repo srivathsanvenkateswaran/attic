@@ -2,6 +2,11 @@
 //!
 //! `ATTIC_HOME` replaces the system folders with one root, for tests and screenshot runs: data is
 //! `$ATTIC_HOME/data`, cache is `$ATTIC_HOME/cache` and config is `$ATTIC_HOME/config`.
+//!
+//! On Windows `ProjectDirs::from("app", "attic", "Attic")` uses the organisation and app names and
+//! ignores the qualifier: `data_dir()` is `%APPDATA%\attic\Attic\data`, `config_dir()` is
+//! `%APPDATA%\attic\Attic\config` and `cache_dir()` is `%LOCALAPPDATA%\attic\Attic\cache`. The
+//! roaming folders follow the user's profile; no installer path is involved.
 
 use std::env;
 use std::fs;
