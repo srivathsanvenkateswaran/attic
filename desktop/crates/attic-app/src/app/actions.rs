@@ -565,3 +565,176 @@ pub(crate) struct PendingFiles {
     pub backup: Option<PendingDialog<PathBuf>>,
     pub restore: Option<PendingDialog<PathBuf>>,
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Once;
+    use std::time::{Duration, Instant};
+
+    use attic_store::Store;
+    use attic_store::settings::ThemeMode;
+
+    use super::*;
+    use crate::app::{DebugLaunch, PlatformHandles, WindowState};
+    use crate::route::{Overlay, PopupMenu, Route, Tab};
+    use crate::services::Services;
+
+    static HOME: Once = Once::new();
+
+    fn test_app() -> (AtticApp, tempfile::TempDir) {
+        HOME.call_once(|| {
+            let root = tempfile::tempdir().expect("a temporary home");
+            unsafe { std::env::set_var("ATTIC_HOME", root.keep()) };
+        });
+        let root = tempfile::tempdir().expect("a temporary cache");
+        let store = Store::open(Path::new(":memory:")).expect("an in-memory store");
+        let services =
+            Services::with_store_and_cache(store, root.path().join("cache")).expect("services");
+        let app = AtticApp::assemble(
+            services,
+            egui::Context::default(),
+            DebugLaunch::default(),
+            WindowState {
+                width: 1280,
+                height: 800,
+                position: None,
+                fullscreen: false,
+                maximized: false,
+            },
+            ThemeMode::Dark,
+            PlatformHandles {
+                menu: None,
+                tray: None,
+                media: None,
+            },
+        );
+        (app, root)
+    }
+
+    fn wait_for(mut ready: impl FnMut() -> bool) -> bool {
+        let until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < until {
+            if ready() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        ready()
+    }
+
+    #[test]
+    fn navigation_and_layers_dispatch_to_real_state() {
+        let (mut app, _root) = test_app();
+        app.dispatch(AppAction::Navigate(Route::Album("album".into())));
+        assert_eq!(app.router.current(), &Route::Album("album".into()));
+        app.dispatch(AppAction::SelectTab(Tab::Library));
+        assert_eq!(app.router.tab, Tab::Library);
+        app.dispatch(AppAction::Back);
+        assert_eq!(app.router.current(), &Route::Tab(Tab::Library));
+
+        app.dispatch(AppAction::OpenOverlay(Overlay::NowPlaying));
+        app.dispatch(AppAction::OpenDialog(Dialog::SleepTimer));
+        app.dispatch(AppAction::OpenMenu(PopupMenu::Rail));
+        assert!(app.router.has_overlay(Overlay::NowPlaying));
+        assert_eq!(app.router.dialog, Some(Dialog::SleepTimer));
+        assert_eq!(app.router.menu, Some(PopupMenu::Rail));
+        app.dispatch(AppAction::CloseTopmost);
+        assert!(app.router.menu.is_none());
+        assert_eq!(app.router.dialog, Some(Dialog::SleepTimer));
+        app.dispatch(AppAction::CloseDialog);
+        app.dispatch(AppAction::CloseOverlay(Overlay::NowPlaying));
+        assert!(app.router.overlays.is_empty());
+    }
+
+    #[test]
+    fn user_data_actions_reach_the_store() {
+        let (mut app, _root) = test_app();
+        app.dispatch(AppAction::ToggleLike {
+            key: "Music/One.mp3".into(),
+        });
+        app.services.user_data.refresh().expect("a refresh");
+        assert!(app.services.user_data.snapshot().is_liked("Music/One.mp3"));
+        app.dispatch(AppAction::ToggleLike {
+            key: "Music/One.mp3".into(),
+        });
+        app.services.user_data.refresh().expect("a refresh");
+        assert!(!app.services.user_data.snapshot().is_liked("Music/One.mp3"));
+
+        app.dispatch(AppAction::CreatePlaylist {
+            name: " Road trip ".into(),
+        });
+        app.services.user_data.refresh().expect("a refresh");
+        let playlists = app.services.user_data.snapshot().playlists.clone();
+        let id = playlists[0].id;
+        assert_eq!(playlists[0].name, "Road trip");
+
+        app.dispatch(AppAction::AddToPlaylist {
+            id,
+            keys: vec!["Music/One.mp3".into()],
+        });
+        assert_eq!(
+            app.services
+                .user_data
+                .playlist_keys(id)
+                .expect("playlist keys"),
+            vec!["Music/One.mp3".to_owned()]
+        );
+        app.dispatch(AppAction::RemoveFromPlaylist {
+            id,
+            key: "Music/One.mp3".into(),
+        });
+        assert!(
+            app.services
+                .user_data
+                .playlist_keys(id)
+                .expect("playlist keys")
+                .is_empty()
+        );
+        app.dispatch(AppAction::RenamePlaylist {
+            id,
+            name: "Longer trip".into(),
+        });
+        app.dispatch(AppAction::ReorderPlaylist { id, keys: vec![] });
+        app.dispatch(AppAction::DeletePlaylist { id });
+        assert!(
+            app.services
+                .user_data
+                .playlists()
+                .expect("playlists")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn transport_actions_reach_the_player() {
+        let (mut app, _root) = test_app();
+        app.dispatch(AppAction::SetVolume { volume: 2.0 });
+        assert!(wait_for(|| (app.services.player.state().volume - 1.0)
+            .abs()
+            < 0.001));
+        app.dispatch(AppAction::ToggleMute);
+        assert!(wait_for(|| app.services.player.state().volume == 0.0));
+        app.dispatch(AppAction::ToggleMute);
+        assert!(wait_for(|| (app.services.player.state().volume - 1.0)
+            .abs()
+            < 0.001));
+        app.dispatch(AppAction::SetRepeat {
+            mode: crate::services::player::RepeatMode::All,
+        });
+        assert!(wait_for(
+            || app.services.player.state().repeat == crate::services::player::RepeatMode::All
+        ));
+        app.dispatch(AppAction::TextFieldFocus(true));
+        assert!(app.text_field_focused);
+    }
+
+    #[test]
+    fn theme_and_snackbar_actions_apply_without_a_native_menu() {
+        let (mut app, _root) = test_app();
+        app.dispatch(AppAction::SetTheme(ThemeMode::Light));
+        assert!(!app.dark);
+        app.dispatch(AppAction::Snackbar("Saved".into()));
+        assert_eq!(app.router.snackbars[0].message, "Saved");
+    }
+}

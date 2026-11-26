@@ -233,7 +233,8 @@ impl Router {
     pub fn open_overlay(&mut self, overlay: Overlay) {
         if overlay == Overlay::Recap {
             self.overlays.clear();
-        } else if !self.overlays.contains(&overlay) {
+        }
+        if !self.overlays.contains(&overlay) {
             self.overlays.push(overlay);
         }
         self.close_menu();
@@ -353,7 +354,9 @@ mod tests {
         assert!(r.close_topmost());
         assert_eq!(r.overlays, vec![Overlay::NowPlaying]);
         r.toggle_overlay(Overlay::NowPlaying);
-        assert_eq!(r.overlays, vec![Overlay::NowPlaying, Overlay::Queue]);
+        assert!(r.overlays.is_empty());
+        r.open_overlay(Overlay::NowPlaying);
+        r.open_overlay(Overlay::Queue);
         r.toggle_overlay(Overlay::Queue);
         assert_eq!(r.overlays, vec![Overlay::NowPlaying]);
         r.toggle_overlay(Overlay::NowPlaying);
