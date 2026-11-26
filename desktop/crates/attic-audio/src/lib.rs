@@ -4,12 +4,14 @@
 //! crate plays the song it is given and the one it is told comes next.
 
 pub mod decode;
+pub mod effect;
 pub mod engine;
 pub mod eq;
 pub mod levelling;
 pub mod output;
 pub mod transitions;
 
+pub use effect::AudioEffect;
 pub use engine::{
     Engine, EngineCommand, EngineEvent, EngineState, NextSong, SongSource, TransitionPlan,
 };
