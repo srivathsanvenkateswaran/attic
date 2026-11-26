@@ -590,6 +590,7 @@ dependencies = [
 name = "attic-kit"
 version = "1.3.0"
 dependencies = [
+ "eframe",
  "egui",
  "log",
  "serde",
