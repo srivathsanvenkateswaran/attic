@@ -25,6 +25,7 @@ use crate::foundation::text::{TextStyle, measure_text, text_job, text_width};
 use crate::shapes::{CornerRadii, EXTRA_SMALL, paint_filled, rounded_rect_outline, stroke_shape};
 
 use crate::components::inputs::{TextMenuLabels, TextMenuOpts};
+use crate::components::lists::with_group_cell_color;
 
 use super::with_alpha;
 
@@ -443,13 +444,15 @@ pub fn dialog(
                         ..faded_colors
                     };
                     with_scheme(&mut content_ui, &highest, |ui| {
-                        ui.set_width(surface.rect.width());
-                        scroll_area(
-                            ui,
-                            id.with("attic_kit::content"),
-                            ScrollOpts::default(),
-                            content,
-                        );
+                        with_group_cell_color(ui, faded_colors.surface_container_highest, |ui| {
+                            ui.set_width(surface.rect.width());
+                            scroll_area(
+                                ui,
+                                id.with("attic_kit::content"),
+                                ScrollOpts::default(),
+                                content,
+                            );
+                        });
                     });
                     y += content_h;
                 } else {
@@ -466,8 +469,10 @@ pub fn dialog(
                         ..faded_colors
                     };
                     with_scheme(&mut content_ui, &highest, |ui| {
-                        ui.set_width(surface.rect.width());
-                        content(ui);
+                        with_group_cell_color(ui, faded_colors.surface_container_highest, |ui| {
+                            ui.set_width(surface.rect.width());
+                            content(ui);
+                        });
                     });
                 }
                 if has_buttons {
