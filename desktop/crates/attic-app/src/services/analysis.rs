@@ -140,6 +140,14 @@ fn macos_on_ac() -> bool {
     }
 }
 
+/// The worker thread's priority. The app runs analysis below playback and drawing; tests can ask for
+/// normal priority so a loaded machine does not starve the worker they are waiting on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThreadPriority {
+    Background,
+    Normal,
+}
+
 /// Why the indicator is not moving.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PauseReason {
@@ -224,11 +232,26 @@ pub struct AnalysisService {
 impl AnalysisService {
     /// Starts a service that follows the machine's power state.
     pub fn new(store: Store, library: Library) -> Self {
-        Self::with_power_source(store, library, Arc::new(SystemPower))
+        Self::with_power_source_and_priority(
+            store,
+            library,
+            Arc::new(SystemPower),
+            ThreadPriority::Background,
+        )
     }
 
     /// Starts a service with an injected power source, so scheduling can be tested.
     pub fn with_power_source(store: Store, library: Library, power: Arc<dyn PowerSource>) -> Self {
+        Self::with_power_source_and_priority(store, library, power, ThreadPriority::Background)
+    }
+
+    /// Starts a service with an injected power source and a chosen worker priority.
+    pub fn with_power_source_and_priority(
+        store: Store,
+        library: Library,
+        power: Arc<dyn PowerSource>,
+        priority: ThreadPriority,
+    ) -> Self {
         let total = library.tracks.len();
         let shared = Arc::new(Mutex::new(Shared {
             library: Arc::new(library),
@@ -251,7 +274,9 @@ impl AnalysisService {
                 let subscribers = Arc::clone(&subscribers);
                 let power = Arc::clone(&power);
                 move || {
-                    lower_priority();
+                    if priority == ThreadPriority::Background {
+                        lower_priority();
+                    }
                     worker_loop(store, shared, subscribers, receiver, power);
                 }
             })
@@ -643,6 +668,15 @@ fn save_full(store: &Store, key: &str, analysis: Analysis, had_embedding: bool) 
     }
 }
 
+/// Leaves no song shown as current after the worker stops or leaves a plan.
+fn clear_current(shared: &Mutex<Shared>, subscribers: &Mutex<Vec<Sender<AnalysisSnapshot>>>) {
+    {
+        let mut inner = shared.lock();
+        inner.current = None;
+    }
+    publish(shared, subscribers);
+}
+
 fn run_plan(
     store: &Store,
     shared: &Mutex<Shared>,
@@ -666,16 +700,23 @@ fn run_plan(
         let allowed = {
             let inner = shared.lock();
             if inner.stop {
+                clear_current(shared, subscribers);
                 return;
             }
             !inner.paused && (inner.force_on_battery || power.on_ac())
         };
         if !allowed {
+            clear_current(shared, subscribers);
             return;
         }
         let started = Instant::now();
         let key = track.key.clone();
         let now = now_ms();
+        {
+            let mut inner = shared.lock();
+            inner.current = Some(key.clone());
+        }
+        publish(shared, subscribers);
         match what {
             AnalysisNeed::Full => {
                 if analyzer.is_none() {
@@ -683,6 +724,7 @@ fn run_plan(
                         Ok(new_analyzer) => analyzer = Some(new_analyzer),
                         Err(error) => {
                             log::error!("Could not load the sound model: {error}");
+                            clear_current(shared, subscribers);
                             return;
                         }
                     }
@@ -721,10 +763,7 @@ fn run_plan(
             since_moods = 0;
         }
     }
-    {
-        let mut inner = shared.lock();
-        inner.current = None;
-    }
+    clear_current(shared, subscribers);
 }
 
 /// Scores every embedding that is missing, stale, or approximate while its length is now known.
@@ -828,20 +867,78 @@ mod tests {
         }
     }
 
+    /// A WAV with enough audio for one EffNet patch: 128 mel frames at a 256-sample hop is about
+    /// 2.1 s, while the bundled tone.wav is only one second.
+    struct TempTone(PathBuf);
+
+    impl Drop for TempTone {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn long_tone() -> Result<TempTone, std::io::Error> {
+        const RATE: u32 = 16_000;
+        const SAMPLES: u32 = RATE * 3;
+        let mut wav = Vec::with_capacity(44 + SAMPLES as usize * 2);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + SAMPLES * 2).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&RATE.to_le_bytes());
+        wav.extend_from_slice(&(RATE * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(SAMPLES * 2).to_le_bytes());
+        for i in 0..SAMPLES {
+            let t = f64::from(i) / f64::from(RATE);
+            let value =
+                (0.3 * f64::from(i16::MAX) * (2.0 * std::f64::consts::PI * 440.0 * t).sin()) as i16;
+            wav.extend_from_slice(&value.to_le_bytes());
+        }
+        let path = std::env::temp_dir().join(format!(
+            "attic-analysis-tone-{}-{}.wav",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::write(&path, wav)?;
+        Ok(TempTone(path))
+    }
+
     fn wait_for(
         service: &AnalysisService,
         receiver: &Receiver<AnalysisSnapshot>,
         wanted: AnalysisState,
     ) -> AnalysisSnapshot {
-        let deadline = Instant::now() + Duration::from_secs(30);
+        wait_for_observing(service, receiver, wanted, &mut |_| {})
+    }
+
+    /// A loaded machine starves a background worker, so tests wait long enough for the model and
+    /// decode. `observe` sees every published snapshot on the way to `wanted`.
+    fn wait_for_observing(
+        service: &AnalysisService,
+        receiver: &Receiver<AnalysisSnapshot>,
+        wanted: AnalysisState,
+        observe: &mut impl FnMut(&AnalysisSnapshot),
+    ) -> AnalysisSnapshot {
+        let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let snapshot = service.snapshot();
+            observe(&snapshot);
             if snapshot.state == wanted {
                 return snapshot;
             }
             let left = deadline.saturating_duration_since(Instant::now());
             assert!(!left.is_zero(), "never reached {wanted:?}: {snapshot:?}");
-            let _ = receiver.recv_timeout(left.min(WAIT_TICK));
+            if let Ok(update) = receiver.recv_timeout(left.min(WAIT_TICK)) {
+                observe(&update);
+                while let Ok(update) = receiver.try_recv() {
+                    observe(&update);
+                }
+            }
         }
     }
 
@@ -1149,24 +1246,32 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs the shared ONNX environment"]
     fn an_end_to_end_analysis_saves_every_row() -> Result<(), Box<dyn std::error::Error>> {
         let store = store()?;
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../attic-analysis/tests/fixtures/tone.wav");
-        let track = track("tone", &path.to_string_lossy());
-        let service = AnalysisService::with_power_source(
+        let tone = long_tone()?;
+        let track = track("tone", &tone.0.to_string_lossy());
+        let service = AnalysisService::with_power_source_and_priority(
             store.clone(),
             library(vec![track]),
             FakePower::new(true),
+            ThreadPriority::Normal,
         );
         let receiver = service.subscribe();
         let started = Instant::now();
-        let snapshot = wait_for(&service, &receiver, AnalysisState::Done);
+        let mut saw_current = false;
+        let snapshot = wait_for_observing(&service, &receiver, AnalysisState::Done, &mut |s| {
+            if s.state == AnalysisState::Running && s.current.as_deref() == Some("tone") {
+                saw_current = true;
+            }
+        });
         let elapsed = started.elapsed();
         service.stop();
         assert_eq!(snapshot.done, 1);
         assert_eq!(snapshot.total, 1);
+        assert!(
+            saw_current,
+            "the worker never published the song as current"
+        );
         println!("analysed one fixture in {:?}", elapsed);
         let analysis = store.embeddings(MODEL_VERSION)?;
         assert_eq!(analysis.len(), 1);
