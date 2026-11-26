@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use symphonia::core::codecs::audio::{AudioCodecId, AudioDecoder, AudioDecoderOptions, well_known};
+use symphonia::core::codecs::audio::{AudioCodecId, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::MediaSourceStream;
@@ -88,10 +88,7 @@ impl Decoder {
                 params,
             )
         };
-        if params.codec == well_known::CODEC_ID_OPUS {
-            return Err(DecodeError::UnsupportedCodec("Opus".to_owned()));
-        }
-        let decoder = symphonia::default::get_codecs()
+        let decoder = attic_opus::codecs()
             .make_audio_decoder(&params, &AudioDecoderOptions::default().gapless(true))
             .map_err(|_| DecodeError::UnsupportedCodec(describe_codec(params.codec)))?;
         let sample_rate = params.sample_rate.ok_or(DecodeError::NoSampleRate)?;
