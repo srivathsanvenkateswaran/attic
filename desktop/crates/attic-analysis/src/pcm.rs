@@ -98,7 +98,7 @@ pub fn decode(path: &Path) -> Result<DecodedAudio, PcmError> {
         .ok_or(PcmError::MissingParameters)?;
     let length_ms = header_duration_ms(track, header_rate);
     let track_id = track.id;
-    let mut decoder = symphonia::default::get_codecs()
+    let mut decoder = attic_opus::codecs()
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(format_error)?;
 
@@ -244,6 +244,26 @@ mod tests {
     fn decodes_ogg_vorbis() {
         // The local Vorbis encoder only writes two channels.
         check_tone("tone.ogg", 2);
+    }
+
+    #[test]
+    fn decodes_opus() {
+        let decoded = decode(&fixture("tone-mono.opus")).unwrap();
+        // Opus decodes at its native 48 kHz; the mono copy is still resampled to 16 kHz.
+        assert_eq!(1, decoded.channels);
+        assert_eq!(48_000, decoded.sample_rate);
+        assert!(decoded.samples.len() > 40_000, "too few samples");
+        assert!(decoded.mono.len() > 15_000, "too few mono samples");
+        assert!(decoded.length_ms.unwrap_or(0) > 900, "duration");
+        let crossings = decoded
+            .mono
+            .windows(2)
+            .filter(|pair| (pair[0] < 0.0) != (pair[1] < 0.0))
+            .count();
+        assert!(
+            (760..=1020).contains(&crossings),
+            "{crossings} zero crossings"
+        );
     }
 
     #[test]

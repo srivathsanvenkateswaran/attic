@@ -8,7 +8,7 @@ use std::{
 use parking_lot::Mutex as LotMutex;
 
 use crate::{
-    decode::{DecodeError, Decoder},
+    decode::Decoder,
     effect::EffectParam,
     engine::{
         EffectFactory, EngineCommand, EngineEvent, FadeCurve, NextSong, SongSource, TransitionPlan,
@@ -75,12 +75,50 @@ fn decodes_all_the_required_formats() {
 }
 
 #[test]
-fn opus_reports_an_unsupported_codec() {
-    match Decoder::open(&fixture("tone.opus")) {
-        Err(DecodeError::UnsupportedCodec(name)) => assert_eq!(name, "Opus"),
-        Err(err) => panic!("unexpected error: {err}"),
-        Ok(_) => panic!("Opus decoded without a decoder"),
+fn decodes_opus() {
+    for (name, channels) in [
+        ("tone.opus", 2),
+        ("tone-mono.opus", 1),
+        ("tone-stereo.opus", 2),
+    ] {
+        let mut decoder =
+            Decoder::open(&fixture(name)).unwrap_or_else(|err| panic!("{name}: {err}"));
+        assert_eq!(decoder.sample_rate(), 48_000, "{name} sample rate");
+        assert_eq!(decoder.channels(), channels, "{name} channels");
+        let samples = decoder.read(4096, channels).unwrap().to_vec();
+        assert!(samples.len() > 1000, "{name} decoded no audio");
+        assert!(
+            samples.iter().any(|s| s.abs() > 0.01),
+            "{name} decoded silence"
+        );
     }
+}
+
+#[test]
+fn seeks_in_opus() {
+    // libopus rebuilds its prediction state after a reset, so let it settle before comparing.
+    let target: usize = 8640;
+    let warmup: usize = 9600;
+    let mut decoder = Decoder::open(&fixture("tone-long-stereo.opus")).unwrap();
+    decoder.seek(target as u64, 2).unwrap();
+    decoder.read(warmup, 2).unwrap();
+    let seeked = decoder.read(960, 2).unwrap().to_vec();
+
+    let mut reference = Decoder::open(&fixture("tone-long-stereo.opus")).unwrap();
+    let all = reference.read(target + warmup + 960, 2).unwrap().to_vec();
+    let expected = &all[(target + warmup) * 2..];
+    let signal: f64 = expected.iter().map(|s| f64::from(*s) * f64::from(*s)).sum();
+    let noise: f64 = seeked
+        .iter()
+        .zip(expected)
+        .map(|(a, e)| {
+            let d = f64::from(*a) - f64::from(*e);
+            d * d
+        })
+        .sum();
+    let snr = 10.0 * (signal / noise).log10();
+    println!("engine seek: {snr:.2} dB SNR");
+    assert!(snr > 40.0, "engine seek: {snr:.2} dB SNR");
 }
 
 #[test]
