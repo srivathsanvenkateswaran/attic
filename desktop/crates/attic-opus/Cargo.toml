@@ -1,0 +1,9 @@
+[package]
+name = "attic-opus"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+symphonia.workspace = true
+symphonia-adapter-libopus.workspace = true
