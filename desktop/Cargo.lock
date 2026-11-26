@@ -592,9 +592,12 @@ dependencies = [
 name = "attic-kit"
 version = "1.3.0"
 dependencies = [
+ "eframe",
  "egui",
  "log",
+ "memmap2",
  "serde",
+ "ttf-parser",
 ]
 
 [[package]]
