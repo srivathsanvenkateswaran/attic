@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use attic_analysis::analyzer::LOUDNESS_VERSION;
 use attic_analysis::transition_meter::TRANSITIONS_VERSION;
 use attic_audio::eq::{
     EqCurve, EqPreset as BuiltInPreset, EqScope, EqTarget, EqualiserState, presets,
@@ -25,9 +26,6 @@ use attic_store::settings::TransitionSetting;
 use crossbeam_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use thiserror::Error;
-
-/// Loudness rows written by the current analyser.
-const LOUDNESS_VERSION: i32 = 1;
 
 #[derive(Debug, Error)]
 pub enum EqualiserError {
