@@ -4,22 +4,30 @@
 //! egui's `Modal` is not used as it comes: the scrim and the surface are painted by the kit on
 //! their own layers, with the spec's focus, key and motion rules.
 
+use std::ops::Range;
+
 use egui::{
-    Align, Area, Color32, CornerRadius, Event, Id, Key, LayerId, Order, Pos2, Rect, Response,
-    Sense, TextureId, Ui, UiBuilder, UiKind, Vec2, emath::TSTransform,
+    Align, Area, Color32, Context, CornerRadius, FontId, Id, Key, LayerId, Order, Pos2, Rect,
+    Response, Sense, Stroke, TextureId, Ui, UiBuilder, UiKind, Vec2, emath::TSTransform, pos2,
+    text_selection::CCursorRange, vec2, widgets::text_edit::TextEditState,
 };
 
 use crate::color::Scheme;
 use crate::foundation::elevation::Elevation;
 use crate::foundation::focus::focus_ring_if_focused;
-use crate::foundation::motion::{CARET_MS, DEFAULT_SPATIAL, animate_alpha, set_spring, spring};
+use crate::foundation::motion::{
+    CARET_MS, DEFAULT_SPATIAL, FAST_EFFECTS, Spring, animate_alpha, set_spring, spring,
+};
 use crate::foundation::scheme_scope::{scheme, with_scheme};
 use crate::foundation::scroll::{ScrollOpts, scroll_area};
 use crate::foundation::state::{LayerShape, scrim, state_layer};
 use crate::foundation::text::{TextStyle, measure_text, text_job, text_width};
-use crate::shapes::{CornerRadii, EXTRA_SMALL, paint_filled, rounded_rect_outline};
+use crate::shapes::{CornerRadii, EXTRA_SMALL, paint_filled, rounded_rect_outline, stroke_shape};
 
-use super::{stroke_round, with_alpha};
+use crate::components::inputs::{TextMenuLabels, TextMenuOpts};
+use crate::components::lists::with_group_cell_color;
+
+use super::with_alpha;
 
 const DIALOG_SIDE_MARGIN: f32 = 24.0;
 const DIALOG_GAP: f32 = 16.0;
@@ -27,14 +35,12 @@ const BUTTON_GAP: f32 = 8.0;
 const BUTTON_HEIGHT: f32 = 40.0;
 const MAX_CONTENT: f32 = 96.0;
 const FIELD_HEIGHT: f32 = 56.0;
-const FIELD_RADIUS: f32 = EXTRA_SMALL;
+const FIELD_TOP_SPACE: f32 = 8.0;
+const FIELD_TEXT_PAD: f32 = 16.0;
+const FIELD_ERROR_GAP: f32 = 4.0;
 
 fn first_field_key() -> Id {
     Id::NULL.with("attic_kit::dialog_first_field")
-}
-
-fn field_state(id: Id) -> Id {
-    id.with("attic_kit::field_state")
 }
 
 /// The width of a dialog: `opts.width`, never wider than the window less 48 a side.
@@ -438,13 +444,15 @@ pub fn dialog(
                         ..faded_colors
                     };
                     with_scheme(&mut content_ui, &highest, |ui| {
-                        ui.set_width(surface.rect.width());
-                        scroll_area(
-                            ui,
-                            id.with("attic_kit::content"),
-                            ScrollOpts::default(),
-                            content,
-                        );
+                        with_group_cell_color(ui, faded_colors.surface_container_highest, |ui| {
+                            ui.set_width(surface.rect.width());
+                            scroll_area(
+                                ui,
+                                id.with("attic_kit::content"),
+                                ScrollOpts::default(),
+                                content,
+                            );
+                        });
                     });
                     y += content_h;
                 } else {
@@ -461,8 +469,10 @@ pub fn dialog(
                         ..faded_colors
                     };
                     with_scheme(&mut content_ui, &highest, |ui| {
-                        ui.set_width(surface.rect.width());
-                        content(ui);
+                        with_group_cell_color(ui, faded_colors.surface_container_highest, |ui| {
+                            ui.set_width(surface.rect.width());
+                            content(ui);
+                        });
                     });
                 }
                 if has_buttons {
@@ -578,74 +588,109 @@ pub fn confirm_dialog(
     )
 }
 
-/// Options for [`dialog_text_field`]. Ports both `DialogTextField` overloads.
+// Input helpers shared by the dialog field and the other text controls.
+
+fn mix(from: Color32, to: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let channel = |a: u8, b: u8| (f32::from(a) * (1.0 - t) + f32::from(b) * t).round() as u8;
+    Color32::from_rgba_unmultiplied(
+        channel(from.r(), to.r()),
+        channel(from.g(), to.g()),
+        channel(from.b(), to.b()),
+        channel(from.a(), to.a()),
+    )
+}
+
+/// A spring that starts at its target on the first frame, so a control drawn as on never opens off.
+fn settled_spring(ctx: &Context, id: Id, target: f32, spec: Spring) -> f32 {
+    let ready_id = id.with("attic_settled");
+    let ready = ctx.data(|data| data.get_temp::<bool>(ready_id).unwrap_or(false));
+    if !ready {
+        set_spring(ctx, id, target);
+        ctx.data_mut(|data| data.insert_temp(ready_id, true));
+    }
+    spring(ctx, id, target, spec)
+}
+
+/// Scope the caret, selection and blink to the spec while egui does the editing.
+fn field_text_style<R>(ui: &mut Ui, caret: Color32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let seconds = CARET_MS / 1000.0;
+    ui.style_mut().visuals.text_cursor.stroke = Stroke::new(2.0, caret);
+    ui.style_mut().visuals.text_cursor.blink = true;
+    ui.style_mut().visuals.text_cursor.on_duration = seconds;
+    ui.style_mut().visuals.text_cursor.off_duration = seconds;
+    ui.style_mut().visuals.selection.bg_fill = with_alpha(caret, 0.4);
+    add(ui)
+}
+
+/// Draw a rounded border with a gap in its top edge, for a floated dialog label.
+fn outlined_box_with_gap(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    width: f32,
+    color: Color32,
+    gap: Option<Range<f32>>,
+) {
+    let stroke = egui::epaint::PathStroke::new(width, color);
+    let outline = rounded_rect_outline(rect, CornerRadii::same(radius));
+    let Some(gap) = gap else {
+        stroke_shape(painter, &outline, stroke);
+        return;
+    };
+    if outline.len() < 3 {
+        return;
+    }
+    // The outline starts on the top edge at the top-right corner, turns clockwise and ends at
+    // the top-left corner, with the first point repeated. The open path is everything but the
+    // repeated point; the two missing top segments close it around the label's gap.
+    let path = &outline[..outline.len() - 1];
+    painter.add(egui::epaint::Shape::line(path.to_vec(), stroke.clone()));
+    let left = pos2(rect.min.x + radius, rect.min.y);
+    let right = pos2(rect.max.x - radius, rect.min.y);
+    if gap.start > left.x {
+        painter.add(egui::epaint::Shape::line(
+            vec![left, pos2(gap.start.min(right.x), rect.min.y)],
+            stroke.clone(),
+        ));
+    }
+    if gap.end < right.x {
+        painter.add(egui::epaint::Shape::line(
+            vec![pos2(gap.end.max(left.x), rect.min.y), right],
+            stroke,
+        ));
+    }
+}
+
+/// Options for [`dialog_text_field`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FieldOpts<'a> {
-    /// The line under the field, drawn in `error` while set.
+    /// An error line under the field, drawn in `error`.
     pub error: Option<&'a str>,
-    /// Select the whole value when the field first opens, for renaming.
+    /// Select the whole value on the first frame, for a field that opens ready to replace.
     pub select_all_on_open: bool,
-    /// Put the caret after a prefilled value when the field opens.
+    /// Put the caret after a prefilled value instead of at its start.
     pub caret_at_end: bool,
-    /// Let Enter add a newline instead of submitting. Desktop addition for the dialog's focus rule.
+    /// Let Enter add a newline instead of submitting, as the dialog's focus rule needs.
     pub multiline: bool,
 }
 
-/// What a dialog text field reports on this frame. Ports `DialogTextField`'s done action.
+/// What the dialog text field did this frame.
 #[derive(Clone, Debug)]
 pub struct FieldResponse {
-    /// The field's response; click it to take focus.
+    /// The text editor's response.
     pub response: Response,
-    /// The value changed on this frame.
+    /// The value changed this frame.
     pub changed: bool,
-    /// Enter was pressed in a single-line field.
+    /// Enter was pressed in the field.
     pub submitted: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct FieldState {
-    caret: usize,
-    selection: Option<(usize, usize)>,
-    opened: bool,
-}
-
-fn char_before(text: &str, at: usize) -> usize {
-    text[..at]
-        .char_indices()
-        .next_back()
-        .map_or(0, |(index, _)| index)
-}
-
-fn char_after(text: &str, at: usize) -> usize {
-    text[at..]
-        .char_indices()
-        .nth(1)
-        .map_or(text.len(), |(index, _)| at + index)
-}
-
-fn insert(text: &mut String, at: usize, value: &str) -> usize {
-    let at = at.min(text.len());
-    if !text.is_char_boundary(at) {
-        return at;
-    }
-    text.insert_str(at, value);
-    at + value.len()
-}
-
-fn remove_range(text: &mut String, from: usize, to: usize) -> usize {
-    let from = from.min(text.len());
-    let to = to.min(text.len()).max(from);
-    if !text.is_char_boundary(from) || !text.is_char_boundary(to) {
-        return from;
-    }
-    text.replace_range(from..to, "");
-    from
-}
-
-/// An outlined, single-line dialog field with a floating label and an error line.
+/// The outlined field from `Surfaces.kt` · `DialogTextField`, both overloads.
 ///
-/// Ports `DialogTextField` (both overloads). The caller owns `value`; the caret and selection are
-/// kept by the kit in egui's data map under the field's `Id`.
+/// The box is 56 tall with 4 point corners. Its border is `outline` at rest and 2 point `primary`
+/// while focused; the label floats onto the top border and the caret and selection follow the
+/// field's own style. Editing is egui's; everything around it is drawn by the kit.
 pub fn dialog_text_field(
     ui: &mut Ui,
     value: &mut String,
@@ -654,390 +699,170 @@ pub fn dialog_text_field(
 ) -> FieldResponse {
     let ctx = ui.ctx().clone();
     let colors = scheme(ui);
-    let id = ui.scope_id().with(("attic_kit::dialog_field", label));
-    let width = ui.available_width();
-    let error_h = opts
-        .error
-        .map(|error| {
-            crate::foundation::text::measure_text(ui, TextStyle::BodySmall, error, width, 1).y + 4.0
-        })
-        .unwrap_or(0.0);
-    ui.add_space(8.0);
-    let rect = ui
-        .allocate_response(Vec2::new(width, FIELD_HEIGHT + error_h), Sense::CLICK)
-        .rect;
-    let box_rect = Rect::from_min_size(rect.min, Vec2::new(width, FIELD_HEIGHT));
-    let response = ui.interact(box_rect, id, Sense::click());
-    if response.clicked() || response.has_focus() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
-    }
-    if response.clicked() {
-        response.request_focus();
-    }
-    let mut state = ctx
-        .data(|data| data.get_temp::<FieldState>(field_state(id)))
-        .unwrap_or(FieldState {
-            caret: if opts.caret_at_end { value.len() } else { 0 },
-            selection: if opts.select_all_on_open {
-                Some((0, value.len()))
-            } else {
-                None
-            },
-            opened: false,
-        });
+    ui.add_space(FIELD_TOP_SPACE);
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(ui.available_width().max(24.0), FIELD_HEIGHT),
+        Sense::hover(),
+    );
+    let field_id = ui.scope_id().with("attic_dialog_field");
     let pending = ctx.data(|data| data.get_temp::<Option<Id>>(first_field_key()));
     if pending == Some(None) {
-        ctx.data_mut(|data| data.insert_temp(first_field_key(), Some(id)));
-        response.request_focus();
+        ctx.data_mut(|data| data.insert_temp(first_field_key(), Some(field_id)));
+        ui.memory_mut(|memory| memory.request_focus(field_id));
     }
-    if !state.opened {
-        state.opened = true;
-        if opts.select_all_on_open {
-            state.selection = Some((0, value.len()));
-            state.caret = value.len();
-        } else if opts.caret_at_end {
-            state.caret = value.len();
-            state.selection = None;
-        }
+    if opts.multiline {
+        ctx.data_mut(|data| data.insert_temp(field_id.with("attic_kit::multiline"), true));
     }
-    if !response.has_focus() {
-        state.selection = None;
-    }
-
-    text_menu(ui, value, &mut state);
-    let mut changed = false;
-    let mut submitted = false;
-    if response.has_focus() {
-        let events = ui.input(|input| input.events.clone());
-        for event in events {
-            match event {
-                Event::Text(text) => {
-                    if let Some((from, to)) = state.selection.take() {
-                        state.caret = remove_range(value, from, to);
-                    }
-                    state.caret = insert(value, state.caret, &text);
-                    changed = true;
-                }
-                Event::Paste(text) => {
-                    if let Some((from, to)) = state.selection.take() {
-                        state.caret = remove_range(value, from, to);
-                    }
-                    state.caret = insert(value, state.caret, &text);
-                    changed = true;
-                }
-                Event::Key {
-                    key, pressed: true, ..
-                } => match key {
-                    Key::Backspace => {
-                        if let Some((from, to)) = state.selection.take() {
-                            state.caret = remove_range(value, from, to);
-                            changed = true;
-                        } else if state.caret > 0 {
-                            let previous = char_before(value, state.caret);
-                            state.caret = remove_range(value, previous, state.caret);
-                            changed = true;
-                        }
-                    }
-                    Key::Delete => {
-                        if let Some((from, to)) = state.selection.take() {
-                            state.caret = remove_range(value, from, to);
-                            changed = true;
-                        } else if state.caret < value.len() {
-                            let next = char_after(value, state.caret);
-                            state.caret = remove_range(value, state.caret, next);
-                            changed = true;
-                        }
-                    }
-                    Key::ArrowLeft => {
-                        if let Some((from, to)) = state.selection {
-                            state.caret = from.min(to);
-                            state.selection = None;
-                        } else if state.caret > 0 {
-                            state.caret = char_before(value, state.caret);
-                        }
-                    }
-                    Key::ArrowRight => {
-                        if let Some((from, to)) = state.selection {
-                            state.caret = from.max(to);
-                            state.selection = None;
-                        } else if state.caret < value.len() {
-                            state.caret = char_after(value, state.caret);
-                        }
-                    }
-                    Key::Home => {
-                        state.caret = 0;
-                        state.selection = None;
-                    }
-                    Key::End => {
-                        state.caret = value.len();
-                        state.selection = None;
-                    }
-                    Key::Enter if !opts.multiline => submitted = true,
-                    Key::Enter => {
-                        state.caret = insert(value, state.caret, "\n");
-                        changed = true;
-                    }
-                    Key::A if ui.input(|input| input.modifiers.command_only()) => {
-                        state.selection = Some((0, value.len()));
-                        state.caret = value.len();
-                    }
-                    _ => {}
-                },
-                Event::Copy => {
-                    ctx.copy_text(value.clone());
-                }
-                Event::Cut => {
-                    if let Some((from, to)) = state.selection {
-                        ctx.copy_text(value[from..to].to_owned());
-                        state.caret = remove_range(value, from, to);
-                        state.selection = None;
-                        changed = true;
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    ctx.data_mut(|data| data.insert_temp(field_state(id), state.clone()));
-    ctx.data_mut(|data| {
-        data.insert_temp(id.with("attic_kit::multiline"), opts.multiline);
-    });
-
-    let focused = response.has_focus();
-    let border = if opts.error.is_some() {
+    let focused = ui.memory(|memory| memory.has_focus(field_id));
+    let float = settled_spring(
+        ui.ctx(),
+        field_id.with("label_float"),
+        if focused || !value.is_empty() {
+            1.0
+        } else {
+            0.0
+        },
+        DEFAULT_SPATIAL,
+    );
+    let color_t = settled_spring(
+        ui.ctx(),
+        field_id.with("label_color"),
+        if focused { 1.0 } else { 0.0 },
+        FAST_EFFECTS,
+    );
+    let error = opts.error;
+    let border_color = if error.is_some() {
         colors.error
     } else if focused {
         colors.primary
     } else {
         colors.outline
     };
-    let border_width = if focused { 2.0 } else { 1.0 };
-    stroke_round(
-        ui.painter(),
-        box_rect.shrink(1.0),
-        CornerRadii::same(FIELD_RADIUS),
-        border_width,
-        border,
-    );
-    let floating = focused || !value.is_empty();
-    let label_width = text_width(ui, TextStyle::BodyLarge, label);
-    let label_style = if focused {
+    let border_width = if focused || error.is_some() { 2.0 } else { 1.0 };
+
+    let label_style = if float > 0.5 {
         TextStyle::BodySmall
     } else {
         TextStyle::BodyLarge
     };
-    if floating {
-        let gap = Rect::from_min_max(
-            egui::pos2(box_rect.min.x + 12.0, box_rect.min.y),
-            egui::pos2(
-                box_rect.min.x + 16.0 + label_width + 4.0,
-                box_rect.min.y + 2.0,
-            ),
-        );
-        ui.painter()
-            .rect_filled(gap, 0.0, colors.surface_container_high);
-        ui.put(
-            Rect::from_min_size(
-                egui::pos2(box_rect.min.x + 16.0, box_rect.min.y - 8.0),
-                Vec2::new(label_width + 8.0, 16.0),
-            ),
-            egui::Label::new(text_job(
-                label_style,
-                label,
-                if opts.error.is_some() {
-                    colors.error
-                } else if focused {
-                    colors.primary
-                } else {
-                    colors.on_surface_variant
-                },
-                f32::INFINITY,
-                1,
-                Align::LEFT,
-            ))
-            .selectable(false),
-        );
+    let resting_label = text_job(
+        TextStyle::BodyLarge,
+        label,
+        colors.on_surface_variant,
+        rect.width() - FIELD_TEXT_PAD * 2.0,
+        1,
+        Align::LEFT,
+    );
+    let label_width = ui.painter().layout_job(resting_label.clone()).rect.width();
+    let label_color = if error.is_some() {
+        colors.error
     } else {
-        ui.put(
-            Rect::from_min_size(
-                egui::pos2(box_rect.min.x + 16.0, box_rect.center().y - 12.0),
-                Vec2::new(label_width + 8.0, 24.0),
-            ),
-            egui::Label::new(text_job(
-                label_style,
-                label,
-                colors.on_surface_variant,
-                f32::INFINITY,
-                1,
-                Align::LEFT,
-            ))
-            .selectable(false),
-        );
-    }
-
-    let text_x = box_rect.min.x + 16.0;
-    let text_width = (box_rect.width() - 32.0).max(0.0);
-    if let Some((from, to)) = state.selection {
-        let lo = from.min(to).min(value.len());
-        let hi = to.max(from).min(value.len());
-        if lo < hi && value.is_char_boundary(lo) && value.is_char_boundary(hi) {
-            let before =
-                crate::foundation::text::text_width(ui, TextStyle::BodyLarge, &value[..lo]);
-            let selected =
-                crate::foundation::text::text_width(ui, TextStyle::BodyLarge, &value[lo..hi]);
-            ui.painter().rect_filled(
-                Rect::from_min_size(
-                    egui::pos2(text_x + before, box_rect.min.y + 14.0),
-                    Vec2::new(selected, 28.0),
-                ),
-                0.0,
-                with_alpha(colors.primary, 0.4),
-            );
-        }
-    }
+        mix(
+            colors.on_surface_variant,
+            if focused {
+                colors.primary
+            } else {
+                colors.on_surface_variant
+            },
+            color_t,
+        )
+    };
+    let label_x = rect.min.x + FIELD_TEXT_PAD;
+    let label_y = rect.center().y + (12.0 - 16.0) * float;
+    let floated_job = text_job(
+        label_style,
+        label,
+        label_color,
+        rect.width() - FIELD_TEXT_PAD * 2.0,
+        1,
+        Align::LEFT,
+    );
     ui.put(
         Rect::from_min_size(
-            egui::pos2(text_x, box_rect.center().y - 12.0),
-            Vec2::new(text_width, 24.0),
+            pos2(label_x, label_y - 10.0),
+            vec2(rect.width() - FIELD_TEXT_PAD * 2.0, 20.0),
         ),
-        egui::Label::new(text_job(
-            TextStyle::BodyLarge,
-            value.as_str(),
-            colors.on_surface,
-            text_width,
-            1,
-            Align::LEFT,
-        ))
-        .selectable(false),
+        egui::Label::new(floated_job).selectable(false),
     );
-    if focused {
-        let blink = ((ui.input(|input| input.time * 1000.0) / f64::from(CARET_MS)) as u64)
-            .is_multiple_of(2);
-        if blink {
-            let before = crate::foundation::text::text_width(
-                ui,
-                TextStyle::BodyLarge,
-                &value[..state.caret.min(value.len())],
-            );
-            let x = text_x + before;
-            ui.painter().rect_filled(
-                Rect::from_min_size(egui::pos2(x, box_rect.min.y + 14.0), Vec2::new(2.0, 28.0)),
-                0.0,
-                if opts.error.is_some() {
-                    colors.error
-                } else {
-                    colors.primary
-                },
-            );
-        }
-    }
-    if let Some(error) = opts.error {
-        ui.put(
-            Rect::from_min_size(
-                egui::pos2(box_rect.min.x + 16.0, box_rect.max.y + 4.0),
-                Vec2::new((width - 32.0).max(0.0), error_h.max(0.0)),
-            ),
-            egui::Label::new(text_job(
-                TextStyle::BodySmall,
-                error,
-                colors.error,
-                (width - 32.0).max(0.0),
-                1,
-                Align::LEFT,
+
+    let gap = (float > 0.5).then_some(label_x + 12.0 - FIELD_TEXT_PAD..label_x + label_width + 4.0);
+    outlined_box_with_gap(
+        ui.painter(),
+        rect,
+        EXTRA_SMALL,
+        border_width,
+        border_color,
+        gap,
+    );
+
+    let text_rect = Rect::from_min_max(
+        pos2(rect.min.x + FIELD_TEXT_PAD, rect.min.y),
+        pos2(rect.max.x - FIELD_TEXT_PAD, rect.max.y),
+    );
+    if opts.select_all_on_open && egui::TextEdit::load_state(ui.ctx(), field_id).is_none() {
+        let mut state = TextEditState::default();
+        state.cursor.set_char_range(if opts.caret_at_end {
+            Some(CCursorRange::one(
+                egui::epaint::text::cursor::CCursor::end_of_str(value),
             ))
-            .selectable(false),
-        );
+        } else {
+            Some(CCursorRange::select_all_str(value))
+        });
+        egui::TextEdit::store_state(ui.ctx(), field_id, state);
     }
+    let caret = if error.is_some() {
+        colors.error
+    } else {
+        colors.primary
+    };
+    let style = TextStyle::BodyLarge;
+    let text_response = field_text_style(ui, caret, |ui| {
+        ui.put(
+            text_rect,
+            egui::TextEdit::singleline(value)
+                .id(field_id)
+                .frame(egui::Frame::NONE)
+                .background_color(Color32::TRANSPARENT)
+                .margin(egui::Margin::ZERO)
+                .font(FontId::new(
+                    style.type_style().size,
+                    style.type_style().font_family(),
+                ))
+                .text_color(colors.on_surface)
+                .desired_width(text_rect.width())
+                .clip_text(true)
+                .min_size(vec2(text_rect.width(), text_rect.height()))
+                .cursor_at_end(opts.caret_at_end),
+        )
+    });
+    if let Some(message) = error {
+        ui.add_space(FIELD_ERROR_GAP);
+        crate::foundation::text::text_colored(ui, TextStyle::BodySmall, message, colors.error);
+    }
+
+    crate::components::inputs::text_menu(
+        ui,
+        &text_response,
+        value,
+        TextMenuOpts {
+            id: field_id.with("text_menu"),
+            labels: TextMenuLabels::default(),
+            clipboard: None,
+        },
+    );
 
     FieldResponse {
-        response,
-        changed,
-        submitted,
+        changed: text_response.changed(),
+        submitted: text_response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)),
+        response: text_response,
     }
-}
-
-/// A secondary click's Cut, Copy, Paste and Select all menu. Ports the desktop text menu.
-fn text_menu(ui: &mut Ui, value: &mut String, state: &mut FieldState) {
-    let ctx = ui.ctx().clone();
-    let at = ui.input(|input| {
-        input
-            .pointer
-            .secondary_clicked()
-            .then(|| input.pointer.interact_pos().unwrap_or(Pos2::ZERO))
-    });
-    let Some(at) = at else { return };
-    let menu_id = ui.scope_id().with("attic_kit::text_menu");
-    crate::foundation::menu::open_context_menu(&ctx, menu_id, at);
-    let has_selection = state.selection.is_some();
-    let pasted = ui.input(|input| {
-        input
-            .events
-            .iter()
-            .find_map(|event| match event {
-                Event::Paste(text) => Some(text.clone()),
-                _ => None,
-            })
-            .unwrap_or_default()
-    });
-    crate::foundation::menu::context_menu(ui, menu_id, at, |menu| {
-        if menu.item(crate::foundation::menu::MenuItem {
-            symbol: None,
-            label: "Cut",
-            danger: false,
-            checked: None,
-            shortcut: Some("⌘X"),
-            enabled: has_selection,
-        }) && let Some((from, to)) = state.selection
-        {
-            ctx.copy_text(value[from..to].to_owned());
-            state.caret = remove_range(value, from, to);
-            state.selection = None;
-        }
-        if menu.item(crate::foundation::menu::MenuItem {
-            symbol: None,
-            label: "Copy",
-            danger: false,
-            checked: None,
-            shortcut: Some("⌘C"),
-            enabled: has_selection,
-        }) && let Some((from, to)) = state.selection
-        {
-            ctx.copy_text(value[from..to].to_owned());
-        }
-        if menu.item(crate::foundation::menu::MenuItem {
-            symbol: None,
-            label: "Paste",
-            danger: false,
-            checked: None,
-            shortcut: Some("⌘V"),
-            enabled: !pasted.is_empty(),
-        }) && !pasted.is_empty()
-        {
-            if let Some((from, to)) = state.selection.take() {
-                state.caret = remove_range(value, from, to);
-            }
-            state.caret = insert(value, state.caret, &pasted);
-        }
-        menu.divider();
-        if menu.item(crate::foundation::menu::MenuItem {
-            symbol: None,
-            label: "Select all",
-            danger: false,
-            checked: None,
-            shortcut: Some("⌘A"),
-            enabled: true,
-        }) {
-            state.selection = Some((0, value.len()));
-            state.caret = value.len();
-        }
-    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Symbol, symbol, symbol_job};
-    use egui::Modifiers;
+    use egui::{Event, Modifiers};
 
     fn test_ctx() -> egui::Context {
         let ctx = egui::Context::default();
@@ -1077,20 +902,6 @@ mod tests {
             &[200.0, 200.0],
         );
         assert!(squeezed[1].max.x <= 76.0 + 0.01);
-    }
-
-    #[test]
-    fn text_editing_keeps_character_boundaries() {
-        let mut value = "aé中".to_owned();
-        let at = char_before(&value, value.len());
-        assert_eq!(at, 3);
-        let caret = insert(&mut value, at, "!");
-        assert_eq!(value, "aé!中");
-        assert_eq!(caret, 4);
-        let caret = remove_range(&mut value, 1, 3);
-        assert_eq!(value, "a!中");
-        assert_eq!(caret, 1);
-        assert_eq!(char_after("abc", 1), 2);
     }
 
     #[test]
@@ -1240,11 +1051,68 @@ mod tests {
                     ..FieldOpts::default()
                 },
             );
-            assert_eq!(field.response.rect.width(), 400.0);
+            assert_eq!(field.response.rect.width(), 400.0 - 2.0 * FIELD_TEXT_PAD);
             assert!(field.response.rect.height() >= FIELD_HEIGHT);
             assert!(!field.changed && !field.submitted);
         });
         assert!(!output.shapes.is_empty());
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn a_field_is_56_tall_with_a_floating_label() {
+        let ctx = test_ctx();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(400.0);
+            let before = ui.cursor().min.y;
+            let mut value = String::new();
+            let field = dialog_text_field(ui, &mut value, "Playlist name", FieldOpts::default());
+            assert_eq!(field.response.rect.height(), 56.0);
+            assert!(ui.cursor().min.y >= before + 64.0);
+        })
+        .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn a_field_reports_submission_and_draws_its_error_line() {
+        let ctx = test_ctx();
+        let mut value = "hello".to_owned();
+        let id = {
+            let mut captured = None;
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_width(400.0);
+                dialog_text_field(ui, &mut value, "Name", FieldOpts::default());
+                captured = Some(ui.scope_id().with("attic_dialog_field"));
+            })
+            .drop_without_applying_deltas();
+            captured.unwrap()
+        };
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        let enter = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+            events: vec![Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let output = ctx.run_ui(enter, |ui| {
+            ui.set_width(400.0);
+            let field = dialog_text_field(
+                ui,
+                &mut value,
+                "Name",
+                FieldOpts {
+                    error: Some("Name already used"),
+                    ..FieldOpts::default()
+                },
+            );
+            assert!(field.submitted);
+        });
+        assert!(output.shapes.len() > 1);
         output.drop_without_applying_deltas();
     }
 

@@ -16,6 +16,10 @@ pub mod theme;
 pub mod typography;
 
 pub use color::{Hct, Scheme, contrast_ratio, seed_from_pixels};
+pub use components::{
+    buttons::*, covers::*, inputs::*, lists::*, navigation::*, play_controls::*, surfaces::*,
+    tiles::*,
+};
 pub use foundation::*;
 pub use shapes::CornerRadii;
 pub use symbols::Symbol;

@@ -1,9 +1,9 @@
 //! Port of DESIGN.md's Tiles section and the tile parts of `ExpressiveHome.kt` and
 //! `ExpressiveSearch.kt`. Components here take plain values and closures; they never read app state.
 //!
-//! Covers are drawn from `shapes.rs` directly. Once `components/covers.rs` lands, the `art` closures
-//! of [`tile`], [`recap_card`] and [`browse_tile`] can call its covers and mosaics, and the private
-//! [`draw_cover`] here can be replaced by its `cover` and `artist_cover`.
+//! The art slots are generic closures: [`tile`], [`recap_card`] and [`browse_tile`] draw whatever
+//! the caller passes. Tiles that own their art use [`covers`], and the playing wave comes from
+//! [`play_controls`] so both styles read the same tokens.
 
 use egui::containers::scroll_area::{DragScroll, ScrollBarVisibility, ScrollSource};
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
@@ -12,10 +12,12 @@ use egui::{
     Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
+use crate::components::covers::{self, CoverShape};
+use crate::components::play_controls::now_playing_wave;
 use crate::foundation;
-use crate::foundation::motion::{SCROLL_SETTLE_MS, WAVE_PERIOD_MS};
+use crate::foundation::motion::SCROLL_SETTLE_MS;
 use crate::foundation::spacing::{columns, space};
-use crate::shapes::{self, CornerRadii, NOW_AMPLITUDE, NOW_STROKE, NOW_WAVELENGTH};
+use crate::shapes::{self, CornerRadii};
 use crate::{Symbol, TextStyle};
 
 /// The options of [`tile`], porting `Tile`'s named parameters.
@@ -78,15 +80,6 @@ pub enum HeroArt {
 // ---------------------------------------------------------------------------
 // Pure layout
 // ---------------------------------------------------------------------------
-
-/// `tileColumns` from `AdaptiveLayout.kt`: cells at least 160 wide, 12 between them.
-pub fn tile_columns(pane: f32) -> usize {
-    columns(
-        pane - 2.0 * space::PAGE_MARGIN,
-        space::TILE_MIN,
-        space::SHELF_GAP,
-    )
-}
 
 /// `browseColumns` for Search: cells at least 180 wide, 8 between them.
 pub fn browse_columns(pane: f32) -> usize {
@@ -565,47 +558,6 @@ fn place_art(ui: &mut Ui, rect: Rect, art: impl FnOnce(&mut Ui, f32)) {
     });
 }
 
-fn draw_cover(ui: &mut Ui, art: Option<TextureId>, size: f32, cookie: bool) -> Response {
-    let size = size.max(1.0);
-    let response = ui.allocate_response(vec2(size, size), Sense::hover());
-    let rect = response.rect;
-    let scheme = foundation::scheme(ui);
-    let outline = if cookie {
-        shapes::COOKIE.outline(rect, 0.0)
-    } else {
-        shapes::cover_outline(rect)
-    };
-    shapes::paint_filled(ui.painter(), &outline, scheme.surface_container_highest);
-    if art.is_none() {
-        let glyph_size = size * 0.46;
-        let center = rect.center();
-        let _ = ui.place(
-            Rect::from_center_size(center, vec2(glyph_size, glyph_size)),
-            |ui: &mut Ui| {
-                foundation::symbol(
-                    ui,
-                    Symbol::MusicNote,
-                    glyph_size,
-                    false,
-                    scheme.on_surface_variant,
-                );
-                ui.allocate_response(Vec2::ZERO, Sense::hover())
-            },
-        );
-    }
-    if let Some(texture) = art {
-        let mut mesh = shapes::textured_mesh(
-            &outline,
-            rect,
-            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-            Color32::WHITE,
-        );
-        mesh.texture_id = texture;
-        ui.painter().add(mesh);
-    }
-    response
-}
-
 fn paint_edge_fade(
     painter: &egui::Painter,
     rect: Rect,
@@ -707,10 +659,10 @@ fn scroll_buttons(
                 with_alpha(scheme.on_surface, alpha_back),
             );
             foundation::tooltip(&response, "Scroll back", None);
-            state_layer_on(
+            let _ = foundation::state_layer(
                 ui,
                 &response,
-                shapes::pill_outline(circle),
+                foundation::LayerShape::Outline(shapes::pill_outline(circle)),
                 scheme.on_surface,
             );
         }
@@ -748,10 +700,10 @@ fn scroll_buttons(
                 with_alpha(scheme.on_surface, alpha_forward),
             );
             foundation::tooltip(&response, "Scroll forward", None);
-            state_layer_on(
+            let _ = foundation::state_layer(
                 ui,
                 &response,
-                shapes::pill_outline(circle),
+                foundation::LayerShape::Outline(shapes::pill_outline(circle)),
                 scheme.on_surface,
             );
         }
@@ -761,33 +713,6 @@ fn scroll_buttons(
         result = result.union(response);
     }
     (result, back_clicked, forward_clicked)
-}
-
-fn state_layer_on(ui: &Ui, response: &Response, outline: Vec<Pos2>, content_color: Color32) {
-    let _ = foundation::state_layer(
-        ui,
-        response,
-        foundation::LayerShape::Outline(outline),
-        content_color,
-    );
-}
-
-fn now_wave(ui: &Ui, rect: Rect, color: Color32, playing: bool) {
-    let elapsed = ui.input(|input| input.time * 1000.0);
-    let phase = shapes::advance_phase(0.0, elapsed as f32, WAVE_PERIOD_MS);
-    let wave = shapes::Wave {
-        start_x: rect.min.x,
-        end_x: rect.max.x,
-        center_y: rect.center().y,
-        wavelength: NOW_WAVELENGTH,
-        amplitude: if playing { NOW_AMPLITUDE } else { 0.0 },
-        phase,
-        stroke: NOW_STROKE,
-    };
-    wave.paint(ui.painter(), color);
-    if playing {
-        ui.ctx().request_repaint();
-    }
 }
 
 fn focus_ring_outline(ui: &Ui, response: &Response, outline: &[Pos2]) {
@@ -955,7 +880,12 @@ pub fn tile(
     let outline = cookie_outline
         .clone()
         .unwrap_or_else(|| shapes::cover_outline(art_rect));
-    state_layer_on(ui, &response, outline.clone(), scheme.on_surface);
+    let _ = foundation::state_layer(
+        ui,
+        &response,
+        foundation::LayerShape::Outline(outline.clone()),
+        scheme.on_surface,
+    );
     if let Some(outline) = cookie_outline {
         focus_ring_outline(ui, &response, &outline);
     } else {
@@ -975,7 +905,10 @@ pub fn tile(
             pos2(rect.min.x, rect.min.y + width + 8.0 + 5.0),
             vec2(20.0, 10.0),
         );
-        now_wave(ui, wave_rect, scheme.primary, opts.playing);
+        let _ = ui.place(wave_rect, |ui: &mut Ui| {
+            now_playing_wave(ui, opts.playing, Some(scheme.primary));
+            ui.allocate_response(Vec2::ZERO, Sense::hover())
+        });
         text_left += 26.0;
     }
     let title_width = (text_width - 26.0 * opts.now as usize as f32).max(1.0);
@@ -1093,10 +1026,10 @@ pub fn favourites_pill(
         &shapes::rounded_rect_outline(rect, corners),
         scheme.tertiary_container,
     );
-    state_layer_on(
+    let _ = foundation::state_layer(
         ui,
         &response,
-        shapes::rounded_rect_outline(rect, corners),
+        foundation::LayerShape::Outline(shapes::rounded_rect_outline(rect, corners)),
         scheme.on_tertiary_container,
     );
     foundation::focus_ring_if_focused(ui, &response, rect, corners, false);
@@ -1403,10 +1336,13 @@ pub fn hero_carousel(
                     && !response.dragged()
                     && let Some(mask) = masks.iter().find(|mask| mask.rect.contains(pointer))
                 {
-                    state_layer_on(
+                    let _ = foundation::state_layer(
                         ui,
                         &response,
-                        shapes::rounded_rect_outline(mask.rect, CornerRadii::same(mask.radius)),
+                        foundation::LayerShape::Outline(shapes::rounded_rect_outline(
+                            mask.rect,
+                            CornerRadii::same(mask.radius),
+                        )),
                         foundation::scheme(ui).on_surface,
                     );
                     if response.clicked() {
@@ -1510,7 +1446,12 @@ pub fn instant_mix_pill(
     };
     let outline = shapes::pill_outline(rect);
     shapes::paint_filled(ui.painter(), &outline, container);
-    state_layer_on(ui, &response, outline.clone(), content);
+    let _ = foundation::state_layer(
+        ui,
+        &response,
+        foundation::LayerShape::Outline(outline.clone()),
+        content,
+    );
     foundation::focus_ring_if_focused(ui, &response, rect, CornerRadii::same(28.0), false);
 
     let disc = Rect::from_min_size(
@@ -1518,7 +1459,7 @@ pub fn instant_mix_pill(
         vec2(40.0, 40.0),
     );
     place_art(ui, disc, |ui, _| {
-        draw_cover(ui, art, 40.0, false);
+        covers::cover(ui, art, Some(40.0), CoverShape::Circle);
     });
     let dot = Rect::from_center_size(disc.center(), vec2(8.0, 8.0));
     shapes::paint_filled(ui.painter(), &shapes::pill_outline(dot), container);
@@ -1607,10 +1548,10 @@ pub fn recap_card(
         &shapes::rounded_rect_outline(card_rect, corners),
         scheme.primary_container,
     );
-    state_layer_on(
+    let _ = foundation::state_layer(
         ui,
         &response,
-        shapes::rounded_rect_outline(card_rect, corners),
+        foundation::LayerShape::Outline(shapes::rounded_rect_outline(card_rect, corners)),
         scheme.on_primary_container,
     );
     foundation::focus_ring_if_focused(ui, &response, card_rect, corners, false);
@@ -1685,7 +1626,12 @@ pub fn spotlight(
             se: 0.0,
         },
     );
-    state_layer_on(ui, &response, head_outline, scheme.on_surface);
+    let _ = foundation::state_layer(
+        ui,
+        &response,
+        foundation::LayerShape::Outline(head_outline),
+        scheme.on_surface,
+    );
     foundation::focus_ring_if_focused(
         ui,
         &response,
@@ -1700,7 +1646,7 @@ pub fn spotlight(
     );
     let cover_rect = Rect::from_min_size(head_inner.min, vec2(56.0, 56.0));
     place_art(ui, cover_rect, |ui, _| {
-        draw_cover(ui, art, 56.0, true);
+        covers::artist_cover(ui, art, Some(56.0));
     });
     let text_left = cover_rect.max.x + 12.0;
     let text_top = head_inner.center().y - 22.0;
@@ -1767,10 +1713,10 @@ pub fn browse_tile(
             &shapes::rounded_rect_outline(rect, corners),
             scheme.secondary_container,
         );
-        state_layer_on(
+        let _ = foundation::state_layer(
             ui,
             &response,
-            shapes::rounded_rect_outline(rect, corners),
+            foundation::LayerShape::Outline(shapes::rounded_rect_outline(rect, corners)),
             scheme.on_secondary_container,
         );
         foundation::focus_ring_if_focused(ui, &response, rect, corners, true);
@@ -1967,9 +1913,9 @@ mod tests {
 
     #[test]
     fn grid_columns_match_the_three_frames() {
-        assert_eq!(tile_columns(864.0), 4);
-        assert_eq!(tile_columns(1184.0), 6);
-        assert_eq!(tile_columns(1504.0), 8);
+        assert_eq!(crate::components::surfaces::tile_columns(864.0), 4);
+        assert_eq!(crate::components::surfaces::tile_columns(1184.0), 6);
+        assert_eq!(crate::components::surfaces::tile_columns(1504.0), 8);
         assert_eq!(browse_columns(1184.0), 6);
         let (cell, gap) = tile_grid_geometry(1136.0, 6);
         assert_eq!(gap, 16.0);

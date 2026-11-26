@@ -135,6 +135,8 @@ pub enum AppBarSurface {
 pub struct BarResponse {
     /// True on the frame the back button was activated.
     pub back: bool,
+    /// True once a page using the bar has scrolled past its title's collapse point.
+    pub collapsed: bool,
 }
 
 /// What leads the search field, from `SearchField` in `Navigation.kt`.
@@ -700,7 +702,10 @@ pub fn detail_app_bar(
 
     if ui.is_sizing_pass() || !ui.is_visible() {
         actions(ui);
-        return BarResponse { back: false };
+        return BarResponse {
+            back: false,
+            collapsed: surface == AppBarSurface::Scrolled,
+        };
     }
 
     let over_t = motion::spring(
@@ -806,7 +811,10 @@ pub fn detail_app_bar(
         let drag = ui.interact(gap, id.with("drag"), Sense::click_and_drag());
         drag_window(ui, &drag);
     }
-    BarResponse { back: back_clicked }
+    BarResponse {
+        back: back_clicked,
+        collapsed: surface == AppBarSurface::Scrolled,
+    }
 }
 
 /// The search field's lead, text and end boxes inside a pill `width` wide.
@@ -1085,10 +1093,13 @@ pub fn search_field(
     let mut escape_pressed = false;
     let mut pasted = None;
     let focused = ui.memory(|memory| memory.has_focus(edit_id));
+    // egui drops focus on the frame carrying Escape, so remember the previous frame's focus.
+    let focus_key = edit_id.with("attic_kit::focused_last_frame");
+    let was_focused = focused || ctx.data(|data| data.get_temp::<bool>(focus_key).unwrap_or(false));
     ui.input(|input| {
         submitted = focused && input.key_pressed(Key::Enter);
         find_pressed = input.modifiers.command_only() && input.key_pressed(Key::F);
-        escape_pressed = focused && input.key_pressed(Key::Escape);
+        escape_pressed = was_focused && input.key_pressed(Key::Escape);
         pasted = input.events.iter().rev().find_map(|event| match event {
             Event::Paste(text) => Some(text.clone()),
             _ => None,
@@ -1131,6 +1142,10 @@ pub fn search_field(
     if ui.memory(|memory| memory.has_focus(edit_id)) {
         focus_ring(ui.painter(), pill, corners, colors.secondary);
     }
+    let still_focused = ui.memory(|memory| memory.has_focus(edit_id));
+    ctx.data_mut(|data| {
+        data.insert_temp(focus_key, still_focused);
+    });
 
     if pill_response.secondary_clicked() || response.secondary_clicked() {
         let at = ui.input(|input| input.pointer.latest_pos().unwrap_or(pill.center()));
@@ -1770,11 +1785,23 @@ mod tests {
         let pressed = click_twice(vec2(1184.0, 64.0), spot, |ui| {
             detail_app_bar(ui, "Album", AppBarSurface::Plain, true, |_| {})
         });
-        assert_eq!(pressed, Some(BarResponse { back: true }));
+        assert_eq!(
+            pressed,
+            Some(BarResponse {
+                back: true,
+                collapsed: false,
+            })
+        );
         let no_back = plain(vec2(1184.0, 64.0), |ui| {
             detail_app_bar(ui, "Album", AppBarSurface::Plain, false, |_| {})
         });
-        assert_eq!(no_back, Some(BarResponse { back: false }));
+        assert_eq!(
+            no_back,
+            Some(BarResponse {
+                back: false,
+                collapsed: false,
+            })
+        );
     }
 
     #[test]
@@ -1808,6 +1835,70 @@ mod tests {
         .expect("frame ran");
         assert!(response.changed);
         assert_eq!(query, "jazz!");
+    }
+
+    #[test]
+    fn a_typed_query_reaches_the_field() {
+        let ctx = context();
+        let mut query = String::new();
+        let size = vec2(720.0, 56.0);
+        let dot = pos2(300.0, 28.0);
+        frame_on(&ctx, size, pointer_input(dot, 0), |ui| {
+            search_field(ui, &mut query, "Search your music", SearchLead::Glyph)
+        });
+        frame_on(&ctx, size, pointer_input(dot, 1), |ui| {
+            search_field(ui, &mut query, "Search your music", SearchLead::Glyph)
+        });
+        frame_on(&ctx, size, pointer_input(dot, 2), |ui| {
+            search_field(ui, &mut query, "Search your music", SearchLead::Glyph)
+        });
+        let typed = egui::RawInput {
+            events: vec![Event::Text("jazz".to_owned())],
+            ..Default::default()
+        };
+        frame_on(&ctx, size, typed, |ui| {
+            search_field(ui, &mut query, "Search your music", SearchLead::Glyph)
+        });
+        assert_eq!(query, "jazz");
+    }
+
+    #[test]
+    fn escape_clears_a_query_then_leaves_the_field() {
+        let ctx = context();
+        let mut query = "jazz".to_owned();
+        let size = vec2(720.0, 56.0);
+        let edit_id = {
+            let mut captured = None;
+            frame_on(&ctx, size, egui::RawInput::default(), |ui| {
+                let response = search_field(ui, &mut query, "Search your music", SearchLead::Glyph);
+                captured = Some(ui.scope_id().with("search_field").with(0_u8).with("edit"));
+                response
+            });
+            captured.unwrap()
+        };
+        ctx.memory_mut(|memory| memory.request_focus(edit_id));
+        let focused = frame_on(&ctx, size, egui::RawInput::default(), |ui| {
+            let response = search_field(ui, &mut query, "Search your music", SearchLead::Glyph);
+            ui.memory(|memory| memory.has_focus(edit_id)) || response.response.has_focus()
+        })
+        .unwrap_or(false);
+        assert!(focused, "the search editor did not take focus");
+        let escape = egui::RawInput {
+            events: vec![Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let response = frame_on(&ctx, size, escape, |ui| {
+            search_field(ui, &mut query, "Search your music", SearchLead::Glyph)
+        })
+        .expect("frame ran");
+        assert!(response.cleared);
+        assert_eq!(query, "");
     }
 
     #[test]

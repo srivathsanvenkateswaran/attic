@@ -2,17 +2,25 @@
 //! `Surfaces.kt` (`SettingsSection`, `SetRow`, `SetNote`, `ExpressiveSwitch`, `ExpressiveRadio`),
 //! `ExpressiveSettings.kt` (`SetIconRow`) and `ExpressiveLicences.kt` (`LargeTitlePage`, `LargeTitle`).
 
-use egui::{Rect, Response, Sense, Ui, Vec2};
+use egui::{
+    Align, Color32, Context, Direction, Id, Layout, Pos2, Rect, Response, Sense, Ui, UiBuilder,
+    Vec2, pos2,
+};
 
+use crate::components::lists::{RowResponse, SETTINGS_ROW_HEIGHT, row_frame, row_key_state};
+use crate::components::navigation::AppBarSurface;
+use crate::components::navigation::detail_app_bar;
 use crate::foundation::elevation::Elevation;
 use crate::foundation::focus::focus_ring_if_focused;
 use crate::foundation::icon::symbol_job;
-use crate::foundation::motion::{FAST_SPATIAL, animate_alpha, spring};
+use crate::foundation::motion::{FAST_EFFECTS, FAST_SPATIAL, Spring, set_spring, spring};
 use crate::foundation::scheme_scope::scheme;
-use crate::foundation::state::{LayerShape, state_layer};
-use crate::foundation::text::{TextStyle, text_aligned, text_max_lines};
-use crate::shapes::{CornerRadii, paint_filled, rounded_rect_outline};
-use crate::space::DETAIL_BAR;
+use crate::foundation::state::{
+    DISABLED_ALPHA, DISABLED_CONTAINER_ALPHA, LayerShape, layout_box, state_layer,
+};
+use crate::foundation::text::{TextStyle, measure_text, text_job, text_max_lines};
+
+use crate::shapes::{CornerRadii, paint_filled, pill_outline};
 use crate::symbols::Symbol;
 
 use super::{dynamic_surface, with_alpha};
@@ -26,7 +34,7 @@ pub enum SetIcon<'a> {
 }
 
 /// Options for [`set_icon_row`]. Ports both `SetIconRow` overloads' layout switches.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SetIconOpts {
     /// Centre the parts vertically for a one-line row; otherwise top-align them.
     pub center: bool,
@@ -50,6 +58,8 @@ pub struct SwitchOpts {
     pub enabled: bool,
     /// Drop the 48 layout box.
     pub dense: bool,
+    /// A switch in a settings row is decoration: the row owns input and states.
+    pub interactive: bool,
 }
 
 impl Default for SwitchOpts {
@@ -57,7 +67,15 @@ impl Default for SwitchOpts {
         Self {
             enabled: true,
             dense: false,
+            interactive: true,
         }
+    }
+}
+
+impl SwitchOpts {
+    /// Options for a normal, standalone switch.
+    pub fn new() -> Self {
+        Self::default()
     }
 }
 
@@ -68,6 +86,8 @@ pub struct RadioOpts {
     pub enabled: bool,
     /// Drop the 48 layout box.
     pub dense: bool,
+    /// A radio in a settings row is decoration: the row owns input and states.
+    pub interactive: bool,
 }
 
 impl Default for RadioOpts {
@@ -75,17 +95,46 @@ impl Default for RadioOpts {
         Self {
             enabled: true,
             dense: false,
+            interactive: true,
         }
     }
 }
 
-/// What a large-title page reports: its back button and whether the title has collapsed.
-#[derive(Clone, Debug)]
-pub struct BarResponse {
-    /// The back button's response.
-    pub back: Response,
-    /// True once the list scrolled more than 44 points.
-    pub collapsed: bool,
+impl RadioOpts {
+    /// Options for a normal, standalone radio.
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+fn clamp01(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+fn mix(from: Color32, to: Color32, t: f32) -> Color32 {
+    let t = clamp01(t);
+    let channel = |a: u8, b: u8| (f32::from(a) * (1.0 - t) + f32::from(b) * t).round() as u8;
+    Color32::from_rgba_unmultiplied(
+        channel(from.r(), to.r()),
+        channel(from.g(), to.g()),
+        channel(from.b(), to.b()),
+        channel(from.a(), to.a()),
+    )
+}
+
+/// Start a spring at its target on the first frame, so a control drawn as on does not open off.
+fn settled_spring(ctx: &Context, id: Id, target: f32, spec: Spring) -> f32 {
+    let ready_id = id.with("attic_settled");
+    let ready = ctx.data(|data| data.get_temp::<bool>(ready_id).unwrap_or(false));
+    if !ready {
+        set_spring(ctx, id, target);
+        ctx.data_mut(|data| data.insert_temp(ready_id, true));
+    }
+    spring(ctx, id, target, spec)
 }
 
 /// A settings section heading in `primary`. Ports `SettingsSection`.
@@ -94,48 +143,37 @@ pub fn settings_section(ui: &mut Ui, title: &str) -> Response {
     ui.add_space(24.0);
     let response = ui.horizontal(|ui| {
         ui.add_space(32.0);
-        text_aligned(ui, TextStyle::Button, title, color, egui::Align::LEFT, 1);
+        crate::foundation::text_aligned(ui, TextStyle::Button, title, color, Align::LEFT, 1);
         ui.add_space(32.0);
     });
     ui.add_space(8.0);
     response.response
 }
 
-fn cell_layer(
-    ui: &mut Ui,
-    response: &Response,
-    rect: Rect,
-    radii: CornerRadii,
-    color: egui::Color32,
-) {
-    state_layer(ui, response, LayerShape::Rect(rect, radii), color);
-    focus_ring_if_focused(ui, response, rect, radii, true);
-}
-
 /// A settings row's title line. Ports `RowTitle`.
-pub fn row_title(ui: &mut Ui, text: &str) {
+pub fn row_title(ui: &mut Ui, text: &str) -> Response {
     text_max_lines(
         ui,
         TextStyle::SettingTitle,
         text,
         scheme(ui).on_surface,
         usize::MAX,
-    );
+    )
 }
 
 /// A settings row's summary line. Ports `SupportingText`.
-pub fn supporting_text(ui: &mut Ui, text: &str) {
+pub fn supporting_text(ui: &mut Ui, text: &str) -> Response {
     text_max_lines(
         ui,
         TextStyle::BodyMedium,
         text,
         scheme(ui).on_surface_variant,
         usize::MAX,
-    );
+    )
 }
 
 /// A small status line, in `primary` for a running job and `error` for a failure. Ports `Status`.
-pub fn status(ui: &mut Ui, text: &str, error: bool) {
+pub fn status(ui: &mut Ui, text: &str, error: bool) -> Response {
     let colors = scheme(ui);
     ui.add_space(8.0);
     text_max_lines(
@@ -144,11 +182,15 @@ pub fn status(ui: &mut Ui, text: &str, error: bool) {
         text,
         if error { colors.error } else { colors.primary },
         usize::MAX,
-    );
+    )
 }
 
 /// A settings row with a title, optional summary, leading glyph and trailing control.
 /// Ports `SetRow`. The caller puts it in a group cell.
+///
+/// 64 minimum, 16 at the sides, 12 above and below, 16 between parts. A clickable row takes the
+/// cell's layer and focus ring; Enter and Space activate it.
+#[allow(clippy::too_many_arguments)]
 pub fn set_row(
     ui: &mut Ui,
     title: &str,
@@ -156,78 +198,87 @@ pub fn set_row(
     leading: Option<Symbol>,
     trailing: Option<impl FnOnce(&mut Ui)>,
     clickable: bool,
-) -> Response {
+) -> RowResponse {
     let colors = scheme(ui);
-    let width = ui.available_width();
-    let sense = if clickable {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let response = ui.allocate_response(Vec2::new(width, 64.0), sense);
-    let rect = response.rect;
+    let text_width =
+        (ui.available_width() - 16.0 * 4.0 - if leading.is_some() { 24.0 } else { 0.0 } - 52.0)
+            .max(1.0);
+    let lines = measure_text(ui, TextStyle::SettingTitle, title, text_width, usize::MAX).y
+        + summary.map_or(0.0, |value| {
+            measure_text(ui, TextStyle::BodyMedium, value, text_width, usize::MAX).y
+        });
+    let height = SETTINGS_ROW_HEIGHT + (lines - 44.0).max(0.0);
+    let (rect, response, corners) = row_frame(ui, height, clickable);
     if clickable {
-        cell_layer(
+        state_layer(
             ui,
             &response,
-            rect,
-            CornerRadii::same(20.0),
+            LayerShape::Rect(rect, corners),
             colors.on_surface,
         );
+        focus_ring_if_focused(ui, &response, rect, corners, true);
     }
-    let mut x = rect.min.x + 16.0;
-    if let Some(leading) = leading {
-        ui.put(
-            Rect::from_center_size(egui::pos2(x + 12.0, rect.center().y), Vec2::splat(24.0)),
-            egui::Label::new(symbol_job(leading, 24.0, false, colors.on_surface_variant))
-                .selectable(false),
-        );
-        x += 24.0 + 16.0;
-    }
-    let trailing_width = 52.0;
-    let text_width = (rect.max.x - 16.0 - trailing_width - 16.0 - x).max(0.0);
-    let title_job = crate::foundation::text::text_job(
-        TextStyle::SettingTitle,
-        title,
-        colors.on_surface,
-        text_width,
-        usize::MAX,
-        egui::Align::LEFT,
+    let (activated, menu_requested, menu_at) = if clickable {
+        row_key_state(ui, &response, false)
+    } else {
+        (false, false, None)
+    };
+
+    let content = Rect::from_min_max(
+        pos2(rect.min.x + 16.0, rect.min.y + 12.0),
+        pos2(rect.max.x - 16.0, rect.max.y - 12.0),
     );
-    let title_h = ui.painter().layout_job(title_job.clone()).rect.height();
-    ui.put(
-        Rect::from_min_size(
-            egui::pos2(x, rect.center().y - title_h * 0.5 - 10.0),
-            Vec2::new(text_width, title_h + 20.0),
-        ),
-        egui::Label::new(title_job).selectable(false),
+    ui.scope_builder(
+        UiBuilder::new()
+            .max_rect(content)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            if let Some(glyph) = leading {
+                ui.add_space(16.0);
+                crate::foundation::symbol(ui, glyph, 24.0, false, colors.on_surface_variant);
+            }
+            ui.add_space(16.0);
+            let width = ui.available_width().max(0.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                ui.add(
+                    egui::Label::new(text_job(
+                        TextStyle::SettingTitle,
+                        title,
+                        colors.on_surface,
+                        width,
+                        usize::MAX,
+                        Align::LEFT,
+                    ))
+                    .selectable(false),
+                );
+                if let Some(summary) = summary {
+                    ui.add(
+                        egui::Label::new(text_job(
+                            TextStyle::BodyMedium,
+                            summary,
+                            colors.on_surface_variant,
+                            width,
+                            usize::MAX,
+                            Align::LEFT,
+                        ))
+                        .selectable(false),
+                    );
+                }
+            });
+            ui.add_space(16.0);
+            if let Some(add) = trailing {
+                add(ui);
+            }
+        },
     );
-    if let Some(summary) = summary {
-        let job = crate::foundation::text::text_job(
-            TextStyle::BodyMedium,
-            summary,
-            colors.on_surface_variant,
-            text_width,
-            usize::MAX,
-            egui::Align::LEFT,
-        );
-        let h = ui.painter().layout_job(job.clone()).rect.height();
-        ui.put(
-            Rect::from_min_size(
-                egui::pos2(x, rect.center().y + 2.0),
-                Vec2::new(text_width, h),
-            ),
-            egui::Label::new(job).selectable(false),
-        );
+    RowResponse {
+        response,
+        activated,
+        menu_requested,
+        menu_at,
     }
-    if let Some(trailing) = trailing {
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
-            egui::pos2(rect.max.x - 16.0 - trailing_width, rect.min.y + 6.0),
-            Vec2::new(trailing_width, 52.0),
-        )));
-        trailing(&mut child);
-    }
-    response
 }
 
 /// A settings row whose whole cell toggles a switch. Ports `SetSwitchRow`.
@@ -237,7 +288,7 @@ pub fn set_switch_row(
     checked: bool,
     summary: Option<&str>,
     leading: Option<Symbol>,
-) -> Response {
+) -> RowResponse {
     set_row(
         ui,
         title,
@@ -250,6 +301,7 @@ pub fn set_switch_row(
                 SwitchOpts {
                     enabled: false,
                     dense: true,
+                    interactive: false,
                 },
             );
         }),
@@ -258,7 +310,12 @@ pub fn set_switch_row(
 }
 
 /// A settings row whose whole cell selects a radio. Ports `SetRadioRow`.
-pub fn set_radio_row(ui: &mut Ui, title: &str, selected: bool, summary: Option<&str>) -> Response {
+pub fn set_radio_row(
+    ui: &mut Ui,
+    title: &str,
+    selected: bool,
+    summary: Option<&str>,
+) -> RowResponse {
     set_row(
         ui,
         title,
@@ -271,6 +328,7 @@ pub fn set_radio_row(ui: &mut Ui, title: &str, selected: bool, summary: Option<&
                 RadioOpts {
                     enabled: false,
                     dense: true,
+                    interactive: false,
                 },
             );
         }),
@@ -279,10 +337,10 @@ pub fn set_radio_row(ui: &mut Ui, title: &str, selected: bool, summary: Option<&
 }
 
 /// A paragraph in a settings group with room under it. Ports `SetNote`.
-pub fn set_note(ui: &mut Ui, text: &str, extra: impl FnOnce(&mut Ui)) {
+pub fn set_note(ui: &mut Ui, text: &str, extra: impl FnOnce(&mut Ui)) -> Response {
     let colors = scheme(ui);
     let width = ui.available_width();
-    dynamic_surface(
+    let rect = dynamic_surface(
         ui,
         width,
         CornerRadii::same(20.0),
@@ -301,10 +359,11 @@ pub fn set_note(ui: &mut Ui, text: &str, extra: impl FnOnce(&mut Ui)) {
             ui.add_space(16.0);
         },
     );
+    ui.interact(rect, ui.scope_id().with("set_note"), Sense::hover())
 }
 
 /// The small status line under a note's progress. Ports `SetNoteStatus`.
-pub fn set_note_status(ui: &mut Ui, text: &str) {
+pub fn set_note_status(ui: &mut Ui, text: &str) -> Response {
     ui.add_space(6.0);
     text_max_lines(
         ui,
@@ -312,7 +371,7 @@ pub fn set_note_status(ui: &mut Ui, text: &str) {
         text,
         scheme(ui).on_surface_variant,
         usize::MAX,
-    );
+    )
 }
 
 /// Settings' own row: a 40 icon circle, a content column and a trailing control.
@@ -323,303 +382,339 @@ pub fn set_icon_row(
     opts: SetIconOpts,
     trailing: Option<impl FnOnce(&mut Ui)>,
     content: impl FnOnce(&mut Ui),
-) -> Response {
+) -> RowResponse {
     let colors = scheme(ui);
-    let width = ui.available_width();
-    let sense = if opts.clickable {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let response = ui.allocate_response(Vec2::new(width, 64.0), sense);
-    let rect = response.rect;
+    let (rect, response, corners) = row_frame(ui, SETTINGS_ROW_HEIGHT, opts.clickable);
     if opts.clickable {
-        cell_layer(
+        state_layer(
             ui,
             &response,
-            rect,
-            CornerRadii::same(20.0),
+            LayerShape::Rect(rect, corners),
             colors.on_surface,
         );
+        focus_ring_if_focused(ui, &response, rect, corners, true);
     }
-    let circle = Rect::from_min_size(
-        egui::pos2(rect.min.x + 16.0, rect.min.y + 12.0),
-        Vec2::splat(40.0),
-    );
-    ui.painter()
-        .circle_filled(circle.center(), 20.0, colors.secondary_container);
-    match icon {
-        SetIcon::Symbol(glyph) => {
-            ui.put(
-                Rect::from_center_size(circle.center(), Vec2::splat(20.0)),
-                egui::Label::new(symbol_job(
-                    glyph,
-                    20.0,
-                    false,
-                    colors.on_secondary_container,
-                ))
-                .selectable(false),
-            );
-        }
-        SetIcon::Custom(add) => {
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(circle));
-            add(&mut child);
-        }
-    }
-    let y = if opts.center {
-        rect.center().y - 20.0
+    let (activated, menu_requested, menu_at) = if opts.clickable {
+        row_key_state(ui, &response, false)
     } else {
-        rect.min.y + 12.0
+        (false, false, None)
     };
-    let trailing_width = 52.0;
-    let text_width = (rect.max.x - 16.0 - trailing_width - 16.0 - circle.max.x).max(0.0);
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
-        egui::pos2(circle.max.x + 16.0, y),
-        Vec2::new(text_width, 40.0),
-    )));
-    content(&mut child);
-    if let Some(trailing) = trailing {
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
-            egui::pos2(rect.max.x - 16.0 - trailing_width, rect.min.y + 16.0),
-            Vec2::new(trailing_width, 32.0),
-        )));
-        trailing(&mut child);
+    let align = if opts.center {
+        Align::Center
+    } else {
+        Align::TOP
+    };
+    let content_rect = Rect::from_min_max(
+        pos2(rect.min.x + 16.0, rect.min.y + 12.0),
+        pos2(rect.max.x - 16.0, rect.max.y - 12.0),
+    );
+    ui.scope_builder(
+        UiBuilder::new()
+            .max_rect(content_rect)
+            .layout(Layout::left_to_right(align)),
+        |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            let circle_rect = ui.allocate_space(Vec2::splat(40.0)).1;
+            paint_filled(
+                ui.painter(),
+                &pill_outline(circle_rect),
+                colors.secondary_container,
+            );
+            ui.scope_builder(
+                UiBuilder::new()
+                    .max_rect(circle_rect)
+                    .layout(Layout::centered_and_justified(Direction::TopDown)),
+                |ui| match icon {
+                    SetIcon::Symbol(glyph) => {
+                        crate::foundation::symbol(
+                            ui,
+                            glyph,
+                            20.0,
+                            false,
+                            colors.on_secondary_container,
+                        );
+                    }
+                    SetIcon::Custom(add) => add(ui),
+                },
+            );
+            ui.add_space(16.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                content(ui);
+            });
+            ui.add_space(16.0);
+            if let Some(add) = trailing {
+                add(ui);
+            }
+        },
+    );
+    RowResponse {
+        response,
+        activated,
+        menu_requested,
+        menu_at,
     }
-    response
 }
 
 /// The large title at the top of a page under Settings. Ports `LargeTitle`.
-pub fn large_title(ui: &mut Ui, text: &str, bottom: f32) {
+pub fn large_title(ui: &mut Ui, text: &str, bottom: f32) -> Response {
     let color = scheme(ui).on_surface;
     ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        ui.add_space(16.0);
-        text_max_lines(ui, TextStyle::RootTitle, text, color, usize::MAX);
-        ui.add_space(16.0);
-    });
-    ui.add_space(bottom);
+    let response = ui
+        .horizontal(|ui| {
+            ui.add_space(16.0);
+            let response = text_max_lines(ui, TextStyle::RootTitle, text, color, usize::MAX);
+            ui.add_space(16.0);
+            response
+        })
+        .inner;
+    ui.add_space(16.0);
+    ui.add_space(bottom.max(0.0));
+    response
 }
 
 /// A detail bar whose title appears once the list has scrolled past 44. Ports `LargeTitlePage`.
+///
+/// The bar is navigation's [`detail_app_bar`], drawn over the page. Above 44 points its title is
+/// empty and its container is plain; below that it carries the title and is scrolled.
 pub fn large_title_page(
     ui: &mut Ui,
     title: &str,
     scroll_offset: f32,
     back: bool,
     content: impl FnOnce(&mut Ui),
-) -> BarResponse {
-    let colors = scheme(ui);
+) -> crate::components::navigation::BarResponse {
     let collapsed = scroll_offset > 44.0;
-    let bar = ui.allocate_response(Vec2::new(ui.available_width(), DETAIL_BAR), Sense::hover());
-    if collapsed {
-        ui.painter()
-            .rect_filled(bar.rect, 0.0, colors.surface_container);
-    }
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar.rect));
-    let back_response = if back {
-        let glyph = Rect::from_center_size(
-            egui::pos2(bar.rect.min.x + 28.0, bar.rect.center().y),
-            Vec2::splat(24.0),
-        );
-        let response = child.interact(glyph, bar.id.with("attic_kit::back"), Sense::click());
-        child.put(
-            glyph,
-            egui::Label::new(symbol_job(
-                Symbol::ArrowBack,
-                24.0,
-                false,
-                colors.on_surface,
-            ))
-            .selectable(false),
-        );
-        response
-    } else {
-        child.allocate_response(Vec2::ZERO, Sense::hover())
-    };
-    if collapsed {
-        let text_x = bar.rect.min.x + if back { 60.0 } else { 16.0 };
-        child.put(
-            Rect::from_min_size(
-                egui::pos2(text_x, bar.rect.center().y - 14.0),
-                Vec2::new((bar.rect.max.x - text_x - 16.0).max(0.0), 28.0),
-            ),
-            egui::Label::new(crate::foundation::text::text_job(
-                TextStyle::BarTitle,
-                title,
-                colors.on_surface,
-                (bar.rect.max.x - text_x - 16.0).max(0.0),
-                1,
-                egui::Align::LEFT,
-            ))
-            .selectable(false),
-        );
-    }
+    let mut response = detail_app_bar(
+        ui,
+        if collapsed { title } else { "" },
+        if collapsed {
+            AppBarSurface::Scrolled
+        } else {
+            AppBarSurface::Plain
+        },
+        back,
+        |_| {},
+    );
+    response.collapsed = collapsed;
     content(ui);
-    BarResponse {
-        back: back_response,
-        collapsed,
+    response
+}
+
+/// The thumb's centre and diameter from the spring positions, as the switch spec maps them.
+fn thumb_geometry(track: Rect, position: f32, press: f32) -> (f32, f32) {
+    let center = track.min.x + 16.0 + 20.0 * clamp01(position);
+    let diameter = 24.0 + (28.0 - 24.0) * clamp01(press);
+    (center, diameter)
+}
+
+fn glyph_at(ui: &mut Ui, center: Pos2, glyph: Symbol, size: f32, filled: bool, tint: Color32) {
+    ui.put(
+        Rect::from_center_size(center, Vec2::splat(size)),
+        egui::Label::new(symbol_job(glyph, size, filled, tint)).selectable(false),
+    );
+}
+
+/// A stable id for decoration that has no widget id of its own.
+fn decoration_id(ui: &Ui, rect: Rect) -> Id {
+    ui.scope_id()
+        .with((rect.min.x.to_bits(), rect.min.y.to_bits()))
+}
+
+fn control_box(
+    ui: &mut Ui,
+    visual: Vec2,
+    opts_enabled: bool,
+    opts_interactive: bool,
+    dense: bool,
+) -> (Rect, Response) {
+    if opts_enabled && opts_interactive {
+        let boxed = layout_box(ui, visual, dense);
+        (boxed.visual, boxed.response)
+    } else {
+        let size = if dense {
+            visual
+        } else {
+            visual.max(Vec2::splat(48.0))
+        };
+        let (_, rect) = ui.allocate_space(size);
+        let response = ui.interact(rect, decoration_id(ui, rect), Sense::hover());
+        (Rect::from_center_size(rect.center(), visual), response)
     }
 }
 
 /// The kit's switch: a 52 × 32 track with a tick or cross in its thumb. Ports `ExpressiveSwitch`.
+///
+/// A standalone switch is a 48 point box with a click target; Space and Enter also toggle it.
+/// In a settings row it is decoration: the row owns the input and state layers.
 pub fn switch(ui: &mut Ui, checked: bool, opts: SwitchOpts) -> Response {
-    let ctx = ui.ctx().clone();
     let colors = scheme(ui);
-    let visual = Vec2::new(52.0, 32.0);
-    let outer = if opts.dense {
-        visual
-    } else {
-        Vec2::new(visual.x, visual.y.max(48.0))
-    };
-    let response = ui.allocate_response(
-        outer,
-        if opts.enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
+    let (track, response) = control_box(
+        ui,
+        Vec2::new(52.0, 32.0),
+        opts.enabled,
+        opts.interactive,
+        opts.dense,
     );
-    let id = response.id;
-    let rect = Rect::from_center_size(response.rect.center(), visual);
-    let first = ctx
-        .data(|data| data.get_temp::<bool>(id.with("attic_kit::switch_seen")))
-        .unwrap_or(false);
-    if !first {
-        let target = if checked { 36.0 } else { 16.0 };
-        crate::foundation::motion::set_spring(&ctx, id.with("attic_kit::thumb"), target);
-        ctx.data_mut(|data| {
-            data.insert_temp(id.with("attic_kit::switch_seen"), true);
-        });
-    }
-    let track = rounded_rect_outline(rect, CornerRadii::same(16.0));
-    paint_filled(ui.painter(), &track, colors.surface_container_highest);
-    let on_alpha = animate_alpha(
-        &ctx,
-        id.with("attic_kit::switch_track"),
-        checked && opts.enabled,
-    );
-    paint_filled(ui.painter(), &track, with_alpha(colors.primary, on_alpha));
-    if !checked {
-        crate::shapes::stroke_shape(
-            ui.painter(),
-            &track,
-            egui::epaint::PathStroke::new(
-                2.0,
-                with_alpha(colors.outline, if opts.enabled { 1.0 } else { 0.38 }),
-            ),
-        );
-    }
-    let x = spring(
-        &ctx,
-        id.with("attic_kit::thumb"),
-        if checked { 36.0 } else { 16.0 },
+    let interactive = opts.enabled && opts.interactive;
+    let position = settled_spring(
+        ui.ctx(),
+        response.id.with("thumb"),
+        if checked { 1.0 } else { 0.0 },
         FAST_SPATIAL,
     );
-    let thumb = egui::pos2(rect.min.x + x, rect.center().y);
-    let layer_color = if checked {
-        colors.primary
+    let press = settled_spring(
+        ui.ctx(),
+        response.id.with("press"),
+        if interactive && response.is_pointer_button_down_on() {
+            1.0
+        } else {
+            0.0
+        },
+        FAST_SPATIAL,
+    );
+    let color_t = settled_spring(
+        ui.ctx(),
+        response.id.with("track"),
+        if checked { 1.0 } else { 0.0 },
+        FAST_EFFECTS,
+    );
+
+    let (track_color, border, thumb_color, glyph_color, glyph, layer_color) = if !opts.enabled {
+        if checked {
+            (
+                with_alpha(colors.on_surface, DISABLED_CONTAINER_ALPHA),
+                None,
+                colors.surface,
+                with_alpha(colors.on_surface, DISABLED_ALPHA),
+                Symbol::Check,
+                Color32::TRANSPARENT,
+            )
+        } else {
+            (
+                with_alpha(colors.surface_container_highest, DISABLED_CONTAINER_ALPHA),
+                Some(with_alpha(colors.on_surface, DISABLED_CONTAINER_ALPHA)),
+                with_alpha(colors.on_surface, DISABLED_ALPHA),
+                with_alpha(colors.surface_container_highest, DISABLED_ALPHA),
+                Symbol::Close,
+                Color32::TRANSPARENT,
+            )
+        }
+    } else if checked {
+        (
+            mix(colors.surface_container_highest, colors.primary, color_t),
+            None,
+            mix(colors.outline, colors.on_primary, color_t),
+            colors.primary,
+            Symbol::Check,
+            colors.primary,
+        )
     } else {
-        colors.on_surface
+        (
+            mix(colors.surface_container_highest, colors.primary, color_t),
+            Some(colors.outline),
+            mix(colors.outline, colors.on_primary, color_t),
+            colors.surface_container_highest,
+            Symbol::Close,
+            colors.on_surface,
+        )
     };
-    let circle = Rect::from_center_size(thumb, Vec2::splat(40.0));
-    if opts.enabled {
+
+    let radii = CornerRadii::same(16.0);
+    ui.painter()
+        .rect_filled(track, radii.to_egui(), track_color);
+    if let Some(border) = border {
+        ui.painter().rect_stroke(
+            track.shrink(1.0),
+            radii.to_egui(),
+            egui::Stroke::new(2.0, border),
+            egui::StrokeKind::Middle,
+        );
+    }
+
+    let (center_x, diameter) = thumb_geometry(track, position, press);
+    let thumb_center = pos2(center_x, track.center().y);
+    let layer = Rect::from_center_size(thumb_center, Vec2::splat(40.0));
+    if interactive {
         state_layer(
             ui,
             &response,
-            LayerShape::Outline(crate::shapes::pill_outline(circle)),
+            LayerShape::Rect(layer, CornerRadii::same(20.0)),
             layer_color,
         );
     }
-    ui.painter().circle_filled(
-        thumb,
-        12.0,
-        if checked {
-            colors.on_primary
-        } else {
-            colors.outline
-        },
-    );
-    let glyph = if checked {
-        Symbol::Check
-    } else {
-        Symbol::Close
-    };
-    let tint = if checked {
-        colors.primary
-    } else {
-        colors.surface_container_highest
-    };
-    ui.put(
-        Rect::from_center_size(thumb, Vec2::splat(16.0)),
-        egui::Label::new(symbol_job(glyph, 16.0, false, tint)).selectable(false),
-    );
-    if opts.enabled {
-        focus_ring_if_focused(ui, &response, rect, CornerRadii::same(16.0), false);
+    ui.painter()
+        .circle_filled(thumb_center, diameter * 0.5, thumb_color);
+    glyph_at(ui, thumb_center, glyph, 16.0, false, glyph_color);
+    if interactive {
+        focus_ring_if_focused(ui, &response, track, radii, false);
     }
     response
 }
 
-/// The kit's radio button: a 20 point ring with a dot that grows when selected.
-/// Ports `ExpressiveRadio`.
+/// A switch that toggles `checked` on click, for callers that do not keep their own response.
+pub fn switch_value(ui: &mut Ui, checked: &mut bool, opts: SwitchOpts) -> Response {
+    let response = switch(ui, *checked, opts);
+    if opts.enabled && opts.interactive && response.clicked() {
+        *checked = !*checked;
+    }
+    response
+}
+
+/// The kit's radio button: a 20 point ring with a dot that grows when selected. Ports `ExpressiveRadio`.
 pub fn radio(ui: &mut Ui, selected: bool, opts: RadioOpts) -> Response {
-    let ctx = ui.ctx().clone();
     let colors = scheme(ui);
-    let visual = Vec2::splat(24.0);
-    let outer = if opts.dense {
-        visual
-    } else {
-        visual.max(Vec2::splat(48.0))
-    };
-    let response = ui.allocate_response(
-        outer,
-        if opts.enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
+    let (visual, response) = control_box(
+        ui,
+        Vec2::splat(24.0),
+        opts.enabled,
+        opts.interactive,
+        opts.dense,
     );
-    let id = response.id;
-    let rect = Rect::from_center_size(response.rect.center(), visual);
-    let center = rect.center();
-    let tint = if opts.enabled {
-        if selected {
-            colors.primary
-        } else {
-            colors.on_surface_variant
-        }
-    } else {
-        colors.on_surface.gamma_multiply(0.38)
-    };
-    let ring = crate::shapes::pill_outline(Rect::from_center_size(center, Vec2::splat(18.0)));
-    crate::shapes::stroke_shape(
-        ui.painter(),
-        &ring,
-        egui::epaint::PathStroke::new(2.0, tint),
-    );
-    let dot = spring(
-        &ctx,
-        id.with("attic_kit::dot"),
-        if selected { 5.0 } else { 0.0 },
+    let interactive = opts.enabled && opts.interactive;
+    let center = visual.center();
+    let dot = settled_spring(
+        ui.ctx(),
+        response.id.with("dot"),
+        if selected { 1.0 } else { 0.0 },
         FAST_SPATIAL,
     );
-    if dot > 0.1 {
-        ui.painter().circle_filled(center, dot, tint);
-    }
-    if opts.enabled {
+    let color_t = settled_spring(
+        ui.ctx(),
+        response.id.with("color"),
+        if selected { 1.0 } else { 0.0 },
+        FAST_EFFECTS,
+    );
+    let tint = if opts.enabled {
+        mix(colors.on_surface_variant, colors.primary, color_t)
+    } else {
+        with_alpha(colors.on_surface, DISABLED_ALPHA)
+    };
+    let layer = Rect::from_center_size(center, Vec2::splat(40.0));
+    if interactive {
         state_layer(
             ui,
             &response,
-            LayerShape::Outline(crate::shapes::pill_outline(Rect::from_center_size(
-                center,
-                Vec2::splat(40.0),
-            ))),
-            if selected {
-                colors.primary
-            } else {
-                colors.on_surface
-            },
+            LayerShape::Rect(layer, CornerRadii::same(20.0)),
+            tint,
         );
-        focus_ring_if_focused(ui, &response, rect, CornerRadii::same(12.0), false);
+    }
+    ui.painter()
+        .circle_stroke(center, 9.0, egui::Stroke::new(2.0, tint));
+    if dot > 0.001 {
+        ui.painter().circle_filled(center, 5.0 * clamp01(dot), tint);
+    }
+    if interactive {
+        focus_ring_if_focused(ui, &response, layer, CornerRadii::same(20.0), false);
+    }
+    response
+}
+
+/// A radio that sets `selected` to true on click, for a one-of-N choice the caller owns.
+pub fn radio_value(ui: &mut Ui, selected: &mut bool, opts: RadioOpts) -> Response {
+    let response = radio(ui, *selected, opts);
+    if opts.enabled && opts.interactive && response.clicked() {
+        *selected = true;
     }
     response
 }
@@ -627,11 +722,15 @@ pub fn radio(ui: &mut Ui, selected: bool, opts: RadioOpts) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Scheme, install, symbol};
+    use egui::Context;
 
-    fn ctx() -> egui::Context {
-        let ctx = egui::Context::default();
-        crate::install(&ctx);
-        crate::set_app_scheme(&ctx, &crate::Scheme::app(false));
+    use crate::foundation::scheme_scope::set_app_scheme;
+
+    fn ctx() -> Context {
+        let ctx = Context::default();
+        install(&ctx);
+        set_app_scheme(&ctx, &Scheme::app(false));
         ctx
     }
 
@@ -648,6 +747,7 @@ mod tests {
                 SwitchOpts {
                     enabled: false,
                     dense: true,
+                    interactive: false,
                 },
             );
             assert_eq!(on.rect.size(), Vec2::new(52.0, 32.0));
@@ -657,8 +757,8 @@ mod tests {
                 ui,
                 false,
                 RadioOpts {
-                    enabled: true,
                     dense: true,
+                    ..RadioOpts::default()
                 },
             );
             assert_eq!(dense.rect.size(), Vec2::splat(24.0));
@@ -696,6 +796,151 @@ mod tests {
             assert!(!plain.collapsed);
             let collapsed = large_title_page(ui, "Licences", 45.0, true, |_| {});
             assert!(collapsed.collapsed);
+        })
+        .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn settings_rows_keep_their_minimum_height() {
+        let ctx = ctx();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(400.0);
+            let row = set_switch_row(ui, "Shuffle", true, None, None);
+            assert_eq!(row.rect.height(), SETTINGS_ROW_HEIGHT);
+            let row = set_radio_row(ui, "Dark", true, None);
+            assert_eq!(row.rect.height(), SETTINGS_ROW_HEIGHT);
+            let mut glyph = |ui: &mut Ui| {
+                symbol(ui, Symbol::Info, 20.0, false, scheme(ui).on_surface_variant);
+            };
+            let row = set_icon_row(
+                ui,
+                SetIcon::Custom(&mut glyph),
+                SetIconOpts::default(),
+                None::<fn(&mut Ui)>,
+                |ui| {
+                    row_title(ui, "Open-source licences");
+                },
+            );
+            assert_eq!(row.rect.height(), SETTINGS_ROW_HEIGHT);
+            let note = set_note(ui, "Backups stay on this device.", |ui| {
+                set_note_status(ui, "Saving…");
+            });
+            assert!(note.rect.height() >= 48.0);
+            settings_section(ui, "Appearance");
+            large_title(ui, "Settings", 24.0);
+        })
+        .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn the_thumb_moves_from_16_to_36_and_grows_while_pressed() {
+        let track = Rect::from_min_size(Pos2::ZERO, Vec2::new(52.0, 32.0));
+        assert_eq!(thumb_geometry(track, 0.0, 0.0), (16.0, 24.0));
+        assert_eq!(thumb_geometry(track, 1.0, 0.0).0, 36.0);
+        assert_eq!(thumb_geometry(track, 0.0, 1.0).1, 28.0);
+        assert_eq!(thumb_geometry(track, 0.5, 0.0).0, 26.0);
+    }
+
+    #[test]
+    fn clicking_a_switch_toggles_the_bool() {
+        let ctx = ctx();
+        let mut checked = false;
+        let mut rect = Rect::NOTHING;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            rect = switch_value(ui, &mut checked, SwitchOpts::new()).rect;
+        })
+        .drop_without_applying_deltas();
+        let events = vec![
+            egui::Event::PointerMoved(rect.center()),
+            egui::Event::PointerButton {
+                pos: rect.center(),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: rect.center(),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                switch_value(ui, &mut checked, SwitchOpts::new());
+            },
+        )
+        .drop_without_applying_deltas();
+        assert!(checked);
+    }
+
+    #[test]
+    fn a_radio_selects_on_click_and_reserves_a_48_point_box() {
+        let ctx = ctx();
+        let mut selected = false;
+        let mut radio_rect = Rect::NOTHING;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let switch_rect = switch(ui, false, SwitchOpts::new()).rect;
+            assert_eq!(switch_rect.height(), 48.0);
+            radio_rect = radio_value(ui, &mut selected, RadioOpts::new()).rect;
+        })
+        .drop_without_applying_deltas();
+        assert_eq!(radio_rect.size(), Vec2::splat(48.0));
+        let events = vec![
+            egui::Event::PointerMoved(radio_rect.center()),
+            egui::Event::PointerButton {
+                pos: radio_rect.center(),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: radio_rect.center(),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let _ = switch(ui, false, SwitchOpts::new());
+                radio_value(ui, &mut selected, RadioOpts::new());
+            },
+        )
+        .drop_without_applying_deltas();
+        assert!(selected);
+    }
+
+    #[test]
+    fn decoration_controls_take_no_click() {
+        let ctx = ctx();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let decoration = switch(
+                ui,
+                true,
+                SwitchOpts {
+                    interactive: false,
+                    ..SwitchOpts::default()
+                },
+            );
+            assert!(!decoration.clicked());
+            let disabled = radio(
+                ui,
+                false,
+                RadioOpts {
+                    enabled: false,
+                    ..RadioOpts::default()
+                },
+            );
+            assert!(!disabled.clicked());
         })
         .drop_without_applying_deltas();
     }
