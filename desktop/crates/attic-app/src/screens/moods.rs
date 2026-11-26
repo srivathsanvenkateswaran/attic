@@ -996,9 +996,7 @@ mod tests {
             let seen = play_intents.clone();
             let frame_model = model.clone();
             frame(&context, events, vec2(1280.0, 800.0), move |ui| {
-                let mut intents = Vec::new();
-                let _ = draw_mood(ui, &frame_model, &NoCovers, &mut intents);
-                *seen.lock().unwrap() = intents;
+                *seen.lock().unwrap() = show(ui, &frame_model, &NoCovers);
             });
         }
         assert!(play_intents.lock().unwrap().contains(&MoodIntent::Play));
@@ -1009,9 +1007,7 @@ mod tests {
             let seen = radio_intents.clone();
             let frame_model = model.clone();
             frame(&context, events, vec2(1280.0, 800.0), move |ui| {
-                let mut intents = Vec::new();
-                let _ = draw_mood(ui, &frame_model, &NoCovers, &mut intents);
-                *seen.lock().unwrap() = intents;
+                *seen.lock().unwrap() = show(ui, &frame_model, &NoCovers);
             });
         }
         assert!(
@@ -1069,16 +1065,8 @@ mod tests {
             let seen = toggled.clone();
             let frame_model = model.clone();
             frame(&context, events, vec2(1280.0, 800.0), move |ui| {
-                let mut intents = Vec::new();
                 let mut state = InterestsViewState::default();
-                draw_interests(
-                    ui,
-                    &frame_model,
-                    &mut state,
-                    &mut intents,
-                    &mut InterestsRects::default(),
-                );
-                *seen.lock().unwrap() = intents;
+                *seen.lock().unwrap() = show_interests(ui, &frame_model, &mut state);
             });
         }
         let seen = toggled.lock().unwrap();
@@ -1095,16 +1083,8 @@ mod tests {
             let seen = saved.clone();
             let frame_model = model.clone();
             frame(&context, events, vec2(1280.0, 800.0), move |ui| {
-                let mut intents = Vec::new();
                 let mut state = InterestsViewState::default();
-                draw_interests(
-                    ui,
-                    &frame_model,
-                    &mut state,
-                    &mut intents,
-                    &mut InterestsRects::default(),
-                );
-                *seen.lock().unwrap() = intents;
+                *seen.lock().unwrap() = show_interests(ui, &frame_model, &mut state);
             });
         }
         assert!(saved.lock().unwrap().contains(&InterestsIntent::Save));
