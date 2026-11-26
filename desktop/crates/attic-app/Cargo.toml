@@ -27,6 +27,7 @@ serde_json.workspace = true
 log.workspace = true
 env_logger.workspace = true
 anyhow.workspace = true
+jiff = "1"
 
 [dev-dependencies]
 tempfile.workspace = true
