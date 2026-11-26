@@ -43,6 +43,7 @@ cp packaging/macos/Attic.icns "$app/Contents/Resources/Attic.icns"
 cp ../app/src/main/assets/discogs-effnet-bsdynamic-1.onnx "$app/Contents/Resources/assets/"
 cp ../app/src/main/assets/discogs-effnet-bsdynamic-1.json "$app/Contents/Resources/assets/"
 cp -R ../app/src/main/assets/moods "$app/Contents/Resources/assets/moods"
+cp -R licences "$app/Contents/Resources/licences"
 sed -e "s/__VERSION__/$version/" -e "s/__BUILD__/$build/" \
   packaging/macos/Info.plist.template > "$app/Contents/Info.plist"
 

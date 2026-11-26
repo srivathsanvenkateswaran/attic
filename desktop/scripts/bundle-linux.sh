@@ -37,6 +37,7 @@ mkdir -p "$appdir/usr/bin" \
   "$appdir/usr/share/applications" \
   "$appdir/usr/share/metainfo" \
   "$appdir/usr/share/attic/assets" \
+  "$appdir/usr/share/attic/licences" \
   "$appdir/usr/share/doc/attic" \
   "$appdir/usr/share/icons/hicolor"
 
@@ -44,6 +45,7 @@ cp "$binary" "$appdir/usr/bin/attic"
 cp ../app/src/main/assets/discogs-effnet-bsdynamic-1.onnx "$appdir/usr/share/attic/assets/"
 cp ../app/src/main/assets/discogs-effnet-bsdynamic-1.json "$appdir/usr/share/attic/assets/"
 cp -R ../app/src/main/assets/moods "$appdir/usr/share/attic/assets/moods"
+cp -R licences/. "$appdir/usr/share/attic/licences/"
 cp packaging/linux/attic.desktop "$appdir/usr/share/applications/attic.desktop"
 cp packaging/linux/app.attic.desktop.metainfo.xml "$appdir/usr/share/metainfo/"
 cp -R packaging/linux/icons/hicolor/. "$appdir/usr/share/icons/hicolor/"

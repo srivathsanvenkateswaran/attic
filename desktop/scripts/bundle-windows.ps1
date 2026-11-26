@@ -34,10 +34,8 @@ Copy-Item -LiteralPath (Join-Path $assetSource 'discogs-effnet-bsdynamic-1.onnx'
 Copy-Item -LiteralPath (Join-Path $assetSource 'discogs-effnet-bsdynamic-1.json') -Destination $assetsDir
 Copy-Item -LiteralPath (Join-Path $assetSource 'moods') -Destination (Join-Path $assetsDir 'moods') -Recurse
 
-$licences = @(Join-Path $repo 'LICENSE')
-$licences += Get-ChildItem -LiteralPath (Join-Path $repo 'third_party') -File | ForEach-Object { $_.FullName }
-foreach ($licence in $licences) {
-    Copy-Item -LiteralPath $licence -Destination $licencesDir
+Get-ChildItem -LiteralPath (Join-Path $desktop 'licences') -File | ForEach-Object {
+    Copy-Item -LiteralPath $_.FullName -Destination $licencesDir
 }
 
 $zip = Join-Path $dist 'Attic-windows-x64.zip'
