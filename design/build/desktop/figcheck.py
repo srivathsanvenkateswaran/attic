@@ -21,7 +21,8 @@ from .export import frames, slug
 
 
 def shots(path: Path, out: Path, page: str, scale: float) -> dict[str, Path]:
-    d = Doc("fig check", read_roots=[path.resolve().parent], write_roots=[out.resolve().parent])
+    out.mkdir(parents=True, exist_ok=True)      # FigCraft refuses a write root that does not exist
+    d = Doc("fig check", read_roots=[path.resolve().parent], write_roots=[out.resolve()])
     try:
         d.tool("open_file", path=str(path.resolve()))
         d.cmd("text.refit")

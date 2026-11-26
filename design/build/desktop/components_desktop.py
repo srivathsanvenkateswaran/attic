@@ -267,7 +267,7 @@ def build(d: Doc, ctx: dict):
         effect(d, c, "Elevation/Level 3")
         txt(d, c, "Delete playlist?", "Headline/Small Emphasized", "Color/on-surface", "Title", fill=True)
         b = txt(d, c, "“Late drive” will be removed. The songs stay in your library.", "Body/Medium",
-                "Color/on-surface-variant", "Text", fill=True)
+                "Color/on-surface-variant", "Body", fill=True)
         d.set(b, textAutoResize="height")
         row = frame(d, c, "Actions", layout="h", gap=8, main="max", cross="center", pad=[8, 0, 0, 0], sizing=("fill", "hug"))
         for label, style in (("Cancel", "Text"), ("Delete", "Text danger")):
