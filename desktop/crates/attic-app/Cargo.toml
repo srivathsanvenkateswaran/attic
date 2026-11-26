@@ -1,0 +1,30 @@
+[package]
+name = "attic-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+attic-core.workspace = true
+attic-store.workspace = true
+attic-library.workspace = true
+attic-lyrics.workspace = true
+attic-audio.workspace = true
+attic-analysis.workspace = true
+attic-radio.workspace = true
+attic-platform.workspace = true
+attic-kit.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui_extras.workspace = true
+crossbeam-channel.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+env_logger.workspace = true
+anyhow.workspace = true
+
+[[bin]]
+name = "attic"
+path = "src/main.rs"

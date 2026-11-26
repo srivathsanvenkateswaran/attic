@@ -1,0 +1,8 @@
+# Desktop-only strings and desktop rewordings of Android strings, one `name = text` per line.
+# A name that exists in the Android strings.xml replaces its text on desktop. Run scripts/strings.py after editing.
+desktop_add_music_folder = Add music folder
+desktop_remove_music_folder = Remove
+desktop_rescan = Rescan
+desktop_music_folders = Music folders
+desktop_show_window = Show Attic
+desktop_quit = Quit Attic

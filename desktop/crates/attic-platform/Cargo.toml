@@ -1,0 +1,16 @@
+[package]
+name = "attic-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+attic-core.workspace = true
+souvlaki.workspace = true
+tray-icon.workspace = true
+muda.workspace = true
+rfd.workspace = true
+directories.workspace = true
+crossbeam-channel.workspace = true
+thiserror.workspace = true
+log.workspace = true
