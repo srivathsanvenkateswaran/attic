@@ -1,0 +1,297 @@
+//! The per-frame pump between services, native pickers and the UI.
+//!
+//! Services publish events on channels; this module drains them on the main thread, hands library
+//! snapshots to their consumers, and asks egui to repaint when anything drawn has changed.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use attic_core::models::Library;
+use attic_core::open_with::ExternalTrack;
+use attic_platform::dialogs::DialogOutcome;
+use attic_store::settings::WindowSize;
+
+use crate::route::Dialog;
+use crate::services::library::LibraryEvent;
+use crate::services::lyrics::{DownloadResult, LyricsEvent};
+use crate::services::player::{PlayerCommand, PlayerEvent};
+
+use super::AtticApp;
+use super::actions::AppAction;
+use super::screenshot;
+
+/// Drains everything that arrived since the last frame. Call from `App::logic`.
+pub fn pump(app: &mut AtticApp) {
+    let ctx = app.ctx.clone();
+
+    let events: Vec<LibraryEvent> = app.library_rx.try_iter().collect();
+    for event in events {
+        match event {
+            LibraryEvent::ScanFinished { .. } => {
+                let library = app.services.library.library();
+                apply_library(app, &library);
+                screenshot::note_change(app);
+                ctx.request_repaint();
+            }
+            LibraryEvent::CoverReady { .. } => {
+                screenshot::note_change(app);
+                ctx.request_repaint();
+            }
+            LibraryEvent::ScanStarted
+            | LibraryEvent::ScanProgress(_)
+            | LibraryEvent::ScanFailed(_)
+            | LibraryEvent::FoldersChanged(_) => ctx.request_repaint(),
+        }
+    }
+
+    let events: Vec<PlayerEvent> = app.services.player.events().try_iter().collect();
+    for event in events {
+        match event {
+            PlayerEvent::TrackChanged { key, .. } => {
+                let track = app.services.library.library().track(&key).cloned();
+                app.services.lyrics.set_track(track);
+                screenshot::note_change(app);
+                ctx.request_repaint();
+            }
+            PlayerEvent::Raise => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            PlayerEvent::Quit => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            PlayerEvent::OpenUri(uri) => {
+                if let Some(path) = uri.strip_prefix("file://") {
+                    app.actions.push(AppAction::PlayExternal {
+                        paths: vec![PathBuf::from(path)],
+                    });
+                } else {
+                    app.actions.push(AppAction::OpenUrl(uri));
+                }
+            }
+            PlayerEvent::Error(message) => app.router.snackbar(message),
+            _ => ctx.request_repaint(),
+        }
+    }
+
+    let updates: Vec<_> = app.equaliser_rx.try_iter().collect();
+    if !updates.is_empty() {
+        app.services.player.send(PlayerCommand::SettingsChanged);
+        ctx.request_repaint();
+    }
+
+    if app.analysis_rx.try_iter().next().is_some() {
+        ctx.request_repaint();
+    }
+
+    let events: Vec<LyricsEvent> = app.lyrics_rx.try_iter().collect();
+    for event in events {
+        match event {
+            LyricsEvent::Download { track_key, result } => {
+                let message = match result {
+                    DownloadResult::Found => format!("Saved lyrics for {track_key}"),
+                    DownloadResult::NotFound => {
+                        attic_core::strings::MESSAGE_NO_LYRICS_FOUND.replace("%1$s", &track_key)
+                    }
+                    DownloadResult::Offline => {
+                        attic_core::strings::MESSAGE_LYRICS_OFFLINE.to_owned()
+                    }
+                };
+                app.router.snackbar(message);
+                ctx.request_repaint();
+            }
+            LyricsEvent::Bulk(_) | LyricsEvent::Snapshot(_) => ctx.request_repaint(),
+        }
+    }
+
+    if app.user_rx.try_iter().next().is_some() {
+        app.recap_available = app
+            .services
+            .store
+            .listens()
+            .is_ok_and(|rows| rows.iter().any(|row| row.listened_ms > 0));
+        ctx.request_repaint();
+    }
+
+    poll_native_dialogs(app);
+    handle_dropped_files(app);
+}
+
+/// Sends one new library snapshot to every service that keeps a copy.
+fn apply_library(app: &mut AtticApp, library: &Library) {
+    app.services
+        .player
+        .send(PlayerCommand::SetLibrary(Arc::new(library.clone())));
+    app.services.equaliser.replace_library(library.clone());
+    let gain = app.services.library.replay_gain();
+    app.services.equaliser.replace_tags((*gain).clone());
+    app.services.analysis.set_library(library.clone());
+    app.services.genres.request_rebuild(library.clone());
+    app.services.lyrics.sync_local(library.tracks.clone());
+    app.services.radio.library_changed();
+    app.services.home.library_changed();
+    app.services.recap.library_changed();
+
+    if !app.played_from_launch
+        && let Some(index) = app.debug.play
+        && !library.tracks.is_empty()
+    {
+        let start = index.min(library.tracks.len() - 1);
+        app.played_from_launch = true;
+        app.actions.push(AppAction::Play {
+            keys: library
+                .tracks
+                .iter()
+                .map(|track| track.key.clone())
+                .collect(),
+            start_index: start,
+            context: None,
+        });
+    }
+}
+
+fn poll_native_dialogs(app: &mut AtticApp) {
+    if let Some(pending) = app.pending.folders.take() {
+        match pending.try_take() {
+            Some(DialogOutcome::Selected(paths)) => {
+                for path in paths {
+                    if let Err(error) = app.services.library.add_folder(&path) {
+                        log::warn!("cannot add {}: {error}", path.display());
+                    } else {
+                        let name = path.file_name().map_or_else(
+                            || path.to_string_lossy().into_owned(),
+                            |name| name.to_string_lossy().into_owned(),
+                        );
+                        app.router.snackbar(
+                            attic_core::strings::DESKTOP_FOLDER_ADDED.replace("%1$s", &name),
+                        );
+                    }
+                }
+            }
+            Some(DialogOutcome::Cancelled) => {}
+            None => app.pending.folders = Some(pending),
+        }
+    }
+
+    if let Some(pending) = app.pending.backup.take() {
+        match pending.try_take() {
+            Some(DialogOutcome::Selected(path)) => {
+                if let Err(error) = app.services.backup.write_to(&path) {
+                    log::warn!("cannot save a backup: {error}");
+                } else {
+                    app.router.snackbar(attic_core::strings::BACKUP_SAVED);
+                }
+            }
+            Some(DialogOutcome::Cancelled) => {}
+            None => app.pending.backup = Some(pending),
+        }
+    }
+
+    if let Some(pending) = app.pending.restore.take() {
+        match pending.try_take() {
+            Some(DialogOutcome::Selected(path)) => match app.services.backup.read_from(&path) {
+                Ok(backup) => {
+                    let summary = crate::services::backup::BackupSummary::of(&backup);
+                    let file_name = path.file_name().map_or_else(
+                        || path.to_string_lossy().into_owned(),
+                        |name| name.to_string_lossy().into_owned(),
+                    );
+                    app.restore_path = Some(path);
+                    app.router.open_dialog(Dialog::RestoreConfirm {
+                        file_name,
+                        likes: summary.likes,
+                        playlists: summary.playlists,
+                        plays: summary.plays,
+                    });
+                }
+                Err(error) => app
+                    .router
+                    .open_dialog(Dialog::RestoreProblem(error.to_string())),
+            },
+            Some(DialogOutcome::Cancelled) => {}
+            None => app.pending.restore = Some(pending),
+        }
+    }
+}
+
+/// Folders dropped on the window join the library; audio files play as external tracks.
+fn handle_dropped_files(app: &mut AtticApp) {
+    let files: Vec<PathBuf> = app.pending_drops.lock().drain(..).collect();
+    let mut folders = Vec::new();
+    let mut audio = Vec::new();
+    for path in files {
+        if path.is_dir() {
+            folders.push(path);
+        } else if is_audio(&path) {
+            audio.push(path);
+        }
+    }
+    for path in folders {
+        if let Err(error) = app.services.library.add_folder(&path) {
+            log::warn!("cannot add the dropped folder {}: {error}", path.display());
+        }
+    }
+    if !audio.is_empty() {
+        for path in &audio {
+            app.services.player.send(PlayerCommand::PlayExternal {
+                key: ExternalTrack::new(path).key,
+            });
+        }
+    }
+}
+
+fn is_audio(path: &std::path::Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("mp3" | "m4a" | "alac" | "aac" | "flac" | "ogg" | "opus" | "wav" | "aiff" | "aif")
+    )
+}
+
+/// Applies launch arguments after the services exist.
+pub fn apply_debug_launch(app: &mut AtticApp) {
+    for folder in &app.debug.folders {
+        if let Err(error) = app.services.library.add_folder(folder) {
+            log::warn!("cannot add the launch folder {}: {error}", folder.display());
+        }
+    }
+    if let Some(mode) = app.debug.theme {
+        app.set_theme(mode);
+    }
+    if let Some(screen) = app.debug.screen.clone() {
+        match screen {
+            super::debug_launch::LaunchScreen::Tab(tab) => app.router.select_tab(tab),
+            super::debug_launch::LaunchScreen::Route(route) => app.router.go(route),
+            super::debug_launch::LaunchScreen::Overlay(overlay) => app.router.open_overlay(overlay),
+        }
+    }
+}
+
+/// Reads the saved window state; `size` comes from the debug argument when one was given.
+pub fn initial_window(
+    store: &attic_store::Store,
+    override_size: Option<WindowSize>,
+) -> super::WindowState {
+    let saved = store.window_size().ok().flatten();
+    let size = override_size.or(saved).unwrap_or(WindowSize {
+        width: 1280,
+        height: 800,
+    });
+    super::WindowState {
+        width: size.width.max(960),
+        height: size.height.max(640),
+        position: None,
+        fullscreen: false,
+        maximized: false,
+    }
+}
+
+/// Runs the queued actions through the dispatcher.
+pub fn drain_actions(app: &mut AtticApp) {
+    let actions = std::mem::take(&mut app.actions);
+    for action in actions {
+        app.dispatch(action);
+    }
+    app.menu_seen.clear();
+}
