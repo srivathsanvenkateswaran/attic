@@ -67,6 +67,7 @@ impl eframe::App for Gallery {
         egui::CentralPanel::default().show(ui, |ui| {
             scroll_area(ui, Id::NULL.with("gallery"), ScrollOpts::default(), |ui| {
                 section_type(ui);
+                section_components(ui);
                 section_symbols(ui, self);
                 section_state(ui);
                 section_tooltip(ui);
@@ -122,6 +123,60 @@ fn section_type(ui: &mut egui::Ui) {
             );
         });
     }
+}
+
+fn section_components(ui: &mut egui::Ui) {
+    heading(ui, "Components through the crate root");
+    ui.horizontal(|ui| {
+        attic_kit::button(ui, "Button", attic_kit::ButtonOpts::default());
+        attic_kit::icon_button(ui, attic_kit::Symbol::Search, "Search", Default::default());
+    });
+    ui.horizontal(|ui| {
+        attic_kit::cover(ui, None, Some(40.0), attic_kit::CoverShape::BySize);
+        attic_kit::artist_cover(ui, None, Some(40.0));
+        attic_kit::mosaic(ui, &[], Some(40.0), attic_kit::CoverShape::BySize);
+    });
+    let mut query = String::new();
+    attic_kit::search_field(
+        ui,
+        &mut query,
+        "Search your music",
+        attic_kit::SearchLead::Glyph,
+    );
+    let mut checked = false;
+    let mut volume = 0.5;
+    ui.horizontal(|ui| {
+        attic_kit::switch_value(ui, &mut checked, attic_kit::SwitchOpts::new());
+        attic_kit::slider(ui, &mut volume, 0.0..=1.0, attic_kit::SliderOpts::default());
+    });
+    ui.horizontal(|ui| {
+        attic_kit::group_cell(ui, 0, 1, attic_kit::CellOpts::default(), |ui| {
+            attic_kit::song_row(
+                ui,
+                "A song",
+                "An artist",
+                attic_kit::RowLead::None,
+                attic_kit::SongRowOpts::default(),
+                |_| {},
+            );
+        });
+    });
+    ui.horizontal(|ui| {
+        attic_kit::filter_chip(ui, "Albums", false, attic_kit::ChipOpts::default());
+        attic_kit::play_button(ui, false, attic_kit::PlaySize::Bar, false, None, true);
+        attic_kit::linear_progress(ui, 0.4);
+    });
+    let mut value = String::new();
+    attic_kit::dialog_text_field(ui, &mut value, "Name", attic_kit::FieldOpts::default());
+    attic_kit::tile(
+        ui,
+        "A tile",
+        None,
+        attic_kit::TileOpts::default(),
+        |ui, width| {
+            let _ = attic_kit::no_art(ui, Some(width), attic_kit::CoverShape::BySize);
+        },
+    );
 }
 
 fn section_symbols(ui: &mut egui::Ui, gallery: &mut Gallery) {
