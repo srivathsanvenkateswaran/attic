@@ -38,10 +38,20 @@ pub enum EffnetError {
     MissingOutput(&'static str),
 }
 
-/// Resolves the assets folder from `ATTIC_ASSETS`, or the repository's Android assets in development.
+/// Resolves the assets folder from `ATTIC_ASSETS`, the macOS app bundle, or the repository's
+/// Android assets in development. A bundle keeps the models in `Contents/Resources/assets`, one
+/// level up from the directory holding the executable.
 pub fn assets_dir() -> Result<PathBuf, EffnetError> {
     if let Some(dir) = std::env::var_os("ATTIC_ASSETS") {
         return Ok(PathBuf::from(dir));
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(parent) = exe.parent()
+    {
+        let dir = parent.join("../Resources/assets");
+        if dir.is_dir() {
+            return Ok(dir);
+        }
     }
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/src/main/assets");
     if dir.is_dir() {
