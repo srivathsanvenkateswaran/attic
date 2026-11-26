@@ -19,7 +19,6 @@ egui.workspace = true
 egui_extras.workspace = true
 crossbeam-channel.workspace = true
 parking_lot.workspace = true
-libc = "0.2"
 thiserror.workspace = true
 rand.workspace = true
 serde.workspace = true
