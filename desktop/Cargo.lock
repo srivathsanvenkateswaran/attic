@@ -556,6 +556,7 @@ dependencies = [
  "libc",
  "log",
  "parking_lot 0.13.0",
+ "rand 0.10.4",
  "serde",
  "serde_json",
  "tempfile",
