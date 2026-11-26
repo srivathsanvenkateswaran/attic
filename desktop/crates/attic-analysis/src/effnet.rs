@@ -38,9 +38,13 @@ pub enum EffnetError {
     MissingOutput(&'static str),
 }
 
-/// Resolves the assets folder from `ATTIC_ASSETS`, the macOS app bundle, or the repository's
-/// Android assets in development. A bundle keeps the models in `Contents/Resources/assets`, one
-/// level up from the directory holding the executable.
+/// Resolves the assets folder in this order:
+///
+/// - `ATTIC_ASSETS`, when set;
+/// - `<exe dir>/../Resources/assets`, the macOS app bundle's `Contents/Resources/assets`;
+/// - `<exe dir>/assets`, where the Windows zip and installer put the models beside `attic.exe`;
+/// - `<exe dir>/../share/attic/assets`, the Linux AppDir and `.deb` layout;
+/// - the repository's Android assets in development.
 pub fn assets_dir() -> Result<PathBuf, EffnetError> {
     if let Some(dir) = std::env::var_os("ATTIC_ASSETS") {
         return Ok(PathBuf::from(dir));
@@ -48,9 +52,10 @@ pub fn assets_dir() -> Result<PathBuf, EffnetError> {
     if let Ok(exe) = std::env::current_exe()
         && let Some(parent) = exe.parent()
     {
-        let dir = parent.join("../Resources/assets");
-        if dir.is_dir() {
-            return Ok(dir);
+        for dir in candidates(parent) {
+            if dir.is_dir() {
+                return Ok(dir);
+            }
         }
     }
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/src/main/assets");
@@ -59,6 +64,16 @@ pub fn assets_dir() -> Result<PathBuf, EffnetError> {
     } else {
         Err(EffnetError::NoAssets)
     }
+}
+
+/// Package layouts, relative to the directory holding the executable, in search order. The
+/// repository fallback is checked by [`assets_dir`] after these.
+fn candidates(exe_dir: &Path) -> Vec<PathBuf> {
+    vec![
+        exe_dir.join("../Resources/assets"),
+        exe_dir.join("assets"),
+        exe_dir.join("../share/attic/assets"),
+    ]
 }
 
 /// Discogs-EffNet on a song's mel patches. One run gives both outputs: `embeddings` (1,280 numbers per
@@ -291,6 +306,19 @@ mod tests {
         assert!(
             with <= without * 1.15 + 20.0,
             "Styles took {with:.1} ms against {without:.1} ms"
+        );
+    }
+
+    #[test]
+    fn asset_candidates_cover_each_package_layout() {
+        let exe_dir = Path::new("/opt/attic/bin");
+        assert_eq!(
+            candidates(exe_dir),
+            vec![
+                PathBuf::from("/opt/attic/bin/../Resources/assets"),
+                PathBuf::from("/opt/attic/bin/assets"),
+                PathBuf::from("/opt/attic/bin/../share/attic/assets"),
+            ]
         );
     }
 

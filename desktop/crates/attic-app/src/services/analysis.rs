@@ -14,6 +14,8 @@ use attic_analysis::analyzer::{
 use attic_analysis::transition_meter::TRANSITIONS_VERSION;
 use attic_core::models::{Library, Track};
 use attic_core::records::SongStyles;
+use attic_platform::power::on_ac_power;
+use attic_platform::thread_priority::{Priority, lower_current_thread_priority};
 use attic_store::{Store, StoreError};
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use parking_lot::Mutex;
@@ -102,50 +104,15 @@ pub trait PowerSource: Send + Sync {
     fn on_ac(&self) -> bool;
 }
 
-/// Reads the machine's power state. Windows and Linux are treated as always on AC for now: desktop
-/// analysis is a background thread there, not a battery-constrained phone job.
+/// Reads the machine's power state through the platform helper. A failed probe runs analysis rather
+/// than waiting forever.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemPower;
 
 impl PowerSource for SystemPower {
     fn on_ac(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        {
-            macos_on_ac()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            true
-        }
+        on_ac_power().unwrap_or(true)
     }
-}
-
-#[cfg(target_os = "macos")]
-fn macos_on_ac() -> bool {
-    match std::process::Command::new("pmset")
-        .args(["-g", "batt"])
-        .output()
-    {
-        Ok(output) if output.status.success() => {
-            let text = String::from_utf8_lossy(&output.stdout);
-            if text.contains("'Battery Power'") {
-                false
-            } else {
-                // 'AC Power', or no battery at all. Both let analysis run.
-                true
-            }
-        }
-        // The question is only whether to wait. Run rather than wait forever on a failed probe.
-        _ => true,
-    }
-}
-
-/// The worker thread's priority. The app runs analysis below playback and drawing; tests can ask for
-/// normal priority so a loaded machine does not starve the worker they are waiting on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ThreadPriority {
-    Background,
-    Normal,
 }
 
 /// Why the indicator is not moving.
@@ -236,13 +203,13 @@ impl AnalysisService {
             store,
             library,
             Arc::new(SystemPower),
-            ThreadPriority::Background,
+            Priority::Background,
         )
     }
 
     /// Starts a service with an injected power source, so scheduling can be tested.
     pub fn with_power_source(store: Store, library: Library, power: Arc<dyn PowerSource>) -> Self {
-        Self::with_power_source_and_priority(store, library, power, ThreadPriority::Background)
+        Self::with_power_source_and_priority(store, library, power, Priority::Background)
     }
 
     /// Starts a service with an injected power source and a chosen worker priority.
@@ -250,7 +217,7 @@ impl AnalysisService {
         store: Store,
         library: Library,
         power: Arc<dyn PowerSource>,
-        priority: ThreadPriority,
+        priority: Priority,
     ) -> Self {
         let total = library.tracks.len();
         let shared = Arc::new(Mutex::new(Shared {
@@ -274,9 +241,7 @@ impl AnalysisService {
                 let subscribers = Arc::clone(&subscribers);
                 let power = Arc::clone(&power);
                 move || {
-                    if priority == ThreadPriority::Background {
-                        lower_priority();
-                    }
+                    lower_current_thread_priority(priority);
                     worker_loop(store, shared, subscribers, receiver, power);
                 }
             })
@@ -381,15 +346,6 @@ impl AnalysisService {
         publish(&self.shared, &self.subscribers);
     }
 }
-
-#[cfg(target_os = "macos")]
-fn lower_priority() {
-    // Utility QoS keeps decoding and the model behind playback and drawing.
-    unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0) };
-}
-
-#[cfg(not(target_os = "macos"))]
-fn lower_priority() {}
 
 /// Waits briefly for a control message. A wake makes the worker rebuild its plan.
 fn wait_command(
@@ -806,6 +762,7 @@ mod tests {
     use super::*;
     use attic_analysis::mood_heads::MoodSignals;
     use attic_core::records::{SongAnalysis, SongLoudness, SongTransitions};
+    use attic_platform::thread_priority::Priority;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -1254,7 +1211,7 @@ mod tests {
             store.clone(),
             library(vec![track]),
             FakePower::new(true),
-            ThreadPriority::Normal,
+            Priority::Normal,
         );
         let receiver = service.subscribe();
         let started = Instant::now();
