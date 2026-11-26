@@ -4,6 +4,7 @@
 use egui::Color32;
 
 mod hct;
+mod palette;
 
 pub use hct::{Hct, contrast_ratio};
 
@@ -304,31 +305,10 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     )
 }
 
-/// The seed for a cover's RGBA8 pixels, or `None` if there are no visible pixels. The average of the
-/// pixels is enough because the scheme reads only its hue. Alpha is straight, not premultiplied;
-/// transparent pixels do not contribute.
+/// The seed for a cover's straight RGBA8 pixels, or `None` if no colour survives Palette's filter.
+/// Android picks the vibrant swatch, else muted, else dominant, then deepens it; see [`palette`].
 pub fn seed_from_pixels(pixels: &[u8], width: usize, height: usize) -> Option<Color32> {
-    let count = width.checked_mul(height)?.checked_mul(4)?;
-    if count == 0 || pixels.len() != count {
-        return None;
-    }
-    let [mut r, mut g, mut b] = [0_u64; 3];
-    let mut alpha = 0_u64;
-    for pixel in pixels.chunks_exact(4) {
-        let a = u64::from(pixel[3]);
-        if a == 0 {
-            continue;
-        }
-        r += u64::from(pixel[0]) * a;
-        g += u64::from(pixel[1]) * a;
-        b += u64::from(pixel[2]) * a;
-        alpha += a;
-    }
-    if alpha == 0 {
-        return None;
-    }
-    let channel = |sum: u64| (sum / alpha) as u8;
-    Some(Color32::from_rgb(channel(r), channel(g), channel(b)))
+    palette::seed(pixels, width, height)
 }
 
 const TERTIARY_ROTATION: f64 = 60.0;
@@ -619,10 +599,10 @@ mod tests {
     }
 
     #[test]
-    fn seed_from_pixels_averages_visible_pixels() {
+    fn seed_from_pixels_takes_palettes_swatch() {
         let pixels = [10, 20, 30, 255, 30, 40, 50, 255, 100, 100, 100, 0];
         let seed = seed_from_pixels(&pixels, 3, 1).unwrap();
-        assert_eq!(seed, hex(0x141E28));
+        assert_eq!(seed, hex(0x4D4D4D));
         assert_eq!(seed_from_pixels(&[0, 0, 0, 0], 1, 1), None);
         assert_eq!(seed_from_pixels(&pixels, 2, 2), None);
         assert_eq!(seed_from_pixels(&pixels, 0, 1), None);
