@@ -137,7 +137,16 @@ fn unreadable_transitions(track_key: &str, now_ms: i64) -> SongTransitions {
 /// samples for loudness, and both for the transition meter. Loudness must see the decoder's own
 /// channels; a mono downmix reads three to six dB low.
 fn measure(track_key: &str, path: &Path, now_ms: i64) -> Option<Measurements> {
-    let decoded = pcm::decode(path).ok()?;
+    let decoded = match pcm::decode(path) {
+        Ok(decoded) => decoded,
+        Err(error) => {
+            log::warn!(
+                "Could not decode {track_key} at {}: {error}",
+                path.display()
+            );
+            return None;
+        }
+    };
     let mut meter = LoudnessMeter::new(decoded.sample_rate, decoded.channels);
     meter.add(&decoded.samples);
     let loudness = meter.result();
@@ -206,6 +215,10 @@ impl SongAnalyzer {
         };
         let patches = self.mel.patches(measured.decoded.model_samples());
         let sound = if patches.is_empty() {
+            log::warn!(
+                "Too little audio to analyse {track_key}: {} samples",
+                measured.decoded.mono.len()
+            );
             None
         } else {
             match self.model.run(&patches, true) {
