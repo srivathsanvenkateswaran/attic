@@ -276,8 +276,16 @@ egui font family. `desktop/tools/cut_fonts.py` writes them to
 `desktop/crates/attic-kit/assets/fonts/`; the files are committed.
 
 File and family name: `gsf-w<wght>-r<ROND>-o<opsz>-x<wdth>[-tnum]`, for example
-`gsf-w500-r0-o16-x100.ttf`. A `-tnum` instance has the `tnum` feature frozen in: the script remaps
-the digits in the `cmap` to their tabular glyphs, because egui cannot turn an OpenType feature on.
+`gsf-w500-r0-o16-x100.ttf`. A `-tnum` instance has the `tnum` feature frozen in, because egui cannot
+turn an OpenType feature on: the font's `tnum` lookups are single substitutions (33 glyphs: the
+digits and the figures' punctuation), so the script points each of those characters' `cmap` entries
+at the substitute glyph. An instance is about 67 KB, so the 50 below come to about 3.4 MB.
+
+```python
+from fontTools.ttLib import TTFont
+from fontTools.varLib import instancer
+font = instancer.instantiateVariableFont(TTFont(src), {"wght": 500, "ROND": 0, "opsz": 16, "wdth": 100})
+```
 
 The 34 instances the interface needs:
 
@@ -2896,10 +2904,11 @@ Selection:
   filter or under Playlists). If the open item leaves the list (a playlist deleted, an album gone
   after a rescan), the first item opens.
 - Clicking a row or tile opens it in the detail pane. Nothing is pushed and there is no back button.
-- The open row: `secondaryContainer` fill inside its group cell, subtitle `onSecondaryContainer`,
-  title unchanged (`rowTitle`, `onSurface`). Its hover and focus layers are `onSecondaryContainer`.
+- The open row: `secondaryContainer` fill inside its group cell, with its title and its subtitle in
+  `onSecondaryContainer`, as the playing song's row has them (the kit's decision, for contrast on
+  the fixed scheme). Its hover and focus layers are `onSecondaryContainer`.
 - The open tile in grid view sits on a `secondaryContainer` bed that reaches 6 past the tile on every
-  side, corners 24; its texts keep their colours.
+  side, corners 24; its title and subtitle are `onSecondaryContainer`.
 - The detail is built fresh for each item, so its scroll position and reorder mode do not carry over.
 - The Songs filter has nothing to open: the detail pane goes and the list takes all 1184, in three
   columns of 370.67 (x 120, 502.67, 885.33). The top bar and chip band then span the content area,
@@ -2945,7 +2954,8 @@ of 169. Under the Songs filter: three columns of 477.33.
   is explained on Home.
 - **Scanning.** The list shows the library as it stands and changes when the scan finishes.
 - **Playing.** Under Songs the current song's row is the kit's current row (`secondaryContainer`,
-  `rowTitleCurrent`, the wave over its cover). Collection rows do not mark what is playing.
+  `rowTitleCurrent`, the wave over its cover; title, second line and wave in
+  `onSecondaryContainer`). Collection rows do not mark what is playing.
 
 #### Interaction
 
@@ -3019,8 +3029,9 @@ its own screen, 336 or 296 beside the list.
   `cover = clamp(H − 8 − below − 32 − rest, 120, card inside width)`, where `below` is 88 with the
   bar and 8 without. A cover narrower than the card is centred. If even 120 does not fit, the card
   keeps the 120 cover and scrolls inside its pane. Example: an album with a one-line title has
-  `rest` of about 214 (278 when Play takes its own row), so at 960 × 640 with the bar the cover is
-  248 (206); at 1280 × 800 it is always the full 288.
+  `rest` of about 214 (278 when Play takes its own row). At 1280 × 800 the cover is always the full
+  288. At 960 × 640 the 280 card leaves Play 120, less than "Pause" needs, so Play is on its own
+  row and, with the bar, the cover is 206.
 - **Texts**, start-aligned, the card's inside width:
   - The title in `collectionTitle` (`artistTitle` for an artist), `onSurface`: one line at width
     100 if it fits, else the 75 instance, wrapping to at most three lines and then an ellipsis
@@ -3290,8 +3301,9 @@ keeps its hover layer while the menu is open.
 The sheet's song header (cover, title, artist) is left out: the menu is beside its row. The sheet's
 three quick actions are ordinary items at the top. Items are 40 tall with a 24 symbol in
 `onSurfaceVariant` and a `labelLarge` label; an item with a value shows it at the row's end in
-`bodyMedium` `onSurfaceVariant`, at least 24 after the label, truncated. The menu is 196 to 320
-wide. Groups are separated by a `menu_divider` (1 pt `outlineVariant`, 8 above and below, the
+`labelMedium` `onSurfaceVariant` (the slot and style a shortcut has), at least 24 after the label,
+truncated. The menu is 196 to 320 wide. Groups are separated by a `menu_divider` (1 pt
+`outlineVariant`, 8 above and below, the
 menu's inner width).
 
 | # | Item | Symbol | Shown | Does |
@@ -3348,8 +3360,9 @@ content up to the window's height less 96, and past that the list scrolls. The s
   when the playlist already holds every song being added. Folder playlists and Favourites are not
   listed.
 - 24, then a text `button` "Cancel" (`cancel`) at the end.
-- Group cells span the dialog's inner 352 and take the colour the roles table gives group cells
-  inside a dialog (`surfaceContainerHigh`).
+- Group cells span the dialog's inner 352. Here and in every dialog below, a group's cells are
+  `surfaceContainerHighest` on the dialog's `surfaceContainerHigh`, 2 apart, with the group's outer
+  corners 20 and inner corners 4; a row's own fill (a chosen row) is clipped to its cell.
 
 Interaction:
 
@@ -3374,14 +3387,14 @@ new playlist and renames one:
 | "New playlist" in the Add to playlist dialog | "New playlist" (`dialog_new_playlist_title`) | "Create" (`create`) | empty | Creates it and adds the songs |
 | A playlist's "Rename" | "Rename playlist" (`dialog_rename_playlist_title`) | "Rename" (`rename`) | the current name, all selected | Renames it |
 
-`dialog`, 400 wide and 216 tall, centred (x 440 to 840, y 292 to 508 at 1280 × 800). The same at
+`dialog`, 400 wide and 220 tall, centred (x 440 to 840, y 290 to 510 at 1280 × 800). The same at
 every window size.
 
 ```
 ┌──────────────────────────────────────────┐  24 padding
 │ Name this playlist                       │  headlineSmallEmphasized, onSurface
 │                                          │  16
-│ ┌ Playlist name ───────────────────────┐ │  dialog_text_field, 56 tall, 352 wide
+│ ┌ Playlist name ───────────────────────┐ │  dialog_text_field, 56 tall, 352 wide, 8 above it for the label
 │ │ Long drive▏                          │ │
 │ └──────────────────────────────────────┘ │  24
 │                         Cancel   Create  │  text buttons, 40 tall, 8 apart, at the end
@@ -3467,8 +3480,9 @@ the button.
   "Kannada" (`language_kannada`), "English" (`language_english`), "No vocals"
   (`language_no_vocals`). A row is the label 16 from its start in `bodyLarge`, and a `radio` at its
   end.
-- The song's language has its row filled `secondaryContainer`, its label weight 600 and its radio
-  on. A song whose language is unknown has no row chosen.
+- The song's language has its row filled `secondaryContainer`, clipped to its cell so it keeps the
+  group's corners, its label weight 600 and its radio on. A song whose language is unknown has no
+  row chosen.
 - 24, then a text `button` "Cancel" (`cancel`) at the end.
 
 Clicking a row saves that language and closes the dialog at once; there is no confirm button and no
@@ -4786,8 +4800,8 @@ x 16..112,  y 16..112     cover, 96, corners 20
 x 128..304, y 16..38      title, sheetHeaderTitle, onSurface, one line
 x 128..304, y 40..60      artist, bodyMedium, onSurfaceVariant, one line
 x 128..168, y 68..108     previous: tonal icon_button, skip_previous, filled
-x 174..210, y 70..106     play_button, Small (36), no ring
-x 216..256, y 68..108     next: tonal icon_button, skip_next, filled
+x 176..212, y 70..106     play_button, Small (36 in its 52 box), no ring
+x 220..260, y 68..108     next: tonal icon_button, skip_next, filled
 x 264..304, y 68..108     heart_button
 x 16..304,  y 124..140    elapsed, 8, linear_progress, 8, length (figures, onSurfaceVariant)
 x 16..304,  y 154..205    five album shortcuts, each 51.2 square, 8 apart, corners 12
@@ -5864,7 +5878,8 @@ Done lasts 6 seconds, or until the pop-over closes if it is open, then the indic
 `circular_progress` (40, determinate, the kit's: `primary` on a `secondaryContainer` track, 4 gap),
 centred in the rail (x 28 to 68), its bottom edge 16 above the window's bottom edge. A 20 glyph in
 `onSurfaceVariant` sits in its centre. It is a button: hover, focus and pressed layers on the 40
-circle, a 48 hit area, and the tooltip above. Click, Enter or Space opens the pop-over. It is the last
+circle, a 48 hit area, and the tooltip above it, its start edge kept 8 inside the window. Click, Enter or
+Space opens the pop-over. It is the last
 stop in the rail's Tab order.
 
 #### The pop-over

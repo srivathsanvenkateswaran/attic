@@ -22,6 +22,7 @@ regeneration, for example after a restyle, and then re-apply or re-check the han
   - `figexport.py`: the experimental `.fig` export.
   - `coverage.py`: writes `../COVERAGE.md`.
 - `expressive/` and `comfort/`: one module per part of the file, built in the order `MODULES` lists in each `__init__.py`. Each module's docstring lists the variables, styles and components it creates.
+- `desktop/`: `Attic Desktop.figcraft`, the desktop app's file. It imports `expressive/`'s foundations and components and changes none of them, adds the desktop components (`components_desktop.py`) and draws every screen as a window (`deskkit.py` has the window frame; the layouts are `expressive/tablet.py`'s, given desktop's sizes). `dev.py` draws one screen module on a saved base while iterating, and `export.py` writes every frame of the Screens page as PNG.
 - `CONVENTIONS.md`: the rules the modules follow (pages, naming, tokens, screens, handoff) and the FigCraft behaviours found while building.
 
 ## Building
@@ -35,6 +36,13 @@ renders and demo covers, which `scripts/store_shots/design_refs.sh` writes into
 ```sh
 cd design/build
 python3 -m figbuild.run comfort --out /tmp/attic-comfort.figcraft --export /tmp/attic-comfort --compare
+```
+
+The desktop file is built the same way, and its frames exported at 2×:
+
+```sh
+python3 -m figbuild.run desktop --out /tmp/attic-design/desktop.figcraft
+python3 -m desktop.export /tmp/attic-design/desktop.figcraft ../exports/desktop --scale 2
 ```
 
 `--only module,module` builds part of a file on top of its foundations and components. `--export`
