@@ -413,7 +413,12 @@ mod tests {
                             }
                             drop(stream);
                         }
-                        Ok((mut stream, _)) => serve(&mut stream, &handler, &seen_thread),
+                        Ok((mut stream, _)) => {
+                            // On macOS an accepted socket inherits the listener's non-blocking
+                            // flag, so a read could see WouldBlock and close mid-request.
+                            let _ = stream.set_nonblocking(false);
+                            serve(&mut stream, &handler, &seen_thread)
+                        }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                             thread::sleep(Duration::from_millis(2));
                         }
