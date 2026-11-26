@@ -166,7 +166,7 @@ impl Tray {
                 MenuItem::with_id(format!("{ID_ALBUM_PREFIX}{i}"), "", false, None)
             }),
             show: MenuItem::with_id(ID_SHOW, strings::DESKTOP_SHOW_WINDOW, true, None),
-            quit: MenuItem::with_id(ID_QUIT, strings::DESKTOP_QUIT, true, None),
+            quit: MenuItem::with_id(ID_QUIT, strings::DESKTOP_MENU_QUIT, true, None),
         };
         let menu = Menu::with_items(&[
             &items.song,

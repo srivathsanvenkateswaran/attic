@@ -288,7 +288,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::App,
         id: "menu.quit",
-        label: strings::DESKTOP_QUIT,
+        label: strings::DESKTOP_MENU_QUIT,
         shortcut: Some("CmdOrCtrl+Q"),
         hint: None,
         action: Some(MenuAction::Quit),
@@ -298,7 +298,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::File,
         id: "menu.add_folder",
-        label: strings::DESKTOP_ADD_MUSIC_FOLDER,
+        label: strings::DESKTOP_MENU_ADD_FOLDER,
         shortcut: Some("CmdOrCtrl+O"),
         hint: None,
         action: Some(MenuAction::AddMusicFolder),
