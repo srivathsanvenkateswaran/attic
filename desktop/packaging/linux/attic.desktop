@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Attic
+GenericName=Music Player
+Comment=Play the music files on your computer
+Exec=attic %F
+Icon=attic
+Terminal=false
+Categories=Audio;AudioVideo;Player;
+MimeType=audio/mpeg;audio/mp4;audio/x-m4a;audio/aac;audio/flac;audio/x-flac;audio/ogg;application/ogg;application/x-flac;audio/x-vorbis+ogg;audio/opus;audio/x-wav;audio/wav;audio/aiff;audio/x-aiff;inode/directory;
+StartupWMClass=attic

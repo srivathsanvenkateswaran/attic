@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>app.attic.desktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Attic</name>
+  <summary>Play the music files on your computer</summary>
+  <description>
+    <p>Attic plays the music files on your computer: no account, no streaming, no ads.</p>
+    <p>Browse by album, artist, playlist, folder, genre and mood. Attic reads tags and cover art from the files you add, remembers what you play, and can fetch lyrics when you ask it to. It analyses songs on the computer for the sound radio and Recap.</p>
+  </description>
+  <launchable type="desktop-id">attic.desktop</launchable>
+  <url type="homepage">https://srivathsanvenkateswaran.github.io/attic/</url>
+  <url type="bugtracker">https://github.com/srivathsanvenkateswaran/attic/issues</url>
+  <url type="vcs-browser">https://github.com/srivathsanvenkateswaran/attic</url>
+  <developer_name>Srivathsan V</developer_name>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <provides>
+    <binary>attic</binary>
+    <mediatype>audio/mpeg</mediatype>
+    <mediatype>audio/flac</mediatype>
+    <mediatype>audio/ogg</mediatype>
+    <mediatype>audio/mp4</mediatype>
+    <mediatype>audio/x-wav</mediatype>
+    <mediatype>inode/directory</mediatype>
+  </provides>
+</component>
