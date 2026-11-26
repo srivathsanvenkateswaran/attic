@@ -23,11 +23,19 @@ pub struct EmbeddedLyrics {
 
 impl EmbeddedLyrics {
     /// An audio file with no lyrics in its tags.
+    pub const NONE: Self = Self {
+        synced: None,
+        plain: None,
+    };
+
+    /// An audio file with no lyrics in its tags.
     pub fn none() -> Self {
-        Self {
-            synced: None,
-            plain: None,
-        }
+        Self::NONE
+    }
+
+    /// True when neither kind of lyrics was found.
+    pub fn is_empty(&self) -> bool {
+        self.synced.is_none() && self.plain.is_none()
     }
 }
 
