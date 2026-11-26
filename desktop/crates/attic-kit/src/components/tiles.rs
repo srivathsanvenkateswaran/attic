@@ -1175,6 +1175,7 @@ struct HeroState {
     last_scroll: f64,
     focus: usize,
     current: usize,
+    caption_current: usize,
 }
 
 fn hero_state_id(id: Id) -> Id {
@@ -1308,6 +1309,7 @@ pub fn hero_carousel(
             last_scroll: 0.0,
             focus: 0,
             current: 0,
+            caption_current: 0,
         });
     state.focus = state.focus.min(count.saturating_sub(1));
 
@@ -1444,8 +1446,12 @@ pub fn hero_carousel(
                 ui.add_space(10.0);
                 let caption_rect =
                     Rect::from_min_size(ui.cursor().min, vec2(opts.preferred_item_width, 40.0));
-                let alpha =
-                    foundation::animate_effects(&ctx, id.with("caption").with(state.current), 1.0);
+                let caption_id = id.with("caption").with(state.current);
+                if state.current != state.caption_current {
+                    foundation::set_spring(&ctx, caption_id, 0.0);
+                    state.caption_current = state.current;
+                }
+                let alpha = foundation::animate_effects(&ctx, caption_id, 1.0);
                 ui.scope_builder(UiBuilder::new().max_rect(caption_rect), |ui| {
                     ui.set_opacity(alpha);
                     caption(ui, state.current);
