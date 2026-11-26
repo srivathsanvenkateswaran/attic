@@ -17,6 +17,9 @@ export CARGO_TERM_COLOR=never
 action="${1:-test}"; shift || true
 scope="${ATTIC_SCOPE:---workspace}"
 mkdir -p .build
+# Shared target folders can hold artifacts built from another worktree with older sources. ATTIC_FRESH=1
+# touches this worktree's sources first so cargo rebuilds them from here (the merge gate always sets it).
+if [ "${ATTIC_FRESH:-}" = 1 ]; then find crates -name '*.rs' -exec touch {} +; fi
 log=".build/last-$action.log"
 run() { echo "+ $*" >>"$log"; "$@" >>"$log" 2>&1; }
 : >"$log"
