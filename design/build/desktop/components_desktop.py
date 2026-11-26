@@ -23,7 +23,8 @@ Desktop/macOS menu bar     the system menu bar with Attic's menus and its status
 
 The page also carries a card of the hover, focus, pressed and disabled states on the kit's own components.
 `fixed_scheme_inks` changes two of the Expressive components for desktop's fixed scheme: the playing song's row
-(List row/Song, State=Current ...) and a playing Instant mix pill draw their text and wave in on-secondary-container.
+(List row/Song, State=Current ...), a playing Instant mix pill and a chosen Sheet/Menu row draw their text and wave in
+on-secondary-container.
 The screen modules add the menu-bar mini player, the analysis indicator and the drop target to this page.
 """
 from __future__ import annotations
@@ -286,31 +287,32 @@ def build(d: Doc, ctx: dict):
     # Volume pop-over ---------------------------------------------------------------------------------------
     def volume(vp):
         muted = vp["State"] == "Muted"
-        c = comp(d, "Desktop/Volume pop-over", layout="v", w=48, h=176, pad=[16, 0, 4, 0], gap=8, cross="center",
-                 fill="Color/surface-container-high")
-        bind_dim(d, c, "cornerRadius", "radius/large")
+        c = comp(d, "Desktop/Volume pop-over", w=48, h=160, fill="Color/surface-container-high", radius=24)
         effect(d, c, "Elevation/Level 2")
-        track = frame(d, c, "Slider", w=24, h=104)
-        d.rect(track, name="Track", w=4, h=104, x=10, y=0, fill="Color/outline-variant", radius=2)
-        level = 0 if muted else 68
-        if level:
-            d.rect(track, name="Active track", w=4, h=level, x=10, y=104 - level, fill="Color/primary", radius=2)
-        d.rect(track, name="Handle", w=20, h=4, x=2, y=104 - level - 2, fill="Color/primary", radius=2)
-        holder = frame(d, c, "Mute button", w=48, h=48)
+        level = 0.0 if muted else 0.64
+        hy = 22 + 76 * (1 - level)                       # the handle's centre
+        if hy - 8 > 14:
+            d.rect(c, name="Track", w=4, h=round(hy - 8 - 14, 1), x=22, y=14, fill="Color/outline-variant", radius=2)
+        if 106 - (hy + 8) > 0:
+            d.rect(c, name="Active track", w=4, h=round(106 - (hy + 8), 1), x=22, y=round(hy + 8, 1), fill="Color/primary",
+                   radius=2)
+        d.rect(c, name="Handle", w=28, h=4, x=10, y=round(hy - 2, 1), fill="Color/primary", radius=2)
+        holder = frame(d, c, "Mute button", w=48, h=48, x=0, y=112)
         b = inst(d, "Icon button", holder, name="Mute", x=0, y=0, **IB)
         swap_icon(d, b, "volume_up")
         if muted:
-            # The font has no muted glyph: a slash is drawn over volume_up.
+            # The font has no muted glyph: volume_up at 38 % with a slash drawn over it.
+            d.set(d.child(b, "Icon"), opacity=0.38)
             d.vector(holder, name="Slash", path="M4 4 L20 20", x=12, y=12, stroke="Color/on-surface-variant", stroke_w=2,
                      strokeCap="round")
         return c, {}
 
     S.make("Desktop/Volume pop-over", "Volume pop-over",
-           "Opens above the player bar's volume button: surface container high on the cover's scheme, 16 corners, "
-           "Elevation level 2, 48 by 176. A vertical slider (a 4 pt track in outline-variant, the part below the handle "
-           "in primary, a 20 by 4 handle) over the button that mutes. The wheel over the button or the pop-over changes "
-           "the volume by 5 %; so do ⌘↑ and ⌘↓. The font has no muted glyph, so a muted volume is volume_up with a slash "
-           "drawn over it.",
+           "Opens 8 above the player bar, centred on its volume button: surface container high on the cover's scheme, "
+           "48 by 160 with round ends, Elevation level 2. A vertical slider (the seek bar's parts on end: a 28 by 4 "
+           "handle in primary, the part below it in primary, the part above in outline-variant) over the button that "
+           "mutes. The wheel over the button or the pop-over changes the volume by 5 %; so do ⌘↑ and ⌘↓. The font has "
+           "no muted glyph, so a muted volume is volume_up at 38 % with a slash drawn over it.",
            "attic_kit::volume_popover", [dict(State=s) for s in ("Default", "Muted")], volume, cover=True,
            preview_wrap=600)
 
@@ -341,6 +343,10 @@ def build(d: Doc, ctx: dict):
 
     states_card(d, ctx, page)
     fixed_scheme_inks(d, ctx)
+    # The components the screen modules own, made here so every module can place them whatever the build order:
+    # the analysis indicator, pop-over and row, the folder row, the drop target and the About window.
+    from . import screens_settings
+    screens_settings.build_components(d, ctx)
 
 
 def fixed_scheme_inks(d: Doc, ctx: dict):
@@ -361,6 +367,10 @@ def fixed_scheme_inks(d: Doc, ctx: dict):
     for name, v in C["Instant mix pill"]["variants"].items():
         if name == "Now=True":
             for i in d.find(v, name="Title", type="TEXT", limit=2):
+                d.set(i, fill=ink)
+    for name, v in C["Sheet/Menu row"]["variants"].items():          # a chosen row in a dialog (the song's language)
+        if "Selected=True" in name:
+            for i in d.find(v, type="TEXT", limit=6):
                 d.set(i, fill=ink)
 
 

@@ -34,13 +34,107 @@ AREAS = {   # area -> (Canvas variable, hex, description)
 }
 
 # key, column, row, area (card colour), caption. Keys are frames of the Screens page (d.screens).
-NODES: list[tuple] = []
+NODES: list[tuple] = [
+    ("first_run_welcome_default", 0, 0, "first-run", "Once per install"),
+    ("first_run_folders_default", 0, 1, "first-run", None),
+    ("first_run_theme_default", 0, 2, "first-run", None),
+    ("first_run_scanning_default", 0, 3, "first-run", None),
+    ("first_run_found_default", 0, 4, "first-run", None),
+    ("empty_no_folders_default", 0, 6, "first-run", "Later launches with no music folder"),
+    ("scan_shell_default", 0, 7, "first-run", None),
+    ("home_default", 1, 0, "tabs", "Destination · where the app opens"),
+    ("home_albums_default", 1, 1, "tabs", "Also Artists and Folders"),
+    ("search_default", 1, 3, "tabs", "Destination · ⌘F"),
+    ("search_results_default", 1, 4, "tabs", None),
+    ("library_default", 1, 6, "tabs", "Destination · list and detail"),
+    ("library_playlists_default", 1, 7, "tabs", None),
+    ("settings_default", 2, 0, "settings", "Also ⌘, and the app menu"),
+    ("interests_default", 3, 0, "settings", None),
+    ("licences_default", 3, 1, "settings", None),
+    ("equaliser_page_default", 3, 2, "settings", None),
+    ("licence_text_default", 4, 1, "settings", None),
+    ("recap_default", 2, 3, "recap", None),
+    ("recap_story_default", 3, 3, "recap", None),
+    ("genre_default", 2, 4, "collections", None),
+    ("mood_default", 2, 5, "collections", None),
+    ("album_default", 2, 6, "collections", None),
+    ("artist_default", 2, 7, "collections", None),
+    ("playlist_default", 2, 8, "collections", None),
+    ("favourites_default", 2, 9, "collections", None),
+    ("song_menu_default", 3, 6, "sheets", "Also the row's more button"),
+    ("dialog_add_to_playlist_default", 4, 6, "sheets", None),
+    ("dialog_language_default", 4, 7, "sheets", None),
+    ("dialog_share_default", 4, 8, "sheets", None),
+    ("dialog_new_playlist_default", 5, 6, "sheets", "Also File › New Playlist…, ⌘N"),
+    ("playlist_reorder_default", 3, 8, "sheets", None),
+    ("dialog_add_songs_default", 3, 9, "sheets", None),
+    ("now_playing_up_next_default", 3, 11, "player", "From the player bar on any screen, or ⇧⌘P"),
+    ("now_playing_lyrics_default", 3, 12, "player", None),
+    ("queue_default", 3, 13, "player", "From the player bar's queue button, or ⇧⌘U"),
+    ("now_playing_menu_default", 4, 11, "player", None),
+    ("lyrics_synced_default", 4, 12, "player", "Also the player bar's lyrics button, ⇧⌘L"),
+    ("equaliser_dialog_default", 5, 11, "sheets", "Also Playback › Equaliser…, ⇧⌘E"),
+    ("sleep_timer_default", 5, 12, "sheets", "Also Playback › Sleep Timer…, ⇧⌘T"),
+    ("equaliser_save_preset_default", 6, 11, "sheets", None),
+    ("mini_player_playing_default", 7, 11, "outside", "Click Attic's item in the menu bar"),
+    ("about_window", 7, 12, "outside", "App menu › About Attic"),
+]
 # Boxes that group the cards on the canvas: title, area colour, (col0, row0, col1, row1)
-BANDS: list[tuple] = []
+BANDS: list[tuple] = [
+    ("First run and scanning", "first-run", (0, 0, 0, 7)),
+    ("Destinations on the rail", "tabs", (1, 0, 1, 7)),
+    ("Settings", "settings", (2, 0, 4, 2)),
+    ("Recap", "recap", (2, 3, 3, 3)),
+    ("Collections", "collections", (2, 4, 2, 9)),
+    ("Song menu and dialogs", "sheets", (3, 6, 5, 9)),
+    ("Now Playing, queue and lyrics", "player", (3, 11, 6, 13)),
+    ("Outside the window", "outside", (7, 11, 7, 12)),
+]
 # src, dst, action label, back (dashed). An arrow joins cards in neighbouring columns, or a card and the one under it.
-EDGES: list[tuple] = []
+EDGES: list[tuple] = [
+    ("first_run_welcome_default", "first_run_folders_default", "Get started", False),
+    ("first_run_folders_default", "first_run_theme_default", "Continue", False),
+    ("first_run_theme_default", "first_run_scanning_default", "Continue", False),
+    ("first_run_scanning_default", "first_run_found_default", "Scan finishes", False),
+    ("first_run_found_default", "home_default", "Start listening", False),
+    ("empty_no_folders_default", "scan_shell_default", "Add music folder", False),
+    ("scan_shell_default", "home_default", "Scan finishes", False),
+    ("home_default", "home_albums_default", "Click a filter", False),
+    ("home_default", "settings_default", "Click the gear", False),
+    ("home_default", "recap_default", "Click the Recap card", False),
+    ("settings_default", "interests_default", "Moods and interests", False),
+    ("settings_default", "licences_default", "Open-source licences", False),
+    ("settings_default", "equaliser_page_default", "Equaliser", False),
+    ("licences_default", "licence_text_default", "Click a licence", False),
+    ("recap_default", "recap_story_default", "Play the story", False),
+    ("search_default", "search_results_default", "Type", False),
+    ("search_default", "genre_default", "Click a genre", False),
+    ("search_default", "mood_default", "Click a mood", False),
+    ("search_results_default", "album_default", "Click an album", False),
+    ("library_default", "library_playlists_default", "Click Playlists", False),
+    ("library_playlists_default", "playlist_default", "Click a playlist", False),
+    ("library_playlists_default", "favourites_default", "Click Favourites", False),
+    ("album_default", "artist_default", "Click the artist", False),
+    ("album_default", "song_menu_default", "Right click a song", False),
+    ("song_menu_default", "dialog_add_to_playlist_default", "Add to playlist", False),
+    ("song_menu_default", "dialog_language_default", "Language", False),
+    ("song_menu_default", "dialog_share_default", "Share", False),
+    ("dialog_add_to_playlist_default", "dialog_new_playlist_default", "New playlist", False),
+    ("playlist_default", "playlist_reorder_default", "Reorder songs", False),
+    ("playlist_default", "dialog_add_songs_default", "Add songs", False),
+    ("now_playing_up_next_default", "now_playing_lyrics_default", "Click Lyrics", False),
+    ("now_playing_up_next_default", "now_playing_menu_default", "Click the menu button", False),
+    ("now_playing_lyrics_default", "lyrics_synced_default", "Open full window", False),
+    ("now_playing_menu_default", "equaliser_dialog_default", "Equaliser", False),
+    ("now_playing_menu_default", "sleep_timer_default", "Sleep timer", False),
+    ("equaliser_dialog_default", "equaliser_save_preset_default", "Save as preset", False),
+]
 # flow starting points: (frame key, flow name)
-FLOWS: list[tuple] = []
+FLOWS: list[tuple] = [
+    ("first_run_welcome_default", "First run"), ("home_default", "Browse and play"), ("search_default", "Search"),
+    ("library_default", "Library"), ("album_default", "Play an album"), ("settings_default", "Settings"),
+    ("recap_default", "Recap"), ("now_playing_up_next_default", "Now Playing"),
+]
 
 INTRO = ("How a person moves through Attic on a desktop, from the first run to the deepest dialog. Each card is a frame "
          "on the Screens page (its name and key); the stripe is its area. Arrows are labelled with what the person "
