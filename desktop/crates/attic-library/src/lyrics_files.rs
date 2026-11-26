@@ -14,6 +14,8 @@ use lofty::mpeg::MpegFile;
 use lofty::probe::Probe;
 use lofty::tag::{ItemKey, TagType};
 
+pub use attic_core::lrc::EmbeddedLyrics;
+
 /// What went wrong while reading a song's lyrics files.
 #[derive(Debug, thiserror::Error)]
 pub enum LyricsFileError {
@@ -33,26 +35,6 @@ pub enum LyricsFileError {
 
 /// Result of a lyrics file read.
 pub type Result<T> = std::result::Result<T, LyricsFileError>;
-
-/// Lyrics stored in an audio file's tags. `synced` is LRC text, ready for a lyric line parser.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct EmbeddedLyrics {
-    pub synced: Option<String>,
-    pub plain: Option<String>,
-}
-
-impl EmbeddedLyrics {
-    /// No lyrics found.
-    pub const NONE: Self = Self {
-        synced: None,
-        plain: None,
-    };
-
-    /// True when neither kind of lyrics was found.
-    pub fn is_empty(&self) -> bool {
-        self.synced.is_none() && self.plain.is_none()
-    }
-}
 
 /// Descriptions ffmpeg and other taggers use for a text frame holding lyrics.
 const TEXT_KEYS: &[&str] = &["LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS", "USLT"];
