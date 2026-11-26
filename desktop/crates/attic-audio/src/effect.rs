@@ -10,4 +10,16 @@ pub trait AudioEffect: Send {
     fn process(&mut self, frames: &mut [f32]);
     /// Clears filter state, for a seek or a new song.
     fn reset(&mut self);
+    /// Takes a setting change sent to this voice. Effects ignore the ones that aren't theirs.
+    /// Called on the audio thread between blocks; the new value applies from the next sample.
+    fn set_param(&mut self, _param: &EffectParam) {}
+}
+
+/// A change to a running voice's effects, from [`crate::EngineCommand::SetEq`] and [`crate::EngineCommand::SetGain`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum EffectParam {
+    /// The equaliser curve, one gain in dB per band, or `None` for flat.
+    EqGains(Option<Vec<f32>>),
+    /// The volume levelling gain in dB.
+    GainDb(f32),
 }

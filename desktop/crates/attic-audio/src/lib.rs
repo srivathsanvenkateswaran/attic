@@ -11,7 +11,7 @@ pub mod levelling;
 pub mod output;
 pub mod transitions;
 
-pub use effect::AudioEffect;
+pub use effect::{AudioEffect, EffectParam};
 pub use engine::{
     Engine, EngineCommand, EngineEvent, EngineState, NextSong, SongSource, TransitionPlan,
 };
