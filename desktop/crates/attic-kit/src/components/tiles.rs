@@ -79,15 +79,6 @@ pub enum HeroArt {
 // Pure layout
 // ---------------------------------------------------------------------------
 
-/// `tileColumns` from `AdaptiveLayout.kt`: cells at least 160 wide, 12 between them.
-pub fn tile_columns(pane: f32) -> usize {
-    columns(
-        pane - 2.0 * space::PAGE_MARGIN,
-        space::TILE_MIN,
-        space::SHELF_GAP,
-    )
-}
-
 /// `browseColumns` for Search: cells at least 180 wide, 8 between them.
 pub fn browse_columns(pane: f32) -> usize {
     columns(
@@ -1967,9 +1958,9 @@ mod tests {
 
     #[test]
     fn grid_columns_match_the_three_frames() {
-        assert_eq!(tile_columns(864.0), 4);
-        assert_eq!(tile_columns(1184.0), 6);
-        assert_eq!(tile_columns(1504.0), 8);
+        assert_eq!(crate::components::surfaces::tile_columns(864.0), 4);
+        assert_eq!(crate::components::surfaces::tile_columns(1184.0), 6);
+        assert_eq!(crate::components::surfaces::tile_columns(1504.0), 8);
         assert_eq!(browse_columns(1184.0), 6);
         let (cell, gap) = tile_grid_geometry(1136.0, 6);
         assert_eq!(gap, 16.0);

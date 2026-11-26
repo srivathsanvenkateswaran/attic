@@ -8,10 +8,11 @@ use attic_kit::color::Scheme;
 use attic_kit::components::play_controls::{
     PlayLabels, PlaySize, PlayerBar, PlayerBarLabels, PlayerBarResponse, SeekBar, SeekSpec,
     TransitionMode, TransitionText, TransportLabels, crossfade_length_body, crossfade_length_label,
-    format_duration, linear_progress, loading_indicator, now_playing_wave, play_button,
-    play_button_with_labels, player_bar, seek_bar, seek_times, skip_button, story_progress,
-    transition_body, transition_label, wavy_linear_progress,
+    format_duration, loading_indicator, now_playing_wave, play_button, play_button_with_labels,
+    player_bar, seek_bar, seek_times, skip_button, story_progress, transition_body,
+    transition_label, wavy_linear_progress,
 };
+use attic_kit::components::surfaces::linear_progress;
 use attic_kit::{
     CornerRadii, LayerShape, Symbol, TextStyle, focus_ring_if_focused, from_art, install, scheme,
     secondary_text, set_app_scheme, state_layer, text, text_job, update_focus_mode,

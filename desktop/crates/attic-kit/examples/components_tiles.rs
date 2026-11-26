@@ -5,10 +5,11 @@
 //! example starts and renders without panicking.
 
 use attic_kit::color::Scheme;
+use attic_kit::components::surfaces::tile_columns;
 use attic_kit::components::tiles::{
     HeroArt, HeroOpts, TileOpts, browse_columns, browse_tile, favourites_pill, hero_caption,
     hero_carousel, instant_mix_pill, instant_mixes, recap_card, shelf_with_tile_width, spotlight,
-    stat_tile, tile, tile_columns, tile_grid,
+    stat_tile, tile, tile_grid,
 };
 use attic_kit::{install, scheme, set_app_scheme, update_focus_mode};
 use egui::{Color32, Id, Layout, TextureId, Ui, vec2};

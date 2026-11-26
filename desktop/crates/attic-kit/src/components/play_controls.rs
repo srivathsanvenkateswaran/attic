@@ -917,33 +917,6 @@ fn rect_response(ui: &Ui, rect: Rect) -> Response {
     ui.interact(rect, ui.scope_id().with("static"), Sense::hover())
 }
 
-/// `LinearProgress` from `PlayControls.kt`: 4 tall, with a stop dot at the end.
-pub fn linear_progress(ui: &mut Ui, progress: f32) -> Response {
-    let rect = ui
-        .allocate_response(vec2(ui.available_width(), 4.0), Sense::hover())
-        .rect;
-    let colors = scheme(ui);
-    let p = progress.clamp(0.0, 1.0);
-    let end = rect.min.x + rect.width() * p - 2.0;
-    line_round(
-        ui.painter(),
-        pos2(rect.min.x + 2.0, rect.center().y),
-        pos2(end, rect.center().y),
-        4.0,
-        colors.primary,
-    );
-    line_round(
-        ui.painter(),
-        pos2(end + 4.0, rect.center().y),
-        pos2(rect.max.x - 2.0, rect.center().y),
-        4.0,
-        colors.secondary_container,
-    );
-    ui.painter()
-        .circle_filled(pos2(rect.max.x - 2.0, rect.center().y), 2.0, colors.primary);
-    rect_response(ui, rect)
-}
-
 /// The plain values for a seekable `wavy_linear_progress`.
 #[derive(Clone, Copy, Debug)]
 pub struct SeekSpec<'a> {
@@ -2127,7 +2100,7 @@ mod tests {
             assert_eq!(seek, SeekResponse::default());
             let times = seek_times(ui, "0:00", "1:00");
             assert_eq!(times.rect.height(), 15.0);
-            let progress = linear_progress(ui, 0.5);
+            let progress = crate::components::surfaces::linear_progress(ui, 0.5);
             assert_eq!(progress.rect.height(), 4.0);
             let wavy = wavy_linear_progress(ui, 0.5, false, None);
             assert!(wavy.is_none());
