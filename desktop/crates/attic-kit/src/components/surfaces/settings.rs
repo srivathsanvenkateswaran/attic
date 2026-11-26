@@ -833,6 +833,93 @@ mod tests {
     }
 
     #[test]
+    fn the_thumb_moves_from_16_to_36_and_grows_while_pressed() {
+        let track = Rect::from_min_size(Pos2::ZERO, Vec2::new(52.0, 32.0));
+        assert_eq!(thumb_geometry(track, 0.0, 0.0), (16.0, 24.0));
+        assert_eq!(thumb_geometry(track, 1.0, 0.0).0, 36.0);
+        assert_eq!(thumb_geometry(track, 0.0, 1.0).1, 28.0);
+        assert_eq!(thumb_geometry(track, 0.5, 0.0).0, 26.0);
+    }
+
+    #[test]
+    fn clicking_a_switch_toggles_the_bool() {
+        let ctx = ctx();
+        let mut checked = false;
+        let mut rect = Rect::NOTHING;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            rect = switch_value(ui, &mut checked, SwitchOpts::new()).rect;
+        })
+        .drop_without_applying_deltas();
+        let events = vec![
+            egui::Event::PointerMoved(rect.center()),
+            egui::Event::PointerButton {
+                pos: rect.center(),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: rect.center(),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                switch_value(ui, &mut checked, SwitchOpts::new());
+            },
+        )
+        .drop_without_applying_deltas();
+        assert!(checked);
+    }
+
+    #[test]
+    fn a_radio_selects_on_click_and_reserves_a_48_point_box() {
+        let ctx = ctx();
+        let mut selected = false;
+        let mut radio_rect = Rect::NOTHING;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let switch_rect = switch(ui, false, SwitchOpts::new()).rect;
+            assert_eq!(switch_rect.height(), 48.0);
+            radio_rect = radio_value(ui, &mut selected, RadioOpts::new()).rect;
+        })
+        .drop_without_applying_deltas();
+        assert_eq!(radio_rect.size(), Vec2::splat(48.0));
+        let events = vec![
+            egui::Event::PointerMoved(radio_rect.center()),
+            egui::Event::PointerButton {
+                pos: radio_rect.center(),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: radio_rect.center(),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let _ = switch(ui, false, SwitchOpts::new());
+                radio_value(ui, &mut selected, RadioOpts::new());
+            },
+        )
+        .drop_without_applying_deltas();
+        assert!(selected);
+    }
+
+    #[test]
     fn decoration_controls_take_no_click() {
         let ctx = ctx();
         ctx.run_ui(egui::RawInput::default(), |ui| {

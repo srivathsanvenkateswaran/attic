@@ -3,9 +3,10 @@
 //! D toggles light and dark.
 
 use attic_kit::color::Scheme;
-use attic_kit::components::inputs::{
-    FieldOpts, RadioOpts, SearchLead, SliderOpts, SwitchOpts, dialog_text_field, radio,
-    radio_value, search_field, slider, switch, switch_value,
+use attic_kit::components::inputs::{SliderOpts, slider};
+use attic_kit::components::navigation::{SearchLead, search_field};
+use attic_kit::components::surfaces::{
+    FieldOpts, RadioOpts, SwitchOpts, dialog_text_field, radio, radio_value, switch, switch_value,
 };
 use attic_kit::{TextStyle, install, secondary_text, set_app_scheme, text, update_focus_mode};
 
@@ -112,7 +113,7 @@ impl eframe::App for Inputs {
                         false,
                         SwitchOpts {
                             enabled: false,
-                            interactive: true,
+                            ..SwitchOpts::default()
                         },
                     );
                     secondary_text(ui, TextStyle::BodySmall, "disabled off");
@@ -123,7 +124,7 @@ impl eframe::App for Inputs {
                         true,
                         SwitchOpts {
                             enabled: false,
-                            interactive: true,
+                            ..SwitchOpts::default()
                         },
                     );
                     secondary_text(ui, TextStyle::BodySmall, "disabled on");
@@ -133,8 +134,8 @@ impl eframe::App for Inputs {
                         ui,
                         true,
                         SwitchOpts {
-                            enabled: true,
                             interactive: false,
+                            ..SwitchOpts::default()
                         },
                     );
                     secondary_text(ui, TextStyle::BodySmall, "decoration in a settings row");
@@ -155,7 +156,7 @@ impl eframe::App for Inputs {
                         false,
                         RadioOpts {
                             enabled: false,
-                            interactive: true,
+                            ..RadioOpts::default()
                         },
                     );
                     secondary_text(ui, TextStyle::BodySmall, "disabled");
@@ -165,8 +166,8 @@ impl eframe::App for Inputs {
                         ui,
                         true,
                         RadioOpts {
-                            enabled: true,
                             interactive: false,
+                            ..RadioOpts::default()
                         },
                     );
                     secondary_text(ui, TextStyle::BodySmall, "decoration in a settings row");

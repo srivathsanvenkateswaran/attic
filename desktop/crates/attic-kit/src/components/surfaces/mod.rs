@@ -38,10 +38,10 @@ pub use snackbar::{
 };
 pub use states::loading_state;
 
-use egui::{Color32, Painter, Shape, Ui, Vec2, layers::ShapeIdx};
+use egui::{Color32, Shape, Ui, Vec2, layers::ShapeIdx};
 
 use crate::foundation::elevation::Elevation;
-use crate::shapes::{CornerRadii, rounded_rect_outline};
+use crate::shapes::CornerRadii;
 
 /// Draw a rounded surface behind a slot whose height is only known after the slot has run.
 ///
@@ -74,22 +74,6 @@ pub(super) fn dynamic_surface(
     shapes.push(Shape::rect_filled(rect, radii.to_egui(), fill));
     ui.painter().set(index, Shape::Vec(shapes));
     rect
-}
-
-/// Paint a rounded outline with the kit's corner radii and stroke.
-pub(super) fn stroke_round(
-    painter: &Painter,
-    rect: egui::Rect,
-    radii: CornerRadii,
-    width: f32,
-    color: Color32,
-) {
-    let outline = rounded_rect_outline(rect, radii);
-    crate::shapes::stroke_shape(
-        painter,
-        &outline,
-        egui::epaint::PathStroke::new(width, color),
-    );
 }
 
 /// The alpha of a role at 32%, as the scrim uses it.
