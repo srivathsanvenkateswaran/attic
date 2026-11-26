@@ -1,0 +1,60 @@
+# Desktop CI
+
+`.github/workflows/desktop.yml` runs on pushes and pull requests that touch `desktop/`, the workflow
+itself, or `app/src/main/assets/`. The analysis models live in the assets folder, so a change there
+needs the desktop tests too. A newer push on the same ref cancels an older run.
+
+Each runner installs stable Rust with rustfmt and Clippy, caches Cargo builds, and runs the merge
+gate before bundling. macOS and Linux call `desktop/scripts/build.sh test`. Windows runs the same
+three commands directly in PowerShell because the bash script is not available there:
+
+```
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --no-fail-fast
+```
+
+| Runner | Gate | Bundle script | Artifact |
+| --- | --- | --- | --- |
+| macos-latest (arm64) | `scripts/build.sh test` | `scripts/bundle-macos.sh release` | `attic-macos-arm64` |
+| windows-latest | the three cargo commands | `scripts/bundle-windows.ps1` | `attic-windows-x64` |
+| ubuntu-24.04 | `scripts/build.sh test` | `scripts/bundle-linux.sh` | `attic-linux-x64` |
+
+The artifact is the bundle each script writes to `desktop/dist/`, kept for seven days. The gate
+does not need a display or an audio device: the engine tests render through the mixer directly, and
+the platform tests build dialog and tray values without opening a panel or registering an icon.
+
+## Native dependencies
+
+`symphonia-adapter-libopus` builds libopus with CMake. The macOS and Windows images normally have
+CMake; the workflow checks for it and installs it with Homebrew or Chocolatey if it is missing. On
+Ubuntu one `apt-get install` adds ALSA, GTK 3, the AppIndicator library, xdo, D-Bus, pkg-config and
+CMake. `desktop/docs/LINUX.md` is the source of truth for that list. If media keys move to zbus,
+remove `libdbus-1-dev` from both places.
+
+`ort` downloads its ONNX Runtime binaries through the `download-binaries` feature in
+`desktop/Cargo.toml`. The workflow caches the ort download folder and leaves `ORT_LIB_LOCATION`
+unset so the download stays the default. The cache key follows `Cargo.lock` and `Cargo.toml`.
+
+## Run it locally
+
+From `desktop/`, run `bash scripts/build.sh test` on macOS or Linux, then the bundle script for
+your system with `release` for macOS. On Windows, run the three cargo commands in PowerShell and
+then `pwsh scripts/bundle-windows.ps1`. Set `ATTIC_TARGET` if you want the build in a different
+folder; the workflow points it at `desktop/target` so the Cargo cache covers it. Tests find the
+analysis models in `../app/src/main/assets` from the crate folder, or wherever `ATTIC_ASSETS`
+points.
+
+## Needs a real machine
+
+These are not covered by the workflow:
+
+- Listening tests: hearing playback, gain changes, crossfades and the output device switching
+  while a song plays. The offline mixer checks the samples, not what a speaker or a device change
+  does.
+- Media keys: the OS delivers play, pause, seek and track events to `souvlaki`, and the app has to
+  answer them. The tests only translate those events into commands.
+- Tray: an icon has to register with the desktop, show its menu and react to clicks. The tests
+  check event mapping, not the icon in a status bar.
+- Native file dialogs: the open panels for backups and covers need a session that can show a
+  window.
