@@ -11,3 +11,4 @@ thiserror.workspace = true
 rand.workspace = true
 regex.workspace = true
 unicode-normalization.workspace = true
+unicode-general-category = "1.1"
