@@ -3,8 +3,12 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use attic_core::language_labels;
 use attic_core::records::{ListenRow, ListeningEvent};
 use attic_core::strings;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{Span, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use attic_core::models::Library;
@@ -110,23 +114,26 @@ impl RecapPeriod {
     }
 
     /// Start inclusive, end exclusive, in epoch milliseconds. All time starts at zero.
-    pub fn range(self, now: i64) -> Range<i64> {
-        let today = CivilDate::from_millis(now);
+    ///
+    /// The start is local midnight in `zone`, so a day with a daylight-saving change still has
+    /// one start, even when it lasts 23 or 25 hours.
+    pub fn range(self, now: i64, zone: &TimeZone) -> Range<i64> {
+        let today = local_date(now, zone);
         let start = match self {
-            Self::Week => today.plus_days(-i64::from(today.weekday())),
-            Self::Month => CivilDate {
-                year: today.year,
-                month: today.month,
-                day: 1,
-            },
-            Self::Year => CivilDate {
-                year: today.year,
-                month: 1,
-                day: 1,
-            },
+            Self::Week => today
+                .checked_sub(Span::new().days(i64::from(today.weekday().to_monday_zero_offset())))
+                .unwrap_or(today),
+            Self::Month => today.first_of_month(),
+            Self::Year => today.first_of_year(),
             Self::AllTime => return 0..i64::MAX,
         };
-        start.to_millis()..i64::MAX
+        let midnight = start.at(0, 0, 0, 0);
+        let start_ms = zone
+            .to_zoned_datetime(midnight)
+            .or_else(|_| midnight.to_zoned_datetime(TimeZone::UTC))
+            .map(|zoned| zoned.timestamp().as_millisecond())
+            .unwrap_or(0);
+        start_ms..i64::MAX
     }
 }
 
@@ -157,7 +164,7 @@ pub struct LanguageShare {
 /// A calendar day and the time listened on it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DayTotal {
-    pub date: CivilDate,
+    pub date: Date,
     pub listened_ms: i64,
 }
 
@@ -165,7 +172,7 @@ pub struct DayTotal {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RepeatDay {
     pub key: String,
-    pub date: CivilDate,
+    pub date: Date,
     pub plays: i32,
 }
 
@@ -261,91 +268,21 @@ impl ListenerType {
     }
 }
 
-/// A day on the calendar, used to group listens and find streaks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct CivilDate {
-    pub year: i32,
-    pub month: u8,
-    pub day: u8,
+/// The local date and clock hour of an epoch-millisecond instant.
+///
+/// Instants outside jiff's range are clamped to its limits, so a corrupt log cannot panic.
+fn local_parts(millis: i64, zone: &TimeZone) -> (Date, usize) {
+    let timestamp = Timestamp::from_millisecond(millis).unwrap_or(if millis < 0 {
+        Timestamp::MIN
+    } else {
+        Timestamp::MAX
+    });
+    let zoned = timestamp.to_zoned_datetime(zone.clone());
+    (zoned.date(), zoned.hour() as usize)
 }
 
-impl CivilDate {
-    /// Returns None for a month or day that isn't on the calendar.
-    pub fn new(year: i32, month: u8, day: u8) -> Option<Self> {
-        if !(1..=12).contains(&month) || day == 0 || day > days_in_month(year, month) {
-            return None;
-        }
-        Some(Self { year, month, day })
-    }
-
-    /// The day containing an epoch-millisecond instant.
-    pub fn from_millis(millis: i64) -> Self {
-        civil_from_days(millis.div_euclid(86_400_000))
-    }
-
-    /// The epoch millisecond when this day starts.
-    pub fn to_millis(self) -> i64 {
-        days_from_civil(self.year, self.month, self.day).saturating_mul(86_400_000)
-    }
-
-    /// Adds whole days, crossing month and year boundaries.
-    pub fn plus_days(self, days: i64) -> Self {
-        civil_from_days(days_from_civil(self.year, self.month, self.day).saturating_add(days))
-    }
-
-    /// Monday is 0 and Sunday is 6.
-    fn weekday(self) -> u8 {
-        let days = days_from_civil(self.year, self.month, self.day);
-        (days + 3).rem_euclid(7) as u8
-    }
-}
-
-fn is_leap_year(year: i32) -> bool {
-    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
-}
-
-fn days_in_month(year: i32, month: u8) -> u8 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if is_leap_year(year) => 29,
-        2 => 28,
-        _ => 0,
-    }
-}
-
-// Days relative to 1970-01-01, from Howard Hinnant's civil calendar algorithms.
-fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
-    let mut y = i64::from(year);
-    let m = i64::from(month);
-    y -= i64::from(m <= 2);
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-fn civil_from_days(days: i64) -> CivilDate {
-    let z = days.saturating_add(719_468);
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = mp + if mp < 10 { 3 } else { -9 };
-    let year = y + i64::from(month <= 2);
-    CivilDate {
-        year: clamp_year(year),
-        month: month as u8,
-        day: day as u8,
-    }
-}
-
-fn clamp_year(year: i64) -> i32 {
-    i32::try_from(year).unwrap_or(if year > 0 { i32::MAX } else { i32::MIN })
+fn local_date(millis: i64, zone: &TimeZone) -> Date {
+    local_parts(millis, zone).0
 }
 
 /// A listen this long or longer counts as a play, the threshold streaming services use.
@@ -371,11 +308,13 @@ fn as_listen<L: ListenInput + ?Sized>(listen: &L) -> Listen {
 
 /// Builds the Recap from the whole log, a period range and the songs in the library.
 ///
-/// `all` is the whole log, so discoveries can tell first plays from returning ones.
+/// `all` is the whole log, so discoveries can tell first plays from returning ones. Days and
+/// hours are taken from `zone`, as on Android.
 pub fn build<L: ListenInput>(
     all: &[L],
     range: Range<i64>,
     songs: &HashMap<String, SongInfo>,
+    zone: &TimeZone,
 ) -> Recap {
     let mut in_range: Vec<&L> = all
         .iter()
@@ -489,20 +428,18 @@ pub fn build<L: ListenInput>(
     languages.sort_by_key(|l| std::cmp::Reverse(l.listened_ms));
 
     let mut hours = [0i64; 24];
-    let mut by_day: HashMap<CivilDate, i64> = HashMap::new();
-    let mut day_order: Vec<CivilDate> = Vec::new();
+    let mut by_day: HashMap<Date, i64> = HashMap::new();
+    let mut day_order: Vec<Date> = Vec::new();
     for listen in &in_range {
-        let started_at = listen.started_at();
-        let hour = (started_at.rem_euclid(86_400_000) / 3_600_000) as usize;
+        let (date, hour) = local_parts(listen.started_at(), zone);
         hours[hour] = hours[hour].saturating_add(listen.listened_ms());
-        let date = CivilDate::from_millis(started_at);
         if !by_day.contains_key(&date) {
             day_order.push(date);
         }
         let time = by_day.entry(date).or_insert(0);
         *time = time.saturating_add(listen.listened_ms());
     }
-    let mut days: Vec<CivilDate> = by_day.keys().copied().collect();
+    let mut days: Vec<Date> = by_day.keys().copied().collect();
     days.sort_unstable();
     let biggest_day = day_order
         .iter()
@@ -513,12 +450,12 @@ pub fn build<L: ListenInput>(
         })
         .map(|(date, listened_ms)| DayTotal { date, listened_ms });
 
-    let mut repeat_counts: HashMap<(String, CivilDate), i32> = HashMap::new();
-    let mut repeat_order: Vec<(String, CivilDate)> = Vec::new();
+    let mut repeat_counts: HashMap<(String, Date), i32> = HashMap::new();
+    let mut repeat_order: Vec<(String, Date)> = Vec::new();
     for listen in &played {
         let key = (
             listen.track_key().to_owned(),
-            CivilDate::from_millis(listen.started_at()),
+            local_date(listen.started_at(), zone),
         );
         if !repeat_counts.contains_key(&key) {
             repeat_order.push(key.clone());
@@ -598,11 +535,32 @@ pub fn build<L: ListenInput>(
     }
 }
 
-/// Builds the Recap for one period from a log and the songs looked up in the library.
+/// Builds the Recap for one period in the system time zone.
+///
+/// `resolved` holds language codes resolved outside the library, such as a song's saved
+/// correction. They win over the folder and album guess, as they do on Android.
+pub fn recap<L: ListenInput>(
+    period: RecapPeriod,
+    all: &[L],
+    library: &Library,
+    resolved: &HashMap<String, String>,
+    now: i64,
+) -> Recap {
+    recap_in(period, all, library, resolved, now, &TimeZone::system())
+}
+
+/// Builds the Recap for one period in `zone`.
 ///
 /// This is the repository half of the port: it filters out listens to songs no longer in the
-/// library, then passes the period's range and the library's song info to `build`.
-pub fn recap<L: ListenInput>(period: RecapPeriod, all: &[L], library: &Library, now: i64) -> Recap {
+/// library, works out each song's language and passes the period's range to `build`.
+pub fn recap_in<L: ListenInput>(
+    period: RecapPeriod,
+    all: &[L],
+    library: &Library,
+    resolved: &HashMap<String, String>,
+    now: i64,
+    zone: &TimeZone,
+) -> Recap {
     let songs: HashMap<String, SongInfo> = library
         .tracks
         .iter()
@@ -616,7 +574,13 @@ pub fn recap<L: ListenInput>(period: RecapPeriod, all: &[L], library: &Library, 
                         .filter(|key| library.artist_by_key.contains_key(*key))
                         .cloned()
                         .collect(),
-                    language: guess_language(track.folder.as_deref(), track.album.as_deref()),
+                    language: language_labels::resolve(
+                        track.folder.as_deref(),
+                        track.album.as_deref(),
+                        resolved.get(&track.key).map(String::as_str),
+                        None,
+                        false,
+                    ),
                 },
             )
         })
@@ -625,44 +589,16 @@ pub fn recap<L: ListenInput>(period: RecapPeriod, all: &[L], library: &Library, 
         .iter()
         .filter(|l| library.track_by_key.contains_key(l.track_key()))
         .collect();
-    build(&known, period.range(now), &songs)
-}
-
-// The library can only guess from folder and album names. Stored corrections and lyrics come from
-// the repository on Android; they aren't part of the library or the listening log.
-fn guess_language(folder: Option<&str>, album: Option<&str>) -> Option<String> {
-    let by_folder = match folder {
-        Some("Tamil") => Some("ta"),
-        Some("Hindi") => Some("hi"),
-        Some("English") => Some("en"),
-        Some("Phonk") => Some("none"),
-        _ => None,
-    };
-    if let Some(code) = by_folder {
-        return Some(code.to_owned());
-    }
-    let album = album?.to_ascii_lowercase();
-    for (word, code) in [
-        ("tamil", "ta"),
-        ("hindi", "hi"),
-        ("telugu", "te"),
-        ("malayalam", "ml"),
-        ("kannada", "kn"),
-    ] {
-        if album.contains(&format!("({word})")) {
-            return Some(code.to_owned());
-        }
-    }
-    None
+    build(&known, period.range(now, zone), &songs, zone)
 }
 
 /// The most days in a row with any listening. `days` must be sorted.
-pub fn longest_streak(days: &[CivilDate]) -> i32 {
+pub fn longest_streak(days: &[Date]) -> i32 {
     let mut best = 0;
     let mut run = 0;
-    let mut previous: Option<CivilDate> = None;
+    let mut previous: Option<Date> = None;
     for &day in days {
-        run = if previous.is_some_and(|prev| prev.plus_days(1) == day) {
+        run = if previous.is_some_and(|prev| prev.tomorrow().is_ok_and(|next| next == day)) {
             run + 1
         } else {
             1
@@ -678,13 +614,47 @@ pub fn longest_streak(days: &[CivilDate]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use attic_core::models::Track;
+    use jiff::civil::date;
 
-    fn at_month(day: u8, hour: i64, month: u8) -> i64 {
-        CivilDate::new(2026, month, day).unwrap().to_millis() + hour * 3_600_000
+    fn at_month(day: i8, hour: i8, month: i8) -> i64 {
+        date(2026, month, day)
+            .at(hour, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap()
+            .timestamp()
+            .as_millisecond()
     }
 
-    fn at(day: u8, hour: i64) -> i64 {
+    fn at(day: i8, hour: i8) -> i64 {
         at_month(day, hour, 11)
+    }
+
+    fn local_time(zone: &TimeZone, year: i16, month: i8, day: i8, hour: i8, minute: i8) -> i64 {
+        zone.to_zoned_datetime(date(year, month, day).at(hour, minute, 0, 0))
+            .unwrap()
+            .timestamp()
+            .as_millisecond()
+    }
+
+    fn track(key: &str, folder: Option<&str>) -> Track {
+        Track {
+            key: key.to_owned(),
+            media_id: 0,
+            title: key.to_owned(),
+            artist: "Artist".to_owned(),
+            artist_keys: vec!["ed".to_owned()],
+            album: None,
+            album_key: None,
+            folder: folder.map(str::to_owned),
+            track_number: None,
+            duration_ms: 200_000,
+            year: None,
+            date_added_sec: 0,
+            genre: None,
+            composer: None,
+            path: std::path::PathBuf::new(),
+        }
     }
 
     fn listen_with(
@@ -741,11 +711,11 @@ mod tests {
     }
 
     fn build_log(log: &[ListenRow], range: Range<i64>) -> Recap {
-        build(log, range, &songs())
+        build(log, range, &songs(), &TimeZone::UTC)
     }
 
     fn all() -> Range<i64> {
-        RecapPeriod::AllTime.range(0)
+        RecapPeriod::AllTime.range(0, &TimeZone::UTC)
     }
 
     #[test]
@@ -820,7 +790,7 @@ mod tests {
     #[test]
     fn period_only_counts_listens_inside() {
         let log = vec![listen("a", at_month(20, 10, 10)), listen("b", at(3, 10))];
-        let range = RecapPeriod::Month.range(at(5, 9));
+        let range = RecapPeriod::Month.range(at(5, 9), &TimeZone::UTC);
         let recap = build_log(&log, range);
         assert_eq!(
             vec!["b"],
@@ -835,7 +805,7 @@ mod tests {
     #[test]
     fn week_starts_on_monday() {
         // 11 November 2026 is a Wednesday.
-        let range = RecapPeriod::Week.range(at(11, 15));
+        let range = RecapPeriod::Week.range(at(11, 15), &TimeZone::UTC);
         assert_eq!(at(9, 0), range.start);
     }
 
@@ -847,16 +817,13 @@ mod tests {
             listen("b", at(3, 10)),
             listen("c", at(4, 10)),
         ];
-        let range = RecapPeriod::Month.range(at(5, 9));
+        let range = RecapPeriod::Month.range(at(5, 9), &TimeZone::UTC);
         assert_eq!(2, build_log(&log, range).discoveries);
     }
 
     #[test]
     fn streak_counts_consecutive_days() {
-        let days: Vec<CivilDate> = [1, 2, 3, 5, 6]
-            .iter()
-            .map(|&day| CivilDate::new(2026, 11, day).unwrap())
-            .collect();
+        let days: Vec<Date> = [1, 2, 3, 5, 6].map(|day| date(2026, 11, day)).to_vec();
         assert_eq!(3, longest_streak(&days));
     }
 
@@ -923,33 +890,15 @@ mod tests {
             context_name: None,
             radio_cross: false,
         }];
-        let recap = build(&events, all(), &songs());
+        let recap = build(&events, all(), &songs(), &TimeZone::UTC);
         assert_eq!(1, recap.plays);
         assert_eq!("a", recap.first_listen.unwrap().track_key);
     }
 
     #[test]
     fn builds_from_the_library_and_current_time() {
-        let track =
-            |key: &str, artist_keys: Vec<String>, folder: Option<&str>| attic_core::models::Track {
-                key: key.to_owned(),
-                media_id: 0,
-                title: key.to_owned(),
-                artist: "Artist".to_owned(),
-                artist_keys,
-                album: None,
-                album_key: None,
-                folder: folder.map(str::to_owned),
-                track_number: None,
-                duration_ms: 200_000,
-                year: None,
-                date_added_sec: 0,
-                genre: None,
-                composer: None,
-                path: std::path::PathBuf::new(),
-            };
         let library = Library::new(
-            vec![track("a", vec!["ed".to_owned()], Some("English"))],
+            vec![track("a", Some("English"))],
             vec![],
             vec![attic_core::models::Artist {
                 key: "ed".to_owned(),
@@ -963,10 +912,76 @@ mod tests {
             listen("a", at(1, 10)),
             listen_with("gone", at(1, 12), 200_000, "finished", Some("English")),
         ];
-        let recap = recap(RecapPeriod::AllTime, &log, &library, at(2, 0));
+        let recap = recap_in(
+            RecapPeriod::AllTime,
+            &log,
+            &library,
+            &HashMap::new(),
+            at(2, 0),
+            &TimeZone::UTC,
+        );
         assert_eq!(1, recap.plays);
         assert_eq!(1, recap.artist_count);
         assert_eq!("en", recap.languages[0].language);
+    }
+
+    #[test]
+    fn a_resolved_language_beats_the_folder_guess() {
+        let library = Library::new(
+            vec![track("a", Some("English"))],
+            vec![],
+            vec![attic_core::models::Artist {
+                key: "ed".to_owned(),
+                name: "Ed".to_owned(),
+                tracks: vec![],
+                albums: vec![],
+            }],
+            vec![],
+        );
+        let resolved = HashMap::from([("a".to_owned(), "hi".to_owned())]);
+        let log = vec![listen("a", at(1, 10))];
+        let recap = recap_in(
+            RecapPeriod::AllTime,
+            &log,
+            &library,
+            &resolved,
+            at(2, 0),
+            &TimeZone::UTC,
+        );
+        assert_eq!("hi", recap.languages[0].language);
+    }
+
+    #[test]
+    fn a_listen_at_0030_counts_on_the_local_day() {
+        let zone = TimeZone::get("Asia/Kolkata").unwrap();
+        let started_at = local_time(&zone, 2026, 11, 2, 0, 30);
+        // Half past midnight in Kolkata is 19:00 UTC on the day before.
+        assert_eq!(local_time(&TimeZone::UTC, 2026, 11, 1, 19, 0), started_at);
+        let range = RecapPeriod::AllTime.range(started_at + 3_600_000, &zone);
+        let recap = build(&[listen("a", started_at)], range, &songs(), &zone);
+        assert_eq!(200_000, recap.hours[0]);
+        assert_eq!(date(2026, 11, 2), recap.biggest_day.unwrap().date);
+        assert_eq!(1, recap.days_listened);
+    }
+
+    #[test]
+    fn a_spring_forward_day_is_one_day_for_streaks() {
+        let zone = TimeZone::get("America/New_York").unwrap();
+        // 8 March 2026 is the spring-forward day, so noon to noon is only 23 hours.
+        let before = local_time(&zone, 2026, 3, 7, 12, 0);
+        let spring_forward = local_time(&zone, 2026, 3, 8, 12, 0);
+        let after = local_time(&zone, 2026, 3, 9, 12, 0);
+        assert_eq!(23 * 3_600_000, spring_forward - before);
+        let log = vec![
+            listen("a", before),
+            listen("a", spring_forward),
+            listen("a", after),
+        ];
+        let range = RecapPeriod::AllTime.range(after + 3_600_000, &zone);
+        let recap = build(&log, range, &songs(), &zone);
+        assert_eq!(3, recap.days_listened);
+        assert_eq!(3, recap.longest_streak);
+        assert_eq!(600_000, recap.hours[12]);
     }
 
     #[test]
