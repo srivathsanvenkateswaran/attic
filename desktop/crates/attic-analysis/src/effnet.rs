@@ -4,13 +4,13 @@
 use std::path::{Path, PathBuf};
 
 use ort::{
-    environment::Environment,
     error::Error as OrtError,
     session::{OutputSelector, RunOptions, Session},
     value::Tensor,
 };
 
 use crate::dsp::MelSpectrogram;
+use crate::runtime::RuntimeError;
 use crate::styles::{StyleAverager, StyleError, StyleScore};
 
 pub const ASSET: &str = "discogs-effnet-bsdynamic-1.onnx";
@@ -30,6 +30,8 @@ pub enum EffnetError {
     AssetIo(#[from] std::io::Error),
     #[error("ONNX Runtime: {0}")]
     Ort(#[from] OrtError),
+    #[error("ONNX Runtime environment: {0}")]
+    Runtime(#[from] RuntimeError),
     #[error("style scores: {0}")]
     Style(#[from] StyleError),
     #[error("model output {0} is missing")]
@@ -54,9 +56,6 @@ pub fn assets_dir() -> Result<PathBuf, EffnetError> {
 /// In the graph the scores are one dense layer and a sigmoid on the embedding, so asking for them as
 /// well adds almost nothing to the run.
 pub struct EffnetModel {
-    // The session borrows the environment's library, so keep it alive alongside the session.
-    #[allow(dead_code)]
-    environment: Environment,
     session: Session,
 }
 
@@ -70,24 +69,13 @@ pub struct Output {
 }
 
 impl EffnetModel {
-    /// ONNX Runtime's usage events stay off before the runtime first loads. Nothing leaves the phone.
-    fn quiet_environment() -> Result<Environment, EffnetError> {
-        Ok(ort::init()
-            .with_name("attic-analysis")
-            .with_telemetry(false)
-            .build()?)
-    }
-
     pub fn new(model_bytes: &[u8]) -> Result<Self, EffnetError> {
-        let environment = Self::quiet_environment()?;
-        let session = Session::builder(&environment)?
+        let environment = crate::runtime::ensure()?;
+        let session = Session::builder(environment)?
             .with_intra_threads(MODEL_THREADS)
             .map_err(|error| EffnetError::Ort(error.into()))?
             .commit_from_memory(model_bytes)?;
-        Ok(Self {
-            environment,
-            session,
-        })
+        Ok(Self { session })
     }
 
     /// Loads the bundled model from [`assets_dir`].

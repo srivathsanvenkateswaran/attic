@@ -3,9 +3,10 @@
 
 use std::path::Path;
 
-use ort::{environment::Environment, error::Error as OrtError, session::Session};
+use ort::{error::Error as OrtError, session::Session};
 
 use crate::effnet::{EMBEDDING_SIZE, EffnetError, assets_dir};
+use crate::runtime::RuntimeError;
 
 pub const DIR: &str = "moods";
 const INPUT: &str = "embeddings";
@@ -18,6 +19,8 @@ pub enum MoodError {
     Assets(#[from] EffnetError),
     #[error("ONNX Runtime: {0}")]
     Ort(#[from] OrtError),
+    #[error("ONNX Runtime environment: {0}")]
+    Runtime(#[from] RuntimeError),
     #[error("expected one norm per embedding")]
     MismatchedInputs,
     #[error("expected {expected} embedding values, got {got}")]
@@ -308,31 +311,22 @@ pub const APPROXIMATE_SCALE: f32 = 3.0;
 /// known. Without the length, only the single heads that rank songs well at a fixed scale run;
 /// the moodtheme tags and engagement are left missing.
 pub struct MoodHeads {
-    // The sessions borrow the environment's library, so keep it alive alongside them.
-    #[allow(dead_code)]
-    environment: Environment,
     sessions: Vec<(Head, Session)>,
 }
 
 impl MoodHeads {
     /// `read` receives paths relative to the assets folder, such as `moods/mood_happy-…onnx`.
     pub fn new(read: impl Fn(&str) -> std::io::Result<Vec<u8>>) -> Result<Self, MoodError> {
-        let environment = ort::init()
-            .with_name("attic-moods")
-            .with_telemetry(false)
-            .build()?;
+        let environment = crate::runtime::ensure()?;
         let mut sessions = Vec::with_capacity(HEADS.len());
         for head in HEADS {
-            let session = Session::builder(&environment)?
+            let session = Session::builder(environment)?
                 .with_intra_threads(1)
                 .map_err(|error| MoodError::Ort(error.into()))?
                 .commit_from_memory(&read(&format!("{DIR}/{}", head.file))?)?;
             sessions.push((*head, session));
         }
-        Ok(Self {
-            environment,
-            sessions,
-        })
+        Ok(Self { sessions })
     }
 
     /// Loads the nine bundled heads from [`assets_dir`].

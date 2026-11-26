@@ -13,5 +13,6 @@ pub mod loudness;
 pub mod melody;
 pub mod mood_heads;
 pub mod pcm;
+pub mod runtime;
 pub mod styles;
 pub mod transition_meter;
