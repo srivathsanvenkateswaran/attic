@@ -8,3 +8,8 @@ license.workspace = true
 egui.workspace = true
 serde.workspace = true
 log.workspace = true
+memmap2 = "0.9"
+
+[dev-dependencies]
+eframe.workspace = true
+ttf-parser = "0.25"
