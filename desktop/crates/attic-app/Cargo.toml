@@ -24,6 +24,9 @@ serde_json.workspace = true
 log.workspace = true
 env_logger.workspace = true
 anyhow.workspace = true
+rand.workspace = true
+thiserror.workspace = true
+jiff = "1"
 
 [[bin]]
 name = "attic"
