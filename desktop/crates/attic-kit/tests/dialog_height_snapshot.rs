@@ -53,11 +53,11 @@ fn a_dialog_with_forty_rows_stays_inside_960_by_640() {
         });
     harness.run_steps(30);
 
-    let (surface, content): (Rect, Rect) = geometry
+    let (surface, content): (Rect, Rect) = *geometry
         .lock()
         .expect("geometry lock")
-        .expect("dialog drew")
-        .clone();
+        .as_ref()
+        .expect("dialog drew");
     assert!(surface.min.y >= 48.0 - 1.0, "{surface:?}");
     assert!(surface.max.y <= 640.0 - 48.0 + 1.0, "{surface:?}");
     assert!(content.height() < 40.0 * 56.0, "{content:?}");
