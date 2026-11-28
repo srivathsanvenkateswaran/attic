@@ -284,6 +284,57 @@ impl Canvas {
     }
 }
 
+/// A 360-unit canvas style, for the Recap page's own card-text instances.
+pub(crate) fn card_text_style(
+    size: f32,
+    line: f32,
+    weight: u16,
+    width: u16,
+    round: u16,
+    tracking: f32,
+) -> TypeStyle {
+    card_style(size, line, weight, width, round, tracking)
+}
+
+/// Card text at a page rect, in points rather than canvas units.
+pub(crate) fn card_text(
+    ui: &mut Ui,
+    rect: Rect,
+    style: TypeStyle,
+    text: &str,
+    color: Color32,
+    lines: usize,
+    center: bool,
+) {
+    let c = Canvas {
+        origin: rect.min,
+        scale: 1.0,
+        corners: CornerRadii::same(0.0),
+    };
+    if center {
+        c.text_center(ui, rect, style, text, color, lines);
+    } else {
+        c.text(ui, rect, style, text, color, lines);
+    }
+}
+
+/// One line of card text scaled down to fit `rect`.
+pub(crate) fn fit_text(
+    ui: &mut Ui,
+    rect: Rect,
+    style: TypeStyle,
+    text: &str,
+    color: Color32,
+    center: bool,
+) {
+    let c = Canvas {
+        origin: rect.min,
+        scale: 1.0,
+        corners: CornerRadii::same(0.0),
+    };
+    c.fit(ui, rect, style, text, color, center);
+}
+
 /// The scheme roles a card takes. Ground and ink are the pair DESIGN.md gives the card.
 #[derive(Clone, Copy, Debug)]
 struct Ink {

@@ -38,6 +38,8 @@ pub struct StoryViewState {
     pub held: bool,
     /// A message the shell wants shown in the story.
     pub message: Option<String>,
+    /// True while a save or copy is in progress: the timer waits and requests are ignored.
+    pub busy: bool,
     pointer_down_at: Option<f64>,
     pointer_down_pos: Option<Pos2>,
     suppress_click: bool,
@@ -50,6 +52,7 @@ impl Default for StoryViewState {
             elapsed_ms: 0.0,
             held: false,
             message: None,
+            busy: false,
             pointer_down_at: None,
             pointer_down_pos: None,
             suppress_click: false,
@@ -173,7 +176,7 @@ pub fn show_story(
                 i.key_pressed(Key::Escape),
                 i.key_pressed(Key::ArrowRight),
                 i.key_pressed(Key::ArrowLeft),
-                i.modifiers.command && i.key_pressed(Key::S),
+                i.modifiers.command && i.modifiers.shift && i.key_pressed(Key::S),
                 i.modifiers.command && i.key_pressed(Key::C),
             )
         })
@@ -187,10 +190,10 @@ pub fn show_story(
     if escape {
         intents.push(StoryIntent::Close);
     }
-    if save_key {
+    if save_key && !state.busy {
         intents.push(StoryIntent::Save);
     }
-    if copy_key {
+    if copy_key && !state.busy {
         intents.push(StoryIntent::Copy);
     }
 
@@ -264,15 +267,12 @@ pub fn show_story(
         );
 
         let row_w = frame.width() - 48.0;
-        let button_size = if row_w >= 344.0 {
+        let button_size = if row_w >= 280.0 {
             ButtonSize::Medium
         } else {
             ButtonSize::Small
         };
-        let button_h = match button_size {
-            ButtonSize::Medium => 56.0,
-            ButtonSize::Small => 40.0,
-        };
+        let button_h = if row_w >= 280.0 { 56.0 } else { 40.0 };
         let message_room = if button_h == 40.0 { 72.0 } else { 80.0 };
         let area_top = frame.min.y + 64.0 + 6.0;
         let area_h =
@@ -312,7 +312,7 @@ pub fn show_story(
         }
         state.held = space_held || held_pointer;
 
-        if !state.held {
+        if !state.held && !state.busy {
             state.elapsed_ms += dt_ms;
             if state.elapsed_ms >= model.card_ms as f32 {
                 if model.index + 1 < model.pages.len() {
@@ -435,7 +435,7 @@ pub fn show_story(
             )
         };
         ui.scope_builder(UiBuilder::new().max_rect(save_rect), |ui| {
-            if save(ui).clicked() {
+            if save(ui).clicked() && !state.busy {
                 intents.push(StoryIntent::Save);
             }
         });
@@ -452,6 +452,7 @@ pub fn show_story(
                 },
             )
             .clicked()
+                && !state.busy
             {
                 intents.push(StoryIntent::Copy);
             }

@@ -11,7 +11,7 @@ use attic_kit::{
 use attic_radio::recap::RecapPeriod;
 use egui::{Align, Color32, Pos2, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 
-use super::cards::{draw_card, draw_dial};
+use super::cards::{card_text_style, draw_card, draw_dial, fit_text};
 use crate::model::recap::{RecapLoadState, RecapModel, RecapStatLabels, build_card};
 use crate::screens::Covers as ScreenCovers;
 
@@ -488,20 +488,33 @@ fn stats(ui: &mut Ui, data: &crate::model::recap::RecapData, labels: &RecapStatL
     let gap = 8.0;
     let wide = (inner - gap) * 2.0 / 3.0;
     let narrow = (inner - gap) / 3.0;
-    stat_cell(
+    // The wide cell keeps the card's 57-point figure, aligned to its start.
+    let minutes_rect = ui.allocate_exact_size(vec2(wide, 114.0), Sense::hover()).0;
+    let outline = rounded_rect_outline(minutes_rect, CornerRadii::same(28.0));
+    attic_kit::shapes::paint_filled(ui.painter(), &outline, colors.secondary_container);
+    let x = minutes_rect.min.x + 24.0;
+    fit_text(
         ui,
-        StatCell {
-            width: wide,
-            fill: colors.secondary_container,
-            corners: CornerRadii::same(28.0),
-            value: grouped(data.minutes()),
-            label: &labels.minutes,
-            value_style: TextStyle::HeadlineMediumEmphasized,
-            label_style: TextStyle::BodyMedium,
-            ink: colors.on_surface,
-            label_ink: colors.on_secondary_container,
-            side: 24.0,
-        },
+        Rect::from_min_size(
+            pos2(x, minutes_rect.center().y - 42.0),
+            vec2(wide - 48.0, 60.0),
+        ),
+        card_text_style(57.0, 60.0, 800, 88, 100, -0.0175),
+        &grouped(data.minutes()),
+        colors.on_surface,
+        false,
+    );
+    put(
+        ui,
+        Rect::from_min_size(
+            pos2(x, minutes_rect.center().y + 20.0),
+            vec2(wide - 48.0, 24.0),
+        ),
+        TextStyle::BodyMedium,
+        &labels.minutes,
+        colors.on_secondary_container,
+        1,
+        false,
     );
     ui.add_space(gap);
     ui.horizontal(|ui| {
@@ -597,11 +610,19 @@ fn stats(ui: &mut Ui, data: &crate::model::recap::RecapData, labels: &RecapStatL
         CornerRadii::same(36.0).to_egui(),
         colors.surface_container_high,
     );
+    let label_w = measure_text(
+        ui,
+        TextStyle::BodyMedium,
+        &labels.longest_streak,
+        inner - 56.0,
+        1,
+    )
+    .x;
     put(
         ui,
         Rect::from_min_size(
             pos2(rect.min.x + 28.0, rect.center().y - 18.0),
-            vec2(inner - 56.0, 36.0),
+            vec2((inner - 56.0 - label_w - 16.0).max(0.0), 36.0),
         ),
         TextStyle::StatValue,
         &attic_core::strings::fmt(
@@ -615,8 +636,8 @@ fn stats(ui: &mut Ui, data: &crate::model::recap::RecapData, labels: &RecapStatL
     put(
         ui,
         Rect::from_min_size(
-            pos2(rect.min.x + inner - 200.0, rect.center().y - 10.0),
-            vec2(172.0, 20.0),
+            pos2(rect.max.x - 28.0 - label_w, rect.center().y - 10.0),
+            vec2(label_w, 20.0),
         ),
         TextStyle::BodyMedium,
         &labels.longest_streak,
