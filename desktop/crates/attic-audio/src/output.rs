@@ -73,8 +73,15 @@ fn decide_change(
     failed: bool,
     previous_id_present: bool,
 ) -> OutputDecision {
+    // A reroute is reported both when the device in use goes away and when a new device becomes
+    // the default (headphones plugged in). Only the first should pause, as Android pauses on
+    // "becoming noisy": decide by whether the old device is still there.
     if rerouted {
-        return OutputDecision::SwitchAndPause;
+        return if previous_id_present {
+            OutputDecision::SwitchAndKeepPlaying
+        } else {
+            OutputDecision::SwitchAndPause
+        };
     }
     if failed {
         return OutputDecision::Lost;
@@ -369,14 +376,18 @@ mod tests {
             decide_change(true, false, false, false),
             OutputDecision::SwitchAndPause
         );
-        // cpal's DeviceChanged signal means the stream's device is gone even if the old id is
-        // still listed, or if the default has not moved yet.
+        // A reroute while the old device is still listed is a new device taking over (headphones
+        // plugged in): keep playing. A reroute after the old device went away pauses.
         assert_eq!(
             decide_change(true, true, false, true),
-            OutputDecision::SwitchAndPause
+            OutputDecision::SwitchAndKeepPlaying
         );
         assert_eq!(
             decide_change(false, true, false, true),
+            OutputDecision::SwitchAndKeepPlaying
+        );
+        assert_eq!(
+            decide_change(true, true, false, false),
             OutputDecision::SwitchAndPause
         );
         // Any other stream error stops playback; it does not silently move to another device.
