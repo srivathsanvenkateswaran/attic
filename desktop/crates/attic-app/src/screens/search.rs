@@ -570,6 +570,35 @@ mod tests {
         model
     }
 
+    fn all_routes_model() -> SearchModel {
+        let routes = [
+            ("Kavya Raman", Route::Artist("kavya".to_string())),
+            ("Paper Lanterns", Route::Album("paper".to_string())),
+            ("Evening Ragas", Route::Folder("Evening Ragas".to_string())),
+            ("Chill", Route::Mood("chill".to_string())),
+            ("Indie", Route::Genre("indie".to_string())),
+            ("Weekend List", Route::Playlist(7)),
+        ];
+        let rows = routes
+            .iter()
+            .map(|(title, destination)| ResultRow {
+                title: (*title).to_string(),
+                subtitle: strings::SEARCH_RESULT_PLAYLIST.to_string(),
+                cover: None,
+                mosaic_ids: Vec::new(),
+                destination: destination.clone(),
+                cookie: false,
+            })
+            .collect();
+        let mut model = browse_model();
+        model.query = "ka".to_string();
+        model.results = Some(SearchResults {
+            rows,
+            ..SearchResults::default()
+        });
+        model
+    }
+
     fn context() -> egui::Context {
         let ctx = egui::Context::default();
         attic_kit::install(&ctx);
@@ -662,6 +691,106 @@ mod tests {
                 context: strings::CONTEXT_SEARCH_RESULTS.to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn every_result_kind_reports_its_destination() {
+        let ctx = context();
+        let model = all_routes_model();
+        let mut state = SearchViewState {
+            query: "ka".to_string(),
+            ..SearchViewState::default()
+        };
+        assert!(frame(&ctx, &model, &mut state, Vec::new()).is_empty());
+
+        let cases = [
+            (
+                Pos2::new(200.0, 200.0),
+                SearchIntent::OpenArtist("kavya".to_string()),
+            ),
+            (
+                Pos2::new(200.0, 280.0),
+                SearchIntent::OpenAlbum("paper".to_string()),
+            ),
+            (
+                Pos2::new(580.0, 200.0),
+                SearchIntent::OpenFolder("Evening Ragas".to_string()),
+            ),
+            (
+                Pos2::new(580.0, 280.0),
+                SearchIntent::OpenMood("chill".to_string()),
+            ),
+            (
+                Pos2::new(960.0, 200.0),
+                SearchIntent::OpenGenre("indie".to_string()),
+            ),
+            (Pos2::new(960.0, 280.0), SearchIntent::OpenPlaylist(7)),
+        ];
+        for (at, expected) in cases {
+            assert_eq!(
+                frame(&ctx, &model, &mut state, click(at)),
+                vec![expected],
+                "{at:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_song_rows_more_button_reports_the_song() {
+        let ctx = context();
+        let mut model = results_model();
+        model.results.as_mut().expect("results").rows.clear();
+        let mut state = SearchViewState {
+            query: "ka".to_string(),
+            ..SearchViewState::default()
+        };
+        assert!(frame(&ctx, &model, &mut state, Vec::new()).is_empty());
+
+        let intents = frame(&ctx, &model, &mut state, click(Pos2::new(209.0, 200.0)));
+        assert_eq!(
+            intents,
+            vec![SearchIntent::SongMenu {
+                key: "Music/10.mp3".to_string(),
+                index: 0,
+                title: "Kadai Kaatu".to_string(),
+                at: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn typing_in_the_field_reports_the_new_query() {
+        let ctx = context();
+        let model = results_model();
+        let mut state = SearchViewState {
+            query: "ka".to_string(),
+            ..SearchViewState::default()
+        };
+        let command = Modifiers {
+            command: true,
+            ..Modifiers::NONE
+        };
+        frame(
+            &ctx,
+            &model,
+            &mut state,
+            vec![
+                Event::ModifiersChanged(command),
+                Event::Key {
+                    key: Key::F,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: command,
+                },
+            ],
+        );
+        let intents = frame(&ctx, &model, &mut state, vec![Event::Text("b".to_string())]);
+        assert!(
+            intents.contains(&SearchIntent::QueryChanged(state.query.clone())),
+            "{intents:?}"
+        );
+        assert!(!state.query.is_empty());
     }
 
     #[test]
