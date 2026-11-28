@@ -244,28 +244,6 @@ impl Canvas {
     }
 }
 
-/// Card text at a page rect, in points rather than canvas units.
-pub(crate) fn card_text(
-    ui: &mut Ui,
-    rect: Rect,
-    style: TypeStyle,
-    text: &str,
-    color: Color32,
-    lines: usize,
-    center: bool,
-) {
-    let c = Canvas {
-        origin: rect.min,
-        scale: 1.0,
-        corners: CornerRadii::same(0.0),
-    };
-    if center {
-        c.text_center(ui, rect, style, text, color, lines);
-    } else {
-        c.text(ui, rect, style, text, color, lines);
-    }
-}
-
 /// One line of card text scaled down to fit `rect`.
 pub(crate) fn fit_text(
     ui: &mut Ui,

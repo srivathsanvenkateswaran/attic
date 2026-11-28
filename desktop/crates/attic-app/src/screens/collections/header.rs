@@ -40,7 +40,6 @@ pub(crate) struct Geometry {
     pub add: Rect,
     pub radio: Option<Rect>,
     pub menu: Option<Rect>,
-    pub buttons_height: f32,
 }
 
 fn cover_side(pane_height: f32, inside: f32, rest: f32, two_panes: bool, own_screen: bool) -> f32 {
@@ -174,7 +173,6 @@ pub(crate) fn geometry(
         add,
         radio,
         menu,
-        buttons_height,
     }
 }
 

@@ -3,7 +3,7 @@
 use attic_core::strings;
 use attic_kit::{
     Elevation, LayerShape, MenuAnchor, Symbol, TextStyle, close_menu, elevation_shadows,
-    is_menu_open, menu_position, open_context_menu, open_menu, paint_text, scheme, state_layer,
+    is_menu_open, menu_position, paint_text, scheme, state_layer,
     symbol_job, text_job, text_width,
 };
 use egui::{Align2, Area, Order, Painter, Pos2, Rect, Role, Sense, Ui, Vec2};
@@ -33,16 +33,12 @@ impl Default for SongMenuViewState {
 
 impl SongMenuViewState {
     /// Record a right-click request and open the menu at `at`.
+    #[cfg(test)]
     pub fn open_at(&mut self, ui: &mut Ui, at: Pos2) {
         self.anchor = MenuAnchor::AtPointer(at);
-        open_context_menu(ui.ctx(), menu_id(), at);
+        attic_kit::open_context_menu(ui.ctx(), menu_id(), at);
     }
 
-    /// Record an overflow request and open the menu under the button.
-    pub fn open_under(&mut self, ui: &mut Ui, button: Rect) {
-        self.anchor = MenuAnchor::Under(button, egui::Align::Max);
-        open_menu(ui.ctx(), menu_id(), self.anchor);
-    }
 }
 
 /// What the song menu did. Every item carries the song's key so the shell needs no other state.

@@ -570,6 +570,7 @@ pub fn mood_tile(
 #[derive(Clone, Debug)]
 pub struct MoodPicksResponse {
     /// The card's own response.
+    #[cfg(test)]
     pub response: Response,
     /// "Choose" was pressed: open Moods and interests.
     pub choose: bool,
@@ -599,7 +600,7 @@ pub fn mood_picks_card(ui: &mut Ui) -> MoodPicksResponse {
     )
     .y;
     let height = 20.0 + title_h + 4.0 + body_h + 16.0 + 40.0 + 16.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
+    let (rect, _response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
     ui.painter().rect_filled(
         rect,
         shapes::CornerRadii::same(shapes::EXTRA_LARGE).to_egui(),
@@ -639,7 +640,8 @@ pub fn mood_picks_card(ui: &mut Ui) -> MoodPicksResponse {
         });
     });
     MoodPicksResponse {
-        response,
+        #[cfg(test)]
+        response: _response,
         choose,
         dismiss,
     }

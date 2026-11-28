@@ -331,12 +331,8 @@ fn home(app: &mut AtticApp, events: Vec<crate::screens::home::Intent>) {
             Intent::OpenAlbum { key } => act(app, AppAction::Navigate(Route::Album(key))),
             Intent::OpenArtist { key } => act(app, AppAction::Navigate(Route::Artist(key))),
             Intent::OpenPlaylist { key } => act(app, AppAction::Navigate(Route::Folder(key))),
-            Intent::OpenFolder { path } => {
-                act(app, AppAction::RevealInFolder(path));
-            }
             Intent::OpenFavourites => act(app, AppAction::Navigate(Route::Liked)),
             Intent::OpenMood { name } => act(app, AppAction::Navigate(Route::Mood(name))),
-            Intent::OpenGenre { name } => act(app, AppAction::Navigate(Route::Genre(name))),
             Intent::OpenRecap => act(app, AppAction::OpenOverlay(Overlay::Recap)),
             Intent::OpenSettings => act(app, AppAction::Navigate(Route::Settings)),
             Intent::StartMix { key, context } => {
@@ -901,12 +897,10 @@ fn now_playing(app: &mut AtticApp, events: Vec<crate::screens::now_playing::Inte
             }
             Intent::OpenLyricsFullScreen => act(app, AppAction::OpenOverlay(Overlay::Lyrics)),
             Intent::OpenEqualiser => app.router.open_dialog(Dialog::Equaliser),
-            Intent::OpenSleepTimer => app.router.open_dialog(Dialog::SleepTimer),
             Intent::OpenMenu(anchor) => {
                 let key = app.services.player.state().current_key.unwrap_or_default();
                 open_menu_at(app, key, anchor, None, false, true);
             }
-            Intent::GoToAlbum(key) => act(app, AppAction::Navigate(Route::Album(key))),
             Intent::GoToArtist(key) => act(app, AppAction::Navigate(Route::Artist(key))),
             Intent::SetVolume(level) => act(app, AppAction::SetVolume { volume: level }),
             Intent::ToggleMute => act(app, AppAction::ToggleMute),
