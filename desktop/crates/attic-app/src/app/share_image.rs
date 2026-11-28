@@ -18,7 +18,7 @@ use attic_kit::Scheme;
 use attic_kit::color::seed_from_pixels;
 use attic_platform::dialogs::{DialogOutcome, FileFilter, PendingDialog};
 use attic_radio::recap::RecapPeriod;
-use egui::{ColorImage, Context, TextureId, TextureOptions, vec2};
+use egui::{ColorImage, Context, Pos2, Rect, TextureId, TextureOptions, vec2};
 use parking_lot::Mutex;
 use thiserror::Error;
 
@@ -89,7 +89,11 @@ fn render_with(
                 *slot.lock() = Some(ctx.clone());
             }
         })
-        .build_ui(card_painter(card, covers));
+        .build_ui(card_painter(
+            card,
+            covers,
+            Rect::from_min_size(Pos2::ZERO, vec2(WIDTH_PT, HEIGHT_PT)),
+        ));
     harness.run_steps(1);
     let image = harness.render().map_err(ShareError::Render)?;
     if image.width() != 1080 || image.height() != 1920 {
@@ -281,22 +285,56 @@ fn now_secs() -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use egui::Color32;
+
     use super::*;
     use crate::screens::NoCovers;
-    use crate::screens::recap::test_data;
+    use crate::screens::recap::{card_seed, test_data};
+
+    fn rendered(card: &RecapCardData, covers: &dyn Covers) -> Option<image::RgbaImage> {
+        match render_with(card, covers, None) {
+            Ok(bytes) => Some(image::load_from_memory(&bytes).expect("a PNG").to_rgba8()),
+            Err(ShareError::Render(message)) => {
+                eprintln!("no GPU for the share image test here: {message}");
+                None
+            }
+            Err(error) => panic!("unexpected share image error: {error}"),
+        }
+    }
 
     #[test]
     fn renders_a_card_at_three_times_the_canvas_size() {
         let card = test_data::cards()[1].clone();
-        match render_card_png(&card, &NoCovers) {
-            Ok(bytes) => {
-                let image = image::load_from_memory(&bytes).expect("a PNG");
-                assert_eq!((image.width(), image.height()), (1080, 1920));
-            }
-            Err(ShareError::Render(message)) => {
-                eprintln!("no GPU for the share image test here: {message}");
-            }
-            Err(error) => panic!("unexpected share image error: {error}"),
+        let Some(image) = rendered(&card, &NoCovers) else {
+            return;
+        };
+        assert_eq!((image.width(), image.height()), (1080, 1920));
+    }
+
+    #[test]
+    fn the_card_fills_every_edge_of_the_share_image() {
+        let card = test_data::cards()[1].clone();
+        let Some(image) = rendered(&card, &NoCovers) else {
+            return;
+        };
+        let ground = Scheme::from_seed(card_seed(&card, &NoCovers), true).primary;
+        for (x, y) in [
+            (0, 0),
+            (1079, 0),
+            (0, 1919),
+            (1079, 1919),
+            (540, 0),
+            (540, 1919),
+            (0, 960),
+            (1079, 960),
+        ] {
+            let pixel = image.get_pixel(x, y);
+            assert_eq!(pixel.0[3], 255, "pixel ({x},{y}) is transparent");
+            assert_eq!(
+                Color32::from_rgb(pixel.0[0], pixel.0[1], pixel.0[2]),
+                ground,
+                "pixel ({x},{y}) is not the card colour"
+            );
         }
     }
 }
