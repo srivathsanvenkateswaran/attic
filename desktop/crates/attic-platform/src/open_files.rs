@@ -316,7 +316,7 @@ fn decode(bytes: &[u8]) -> Result<OpenRequest, OpenFilesError> {
 fn read_request(
     stream: &mut interprocess::local_socket::Stream,
 ) -> Result<OpenRequest, OpenFilesError> {
-    // Some Unixes refuse SO_RCVTIMEO on local sockets; the length prefix bounds the wait.
+    // Some Unixes refuse SO_RCVTIMEO on local sockets; the payload length still caps allocation.
     let _ = stream.set_recv_timeout(Some(Duration::from_secs(2)));
     let mut prefix = [0u8; 4];
     stream.read_exact(&mut prefix)?;
