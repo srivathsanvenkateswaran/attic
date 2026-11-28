@@ -22,7 +22,7 @@ use crate::model::settings::backup::{
 use crate::model::settings::sleep_timer::SleepTimerState;
 use crate::model::sheets::{
     AddSongsModel, DeletePlaylistModel, LanguagePickerModel, PlaylistNameModel,
-    PlaylistPickerModel, ShareAction, ShareModel, ShareSubject, SleepTimerDialogModel,
+    PlaylistPickerModel, ShareAction, ShareModel, ShareSubject,
 };
 use crate::screens::Covers;
 use crate::services::library::CoverKey;
@@ -418,8 +418,8 @@ pub fn delete_playlist(
 fn share_glyph(action: ShareAction) -> Symbol {
     match action {
         ShareAction::Reveal => Symbol::FolderOpen,
-        ShareAction::CopyFile | ShareAction::CopyImage => Symbol::IosShare,
-        ShareAction::SaveCopy | ShareAction::SaveImage => Symbol::FileSave,
+        ShareAction::CopyFile => Symbol::IosShare,
+        ShareAction::SaveCopy => Symbol::FileSave,
     }
 }
 
@@ -439,7 +439,6 @@ pub fn share(ui: &mut Ui, model: &ShareModel, covers: &dyn Covers) -> Vec<ShareI
             subtitle: artist,
             art: covers.texture(cover, 56.0),
         },
-        ShareSubject::Image { .. } => DialogHead::Title(&model.title),
     };
     let response = dialog(
         ui,
@@ -450,53 +449,11 @@ pub fn share(ui: &mut Ui, model: &ShareModel, covers: &dyn Covers) -> Vec<ShareI
             confirm: "",
             dismiss: Some(&model.cancel),
             destructive: false,
-            content_height: Some(
-                group_height(model.rows.len(), 56.0)
-                    + if matches!(&model.subject, ShareSubject::Image { .. }) {
-                        16.0 + 160.0 + 8.0 + 20.0
-                    } else {
-                        16.0
-                    },
-            ),
+            content_height: Some(group_height(model.rows.len(), 56.0) + 16.0),
         },
         head,
         |ui| {
             dialog_column(ui, |ui| {
-                if let ShareSubject::Image { name } = &model.subject {
-                    let colors = attic_kit::scheme(ui);
-                    let rect = Rect::from_center_size(
-                        Pos2::new(ui.max_rect().center().x, ui.cursor().min.y + 80.0),
-                        Vec2::new(90.0, 160.0),
-                    );
-                    ui.painter().rect_filled(
-                        rect,
-                        attic_kit::CornerRadii::same(attic_kit::shapes::MEDIUM).to_egui(),
-                        colors.surface_container_high,
-                    );
-                    paint_text(
-                        ui,
-                        Rect::from_center_size(rect.center(), Vec2::splat(24.0)),
-                        attic_kit::symbol_job(
-                            Symbol::Image,
-                            24.0,
-                            false,
-                            colors.on_surface_variant,
-                        ),
-                        Align2::CENTER_CENTER,
-                        None,
-                    );
-                    ui.allocate_space(Vec2::new(ui.available_width(), 160.0));
-                    line(
-                        ui,
-                        Rect::from_min_size(
-                            Pos2::new(rect.min.x, rect.max.y + 8.0),
-                            Vec2::new(rect.width(), 20.0),
-                        ),
-                        TextStyle::BodySmall,
-                        name,
-                        colors.on_surface_variant,
-                    );
-                }
                 for (index, row) in model.rows.iter().enumerate() {
                     group_cell(ui, index, model.rows.len(), CellOpts::default(), |ui| {
                         let response = sheet_row(
@@ -594,27 +551,6 @@ pub fn sleep_timer(
         model.title,
         &model.summary,
         model.cancel,
-        &choices,
-    )
-}
-
-/// The Sleep timer dialog from the sheets model, which carries owned labels.
-pub fn sleep_timer_sheet(
-    ui: &mut Ui,
-    model: &SleepTimerDialogModel,
-    _covers: &dyn Covers,
-) -> Vec<SleepTimerIntent> {
-    let choices: Vec<_> = model
-        .choices
-        .iter()
-        .map(|row| (row.choice, row.label.as_str(), row.selected))
-        .collect();
-    sleep_timer_dialog(
-        ui,
-        dialog_id("sleep_timer_sheet"),
-        &model.title,
-        model.summary.as_deref().unwrap_or(""),
-        &model.cancel,
         &choices,
     )
 }
@@ -1076,16 +1012,6 @@ mod tests {
         )
     }
 
-    fn sheet_timer_model() -> SleepTimerDialogModel {
-        crate::model::sheets::build_sleep_timer_dialog(
-            &attic_core::sleep_timer::SleepTimerStatus {
-                choice: SleepChoice::Off,
-                ends_at_elapsed_ms: None,
-            },
-            0,
-        )
-    }
-
     fn summary() -> BackupSummary {
         BackupSummary {
             created_at: 0,
@@ -1127,10 +1053,6 @@ mod tests {
         let model = timer_model();
         draw(&context, RawInput::default(), |ui| {
             sleep_timer(ui, &model, &NoCovers)
-        });
-        let model = sheet_timer_model();
-        draw(&context, RawInput::default(), |ui| {
-            sleep_timer_sheet(ui, &model, &NoCovers)
         });
         let s = summary();
         draw(&context, RawInput::default(), |ui| {
@@ -1227,13 +1149,6 @@ mod tests {
         assert_eq!(
             vec![SleepTimerIntent::Cancel],
             draw(&context, keys(&[Key::Escape]), |ui| sleep_timer(
-                ui, &model, &NoCovers
-            ))
-        );
-        let model = sheet_timer_model();
-        assert_eq!(
-            vec![SleepTimerIntent::Cancel],
-            draw(&context, keys(&[Key::Escape]), |ui| sleep_timer_sheet(
                 ui, &model, &NoCovers
             ))
         );

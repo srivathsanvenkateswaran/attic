@@ -34,17 +34,6 @@ pub enum HomeFilter {
     Folders,
 }
 
-impl HomeFilter {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::All => strings::HOME_FILTER_ALL,
-            Self::Albums => strings::HOME_FILTER_ALBUMS,
-            Self::Artists => strings::HOME_FILTER_ARTISTS,
-            Self::Folders => strings::HOME_FILTER_FOLDERS,
-        }
-    }
-}
-
 /// One song as a Home tile or row draws it. `context_name` is what playing this song reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HomeTrack {
@@ -1045,11 +1034,4 @@ mod tests {
         assert_eq!(model.empty, None);
     }
 
-    #[test]
-    fn filter_labels_come_from_the_shared_strings() {
-        assert_eq!(HomeFilter::All.label(), strings::HOME_FILTER_ALL);
-        assert_eq!(HomeFilter::Albums.label(), strings::HOME_FILTER_ALBUMS);
-        assert_eq!(HomeFilter::Artists.label(), strings::HOME_FILTER_ARTISTS);
-        assert_eq!(HomeFilter::Folders.label(), strings::HOME_FILTER_FOLDERS);
-    }
 }

@@ -330,52 +330,6 @@ pub fn build_interests(
     }
 }
 
-/// "Chill, Focus, Romantic · 3 genres · Tamil, English", or "Nothing picked yet".
-pub fn interests_summary(interests: &Interests) -> String {
-    if interests.is_empty() {
-        return strings::SETTINGS_INTERESTS_NONE.to_string();
-    }
-    let mut parts = Vec::new();
-    let mut moods: Vec<(usize, Mood)> = Mood::ALL
-        .into_iter()
-        .filter_map(|mood| {
-            interests
-                .moods
-                .iter()
-                .position(|id| id == mood.id())
-                .map(|position| (position, mood))
-        })
-        .collect();
-    moods.sort_by_key(|(position, _)| *position);
-    if !moods.is_empty() {
-        parts.push(
-            moods
-                .into_iter()
-                .map(|(_, mood)| mood_name(mood))
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
-    }
-    if !interests.genres.is_empty() {
-        let count = interests.genres.len();
-        parts.push(strings::fmt(
-            strings::settings_interests_genres(count as i64),
-            &[&count],
-        ));
-    }
-    if !interests.languages.is_empty() {
-        parts.push(
-            interests
-                .languages
-                .iter()
-                .map(|code| language_labels::display_name(Some(code)))
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
-    }
-    parts.join(" · ")
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -632,28 +586,4 @@ mod tests {
         assert!(build_interests(&saved, &draft, None, None).changed);
     }
 
-    #[test]
-    fn interests_summary_names_picks_in_the_saved_order() {
-        let none = Interests::default();
-        assert_eq!(interests_summary(&none), "Nothing picked yet");
-
-        let picks = Interests {
-            moods: vec!["romantic".to_string(), "chill".to_string()],
-            genres: vec!["indie".to_string(), "jazz".to_string(), "folk".to_string()],
-            languages: vec!["ta".to_string(), "en".to_string()],
-            updated_at: 123,
-        };
-        assert_eq!(
-            interests_summary(&picks),
-            "Romantic, Chill · 3 genres · Tamil, English"
-        );
-        let one_genre = Interests {
-            genres: vec!["jazz".to_string()],
-            ..picks
-        };
-        assert_eq!(
-            interests_summary(&one_genre),
-            "Romantic, Chill · 1 genre · Tamil, English"
-        );
-    }
 }

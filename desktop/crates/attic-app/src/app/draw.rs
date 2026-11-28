@@ -595,7 +595,6 @@ fn build_track_menu(app: &AtticApp, snaps: &Snapshots, key: &str) -> Option<Trac
             from_now_playing: context.from_now_playing,
             language: language.as_deref(),
             equaliser: Some(equaliser),
-            replacement: Default::default(),
             now_elapsed_ms: app.elapsed_ms(),
         },
     ))
@@ -678,7 +677,6 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
                 folders: &snaps.folders,
                 scan: &snaps.scan,
                 library: &snaps.library,
-                analysis: &snaps.analysis,
                 download_lyrics: app.views.onboarding_download_lyrics,
             },
         );

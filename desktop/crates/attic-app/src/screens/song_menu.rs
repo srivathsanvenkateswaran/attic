@@ -587,7 +587,6 @@ mod tests {
                 label: strings::EQUALISER.to_owned(),
                 value: "This song · Vocal".to_owned(),
             }),
-            replacement: Default::default(),
         }
     }
 

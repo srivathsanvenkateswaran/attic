@@ -1,7 +1,5 @@
 //! The screens, drawn from their models with `attic-kit` only (desktop/DESIGN.md).
 //!
-//! Helpers and intents for screens other workstreams still polish are allowed until they land.
-#![allow(dead_code)]
 //!
 //! Every screen is a pure view: `pub fn show(ui, &Model, &dyn Covers) -> Vec<Intent>`. It reads
 //! its model (built in `crate::model`), draws with the kit, asks `Covers` for art, and returns

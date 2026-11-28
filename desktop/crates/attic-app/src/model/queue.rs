@@ -139,19 +139,6 @@ pub fn build(
     }
 }
 
-/// Where dropping a row at an up-next position lands in the player's queue.
-pub fn move_target(current_index: Option<usize>, up_next_position: usize) -> Option<usize> {
-    current_index.map(|index| index + 1 + up_next_position)
-}
-
-/// A row can only move within up next; the song playing cannot cross or be crossed.
-pub fn can_move(from: usize, to: usize, current_index: Option<usize>, queue_len: usize) -> bool {
-    let Some(current) = current_index else {
-        return false;
-    };
-    from > current && to > current && from < queue_len && to < queue_len && from != to
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -324,15 +311,4 @@ mod tests {
         assert_eq!(model.up_next[0].track.title, "Jaan Se Guzarte Hain");
     }
 
-    #[test]
-    fn move_actions_cannot_cross_the_playing_song() {
-        assert_eq!(move_target(Some(2), 0), Some(3));
-        assert_eq!(move_target(None, 0), None);
-        assert!(can_move(3, 4, Some(2), 5));
-        assert!(!can_move(2, 3, Some(2), 5));
-        assert!(!can_move(3, 2, Some(2), 5));
-        assert!(!can_move(3, 3, Some(2), 5));
-        assert!(!can_move(3, 4, Some(2), 4));
-        assert!(!can_move(3, 4, None, 5));
-    }
 }

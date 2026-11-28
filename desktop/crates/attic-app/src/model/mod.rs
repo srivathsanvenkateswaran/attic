@@ -2,8 +2,6 @@
 //! from the services' snapshots by a pure `build` function; a screen reads its model and draws it
 //! with `attic-kit` only, and pushes the app's actions (desktop/DESIGN.md, Rules).
 //!
-//! Builders kept for screens other workstreams still draw are allowed until those screens land.
-#![allow(dead_code)]
 
 pub mod collections;
 pub mod home;

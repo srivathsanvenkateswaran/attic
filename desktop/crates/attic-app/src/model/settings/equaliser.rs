@@ -58,13 +58,6 @@ pub struct EqualiserEditorState {
 }
 
 impl EqualiserEditorState {
-    /// The name the curve goes by in lists and menus.
-    pub fn preset_name(&self, custom_name: &str) -> String {
-        self.selected
-            .as_ref()
-            .map_or_else(|| custom_name.to_owned(), |chip| chip.name.clone())
-    }
-
     /// Whether `name` belongs to another preset already, ignoring case and edge spaces.
     /// `except_id` is the preset being renamed, which may keep its own name.
     pub fn name_taken(&self, name: &str, except_id: Option<i64>) -> bool {
@@ -268,18 +261,6 @@ pub fn build_menu_state(input: &MenuInput<'_>) -> EqualiserMenuState {
     }
 }
 
-/// Song or Album while Now Playing shows its equaliser indicator, `None` otherwise.
-pub fn indicator(state: &EqualiserState, track: Option<&Track>) -> Option<EqScope> {
-    let track = track?;
-    if !state.on {
-        return None;
-    }
-    let scope = state
-        .resolve(Some(&track.key), track.album_key.as_deref())
-        .scope;
-    (scope != EqScope::Default).then_some(scope)
-}
-
 /// A song or album with its own setting, as the Settings page lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EqOwnRow {
@@ -442,14 +423,6 @@ impl EqualiserBands {
     pub const MIN_DB: f32 = EqBands::MIN_DB;
     pub const MAX_DB: f32 = EqBands::MAX_DB;
 
-    /// "31", "62" … "16k", under the sliders.
-    pub fn labels() -> Vec<String> {
-        EqBands::LABELS
-            .iter()
-            .map(|label| (*label).to_owned())
-            .collect()
-    }
-
     /// The drawing's x axis: ten octaves on a log scale, each band centred in its tenth.
     pub fn from_hz() -> f64 {
         EqBands::FREQUENCIES_HZ[0] / 2.0_f64.sqrt()
@@ -471,11 +444,6 @@ impl EqualiserBands {
             .map(|response| response.gains_db)
     }
 
-    /// The x of band `index`'s centre as a fraction of the drawing's width.
-    pub fn centre(index: usize) -> Option<f32> {
-        (index < Self::COUNT).then(|| (index as f32 + 0.5) / Self::COUNT as f32)
-    }
-
     /// The value as the bubble says it, with a true minus: "+4", "−2.5", "0".
     pub fn format_db(gain_db: f32) -> String {
         let rounded = (gain_db * 2.0).round() / 2.0;
@@ -495,21 +463,6 @@ impl EqualiserBands {
         }
     }
 
-    /// A band's accessible name: "31 Hz", "1 kHz".
-    pub fn describe(index: usize) -> Option<String> {
-        let hz = EqBands::FREQUENCIES_HZ.get(index).copied()?;
-        if hz >= 1_000.0 {
-            let k = hz / 1_000.0;
-            let value = if k.fract() == 0.0 {
-                (k as i32).to_string()
-            } else {
-                k.to_string()
-            };
-            Some(fmt(strings::EQUALISER_KHZ, &[&value]))
-        } else {
-            Some(fmt(strings::EQUALISER_HZ, &[&(hz as i32).to_string()]))
-        }
-    }
 }
 
 #[cfg(test)]
@@ -535,13 +488,6 @@ mod tests {
         assert_eq!("0", EqualiserBands::format_db(0.0));
         assert_eq!("0", EqualiserBands::format_db(-0.1));
         assert_eq!("+12", EqualiserBands::format_db(12.0));
-    }
-
-    #[test]
-    fn each_band_sits_in_the_middle_of_its_tenth() {
-        assert_eq!(Some(0.05), EqualiserBands::centre(0));
-        assert_eq!(Some(0.95), EqualiserBands::centre(9));
-        assert_eq!(None, EqualiserBands::centre(10));
     }
 
     #[test]
@@ -584,7 +530,6 @@ mod tests {
             dialog: None,
         });
         assert!(editor.selected.is_none());
-        assert_eq!("Custom", editor.preset_name("Custom"));
         assert!(editor.name_taken("  MY CURVE ", None));
         assert!(!editor.name_taken("My curve", Some(7)));
         assert_eq!(
