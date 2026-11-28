@@ -2,6 +2,22 @@
 
 All notable changes to Attic are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Attic for desktop
+- A desktop app, in `desktop/`, with the features of 1.3 for Android except the ones that need a phone or a car: the library, radio, instant mixes, Mixes, Mood mixes, the Home shelves, smart shuffle, genres, transitions, volume levelling, the equaliser with a setting for any song or album, synced lyrics, the Recap and the sleep timer
+- Music comes from folders you add. Attic scans them itself and watches them for new and removed files, with the same tag cleanup as on Android
+- Laid out like the tablet app: a navigation rail, a player bar along the bottom, and Now Playing beside the queue or the lyrics. A right click on a song opens its menu
+- The Expressive style, light and dark, or following the system
+- A mini player in the macOS menu bar, or from a tray icon on Windows and Linux, with the current song, controls and five recent albums
+- The keyboard's media keys and the system's Now Playing controls work with the window in the background, and playback pauses when the headphones or speaker it is playing on goes away
+- Keyboard shortcuts for playback, navigation, zoom and full screen, and a menu bar on macOS
+- Drop audio files on the window to play them, or a folder to add it to the library
+- Song analysis runs on the computer at low priority, and only on mains power unless you start it by hand
+- Backup files move between Android and desktop in both directions, in the same format
+- Nothing leaves the computer except lyrics lookups to LRCLIB, as on Android
+- Built and run on macOS 13.4 or later, as an app signed ad-hoc and not notarised. Windows and Linux builds are coming; they haven't been tested on real machines yet. There is no download yet: `desktop/README.md` says how to build it
+
 ## [1.3.0] - 2026-11-25
 
 ### Mood mixes
