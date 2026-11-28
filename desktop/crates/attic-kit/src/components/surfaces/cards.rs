@@ -5,14 +5,14 @@
 use std::sync::Arc;
 
 use egui::epaint::text::Galley;
-use egui::{Align, Color32, CornerRadius, Painter, Rect, Response, Sense, Ui, Vec2, pos2};
+use egui::{Align, Align2, Color32, CornerRadius, Painter, Rect, Response, Sense, Ui, Vec2, pos2};
 
 use crate::foundation::elevation::Elevation;
 use crate::foundation::focus::focus_ring_if_focused;
 use crate::foundation::icon::mark;
 use crate::foundation::scheme_scope::scheme;
 use crate::foundation::state::{LayerShape, state_layer};
-use crate::foundation::text::{TextStyle, text_aligned, text_job, text_max_lines};
+use crate::foundation::text::{TextStyle, paint_text, text_aligned, text_job, text_max_lines};
 use crate::shapes::{CLOVER, CornerRadii, EXTRA_LARGE, paint_filled};
 use crate::symbols::Symbol;
 
@@ -231,15 +231,12 @@ pub fn sheet_row(ui: &mut Ui, symbol: Symbol, label: &str, opts: SheetRowOpts) -
         egui::pos2(rect.min.x + 24.0 + 12.0, rect.center().y),
         Vec2::splat(24.0),
     );
-    ui.put(
+    paint_text(
+        ui,
         glyph_rect,
-        egui::Label::new(crate::foundation::icon::symbol_job(
-            symbol,
-            24.0,
-            opts.filled || opts.selected,
-            tint,
-        ))
-        .selectable(false),
+        crate::foundation::icon::symbol_job(symbol, 24.0, opts.filled || opts.selected, tint),
+        Align2::CENTER_CENTER,
+        None,
     );
     let text_x = rect.min.x + 24.0 + 24.0 + 16.0;
     let text_width = (rect.max.x - 24.0 - text_x).max(0.0);
@@ -389,15 +386,17 @@ pub fn empty_state(
                             CornerRadius::same(36),
                             colors.secondary_container,
                         );
-                        ui.put(
+                        paint_text(
+                            ui,
                             Rect::from_center_size(rect.center(), Vec2::splat(48.0)),
-                            egui::Label::new(crate::foundation::icon::symbol_job(
+                            crate::foundation::icon::symbol_job(
                                 glyph,
                                 48.0,
                                 false,
                                 colors.on_secondary_container,
-                            ))
-                            .selectable(false),
+                            ),
+                            Align2::CENTER_CENTER,
+                            None,
                         );
                     }
                     EmptyPicture::Mark => {
@@ -412,15 +411,17 @@ pub fn empty_state(
                     EmptyPicture::Clover(glyph) => {
                         let outline = CLOVER.outline(rect, 0.0);
                         paint_filled(ui.painter(), &outline, colors.secondary_container);
-                        ui.put(
+                        paint_text(
+                            ui,
                             Rect::from_center_size(rect.center(), Vec2::splat(48.0)),
-                            egui::Label::new(crate::foundation::icon::symbol_job(
+                            crate::foundation::icon::symbol_job(
                                 glyph,
                                 48.0,
                                 false,
                                 colors.on_secondary_container,
-                            ))
-                            .selectable(false),
+                            ),
+                            Align2::CENTER_CENTER,
+                            None,
                         );
                     }
                     EmptyPicture::None => {}

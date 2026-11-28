@@ -351,26 +351,19 @@ fn filter(ui: &mut Ui, model: &HomeModel, intents: &mut Vec<Intent>) {
         .iter()
         .position(|item| *item == model.filter)
         .unwrap_or(0);
-    // The group carries the phone's 16 margin itself; the page adds 8 to reach 24.
-    inset(
+    if let Some(index) = attic_kit::connected_button_group(
         ui,
-        attic_kit::space::COMPONENT_MARGIN,
-        attic_kit::space::COMPONENT_MARGIN,
-        |ui| {
-            if let Some(index) = attic_kit::connected_button_group(
-                ui,
-                &labels,
-                selected,
-                SegOpts {
-                    max_width: Some(480.0),
-                    ..SegOpts::default()
-                },
-            ) && let Some(next) = order.get(index)
-            {
-                intents.push(Intent::SetFilter(*next));
-            }
+        &labels,
+        selected,
+        SegOpts {
+            max_width: Some(480.0),
+            side_pad: Some(attic_kit::space::PAGE_MARGIN),
+            ..SegOpts::default()
         },
-    );
+    ) && let Some(next) = order.get(index)
+    {
+        intents.push(Intent::SetFilter(*next));
+    }
 }
 
 /// The places carousel. `hero_carousel` paints its masks in ui-local coordinates, which would draw
@@ -1063,13 +1056,12 @@ fn filter_grid(ui: &mut Ui, model: &HomeModel, covers: &dyn Covers, intents: &mu
 // ---------------------------------------------------------------------------
 
 fn section(ui: &mut Ui, title: &str, overline: Option<&str>, add: impl FnOnce(&mut Ui)) {
-    // The header carries the phone's 16 margin itself; its 8 plus the page's 8 reach 24. The
-    // body has no such padding and starts at the page margin.
-    inset(
+    attic_kit::section_header_at(
         ui,
-        attic_kit::space::COMPONENT_MARGIN,
-        attic_kit::space::COMPONENT_MARGIN,
-        |ui| attic_kit::section_header(ui, title, overline, None::<fn(&mut Ui)>),
+        title,
+        overline,
+        None::<fn(&mut Ui)>,
+        attic_kit::space::PAGE_MARGIN,
     );
     inset(
         ui,
@@ -2079,8 +2071,10 @@ mod tests {
                 ))
         );
         let empty = empty_model();
+        // The empty state's action sits below the copy now that painting its glyph leaves the
+        // cursor where the allocated square ends.
         assert!(
-            click_at(&context(), &empty, size, pos2(480.0, 422.0), primary)
+            click_at(&context(), &empty, size, pos2(480.0, 466.0), primary)
                 .contains(&Intent::AddFolder)
         );
     }

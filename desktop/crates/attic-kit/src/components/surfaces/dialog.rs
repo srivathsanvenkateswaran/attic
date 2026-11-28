@@ -7,9 +7,10 @@
 use std::ops::Range;
 
 use egui::{
-    Align, Area, Color32, Context, CornerRadius, FontId, Id, Key, LayerId, Order, Pos2, Rect,
-    Response, Sense, Stroke, TextureId, Ui, UiBuilder, UiKind, Vec2, emath::TSTransform, pos2,
-    text_selection::CCursorRange, vec2, widgets::text_edit::TextEditState,
+    Align, Align2, Area, Color32, Context, CornerRadius, FontId, Id, Key, LayerId, Order, Pos2,
+    Rect, Response, Role, Sense, Stroke, TextureId, Ui, UiBuilder, UiKind, Vec2,
+    emath::TSTransform, pos2, text_selection::CCursorRange, vec2,
+    widgets::text_edit::TextEditState,
 };
 
 use crate::color::Scheme;
@@ -21,7 +22,7 @@ use crate::foundation::motion::{
 use crate::foundation::scheme_scope::{scheme, with_scheme};
 use crate::foundation::scroll::{ScrollOpts, scroll_area};
 use crate::foundation::state::{LayerShape, scrim, state_layer};
-use crate::foundation::text::{TextStyle, measure_text, text_job, text_width};
+use crate::foundation::text::{TextStyle, measure_text, paint_text, text_job, text_width};
 use crate::shapes::{CornerRadii, EXTRA_SMALL, paint_filled, rounded_rect_outline, stroke_shape};
 
 use crate::components::inputs::{TextMenuLabels, TextMenuOpts};
@@ -277,17 +278,19 @@ fn text_button(ui: &mut Ui, id: Id, label: &str, color: Color32, rect: Rect) -> 
         let radii = CornerRadii::same(rect.height() * 0.5);
         state_layer(ui, &response, LayerShape::Rect(rect, radii), color);
         focus_ring_if_focused(ui, &response, rect, radii, false);
-        ui.put(
+        paint_text(
+            ui,
             Rect::from_center_size(rect.center(), Vec2::new(rect.width() - 24.0, 20.0)),
-            egui::Label::new(text_job(
+            text_job(
                 TextStyle::Button,
                 label,
                 color,
                 (rect.width() - 24.0).max(0.0),
                 1,
                 Align::Center,
-            ))
-            .selectable(false),
+            ),
+            Align2::CENTER_CENTER,
+            Some((&response, Role::Button)),
         );
     }
     response
@@ -390,20 +393,22 @@ pub fn dialog(
                 let inner = (surface.rect.width() - 2.0 * DIALOG_SIDE_MARGIN).max(0.0);
                 match head {
                     DialogHead::Title(title) => {
-                        ui.put(
+                        paint_text(
+                            ui,
                             Rect::from_min_size(
                                 egui::pos2(surface.rect.min.x + 24.0, y),
                                 Vec2::new(inner, head_h - DIALOG_GAP),
                             ),
-                            egui::Label::new(text_job(
+                            text_job(
                                 TextStyle::HeadlineSmallEmphasized,
                                 title,
                                 faded_colors.on_surface,
                                 inner,
                                 usize::MAX,
                                 Align::LEFT,
-                            ))
-                            .selectable(false),
+                            ),
+                            Align2::LEFT_CENTER,
+                            None,
                         );
                         y += head_h;
                     }
@@ -433,20 +438,22 @@ pub fn dialog(
                 if let Some(body) = opts.body {
                     let h = (measure_text(ui, TextStyle::BodyMedium, body, inner, usize::MAX).y)
                         .min(body_h);
-                    ui.put(
+                    paint_text(
+                        ui,
                         Rect::from_min_size(
                             egui::pos2(surface.rect.min.x + 24.0, y),
                             Vec2::new(inner, h),
                         ),
-                        egui::Label::new(text_job(
+                        text_job(
                             TextStyle::BodyMedium,
                             body,
                             faded_colors.on_surface_variant,
                             inner,
                             usize::MAX,
                             Align::LEFT,
-                        ))
-                        .selectable(false),
+                        ),
+                        Align2::LEFT_TOP,
+                        None,
                     );
                     y += body_h;
                     if content_h > 0.0 || opts.content_height.is_some() {
@@ -794,12 +801,15 @@ pub fn dialog_text_field(
         1,
         Align::LEFT,
     );
-    ui.put(
+    paint_text(
+        ui,
         Rect::from_min_size(
             pos2(label_x, label_y - 10.0),
             vec2(rect.width() - FIELD_TEXT_PAD * 2.0, 20.0),
         ),
-        egui::Label::new(floated_job).selectable(false),
+        floated_job,
+        Align2::LEFT_CENTER,
+        None,
     );
 
     let gap = (float > 0.5).then_some(label_x + 12.0 - FIELD_TEXT_PAD..label_x + label_width + 4.0);
@@ -919,6 +929,49 @@ mod tests {
             &[200.0, 200.0],
         );
         assert!(squeezed[1].max.x <= 76.0 + 0.01);
+    }
+
+    #[test]
+    fn a_dialog_head_and_body_start_at_the_same_left_edge() {
+        let ctx = test_ctx();
+        let mut output: Option<egui::FullOutput> = None;
+        for _ in 0..4 {
+            if let Some(previous) = output.take() {
+                previous.drop_without_applying_deltas();
+            }
+            output = Some(ctx.run_ui(egui::RawInput::default(), |ui| {
+                dialog(
+                    ui,
+                    Id::NULL.with("left aligned head"),
+                    DialogOpts {
+                        width: 560.0,
+                        body: Some("Choose a playlist"),
+                        confirm: "Cancel",
+                        ..DialogOpts::default()
+                    },
+                    DialogHead::Title("Add to playlist"),
+                    |_| {},
+                    |_| {},
+                );
+            }));
+        }
+        let output = output.expect("frames ran");
+        let left = |text: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::Text(shape) if shape.galley.text() == text => {
+                        Some(shape.pos.x + shape.galley.rect.min.x)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{text} was not painted"))
+        };
+        let title = left("Add to playlist");
+        let body = left("Choose a playlist");
+        assert!((title - body).abs() < 0.01, "title {title}, body {body}");
+        output.drop_without_applying_deltas();
     }
 
     #[test]

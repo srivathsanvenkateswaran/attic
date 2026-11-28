@@ -892,7 +892,7 @@ mod tests {
         click_at(&harness, pos2(64.0, 76.0));
         settle(&mut harness);
         assert!(harness.state().intents.contains(&LyricsIntent::Close));
-        click_at(&harness, pos2(832.0, 344.0));
+        click_at(&harness, pos2(832.0, 384.0));
         settle(&mut harness);
         assert!(harness.state().intents.contains(&LyricsIntent::Download));
 

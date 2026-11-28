@@ -45,9 +45,9 @@ pub use state::{
     LayerShape, StateLayer, drop_target_outline, layout_box, layout_box_with_id, scrim, state_layer,
 };
 pub use text::{
-    TextStyle, fit_text, measure_text, narrowing_text, narrowing_text_default, secondary_text,
-    selectable_text, text, text_aligned, text_colored, text_fits, text_job, text_max_lines,
-    text_width,
+    TextStyle, fit_text, measure_text, narrowing_text, narrowing_text_default, paint_text,
+    secondary_text, selectable_text, text, text_aligned, text_colored, text_fits, text_job,
+    text_max_lines, text_width,
 };
 pub use tooltip::{
     command_shortcut, platform_modifier, shortcut, tooltip, tooltip_position, tooltip_visible,

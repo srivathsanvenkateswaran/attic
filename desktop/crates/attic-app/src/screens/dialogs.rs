@@ -10,10 +10,10 @@ use attic_kit::{
 };
 use attic_kit::{
     circular_progress, dialog, dialog_body as kit_dialog_body, dialog_text_field, group_cell,
-    list_group, mosaic, row_add_toggle, search_field, set_radio_row, sheet_row, song_row,
-    text_aligned, text_job,
+    list_group, mosaic, paint_text, row_add_toggle, search_field, set_radio_row, sheet_row,
+    song_row, text_aligned, text_job,
 };
-use egui::{Align, Color32, Key, Label, Pos2, Rect, Response, Sense, Ui, UiBuilder, Vec2};
+use egui::{Align, Align2, Color32, Key, Pos2, Rect, Response, Sense, Ui, UiBuilder, Vec2};
 
 use crate::model::settings::backup::{
     BackupDialog, BackupSummary, BackupUiState, RestoreProblem, restore_confirm_body,
@@ -155,17 +155,23 @@ fn focus_first(ctx: &egui::Context, dialog: egui::Id, target: egui::Id) {
 fn tile(ui: &mut Ui, rect: Rect, symbol: Symbol, container: Color32, content: Color32) {
     let radius = attic_kit::CornerRadii::same(attic_kit::shapes::MEDIUM).to_egui();
     ui.painter().rect_filled(rect, radius, container);
-    ui.put(
+    paint_text(
+        ui,
         Rect::from_center_size(rect.center(), Vec2::splat(24.0)),
-        Label::new(attic_kit::symbol_job(symbol, 24.0, false, content)).selectable(false),
+        attic_kit::symbol_job(symbol, 24.0, false, content),
+        Align2::CENTER_CENTER,
+        None,
     );
 }
 
 /// One line of text at an explicit position, in a kit style.
 fn line(ui: &mut Ui, rect: Rect, style: TextStyle, text: &str, color: Color32) {
-    ui.put(
+    paint_text(
+        ui,
         rect,
-        Label::new(text_job(style, text, color, rect.width(), 1, Align::LEFT)).selectable(false),
+        text_job(style, text, color, rect.width(), 1, Align::LEFT),
+        Align2::LEFT_CENTER,
+        None,
     );
 }
 
@@ -467,15 +473,17 @@ pub fn share(ui: &mut Ui, model: &ShareModel, covers: &dyn Covers) -> Vec<ShareI
                         attic_kit::CornerRadii::same(attic_kit::shapes::MEDIUM).to_egui(),
                         colors.surface_container_high,
                     );
-                    ui.put(
+                    paint_text(
+                        ui,
                         Rect::from_center_size(rect.center(), Vec2::splat(24.0)),
-                        Label::new(attic_kit::symbol_job(
+                        attic_kit::symbol_job(
                             Symbol::Image,
                             24.0,
                             false,
                             colors.on_surface_variant,
-                        ))
-                        .selectable(false),
+                        ),
+                        Align2::CENTER_CENTER,
+                        None,
                     );
                     ui.allocate_space(Vec2::new(ui.available_width(), 160.0));
                     line(

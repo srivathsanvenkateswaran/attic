@@ -6,12 +6,12 @@
 
 use std::time::Duration;
 
-use egui::{Align, Area, Color32, Event, Order, Pos2, Rect, Response, Vec2};
+use egui::{Align, Align2, Area, Color32, Event, Order, Pos2, Rect, Response, Vec2};
 
 use crate::foundation::elevation::Elevation;
 use crate::foundation::focus::keyboard_focus;
 use crate::foundation::motion::TOOLTIP_DELAY_MS;
-use crate::foundation::text::{TextStyle, text_job};
+use crate::foundation::text::{TextStyle, paint_text, text_job};
 
 #[derive(Clone, Copy, Debug, Default)]
 struct TipState {
@@ -162,14 +162,14 @@ pub fn tooltip(response: &Response, text: &str, shortcut: Option<&str>) {
                 pos + Vec2::new(8.0, 4.0),
                 Vec2::new(width - 16.0, height - 8.0),
             );
-            ui.put(text_rect, egui::Label::new(label).selectable(false));
+            paint_text(ui, text_rect, label, Align2::LEFT_CENTER, None);
             if let Some(job) = shortcut_job {
                 let sw = ui.painter().layout_job(job.clone()).rect.width();
                 let srect = Rect::from_min_size(
                     pos2_right(text_rect, sw, width),
                     Vec2::new(sw, height - 8.0),
                 );
-                ui.put(srect, egui::Label::new(job).selectable(false));
+                paint_text(ui, srect, job, Align2::LEFT_CENTER, None);
             }
         });
 }
