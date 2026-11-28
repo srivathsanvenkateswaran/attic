@@ -718,6 +718,10 @@ pub fn group_items<T>(
     }
 }
 
+fn reordering_flag_id() -> Id {
+    Id::NULL.with("attic_kit::reordering_rows")
+}
+
 /// A reorderable list for the queue and a playlist's reorder mode.
 ///
 /// Drag starts after egui's 4 point threshold, from the row or its handle. The row being dragged
@@ -748,9 +752,15 @@ pub fn reorderable_items<T>(
     let rows = virtual_rows(ui, id, items, row_height, order, |ui, index, item, rect| {
         let response = ui.interact(rect, id.with(index).with("drag"), Sense::click_and_drag());
         let lifted = state.active && index == state.from;
+        let ctx = ui.ctx().clone();
+        ctx.data_mut(|data| data.insert_temp(reordering_flag_id(), true));
         liftable_cell(ui, index, items.len(), lifted, |ui| {
             cell(ui, index, item, lifted);
         });
+        ctx.data_mut(|data| data.remove_temp::<bool>(reordering_flag_id()));
+        if response.dragged() {
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        }
         if response.drag_started() {
             state = State {
                 active: true,
@@ -889,6 +899,12 @@ pub(crate) fn measure_trailing(ui: &mut Ui, rect: Rect, add: &mut impl FnMut(&mu
     measure.min_rect().width().min(rect.width())
 }
 
+/// Space above a text block so its centre matches the row's centre.
+pub(crate) fn text_block_top_padding(content_height: f32, lines: &[f32]) -> f32 {
+    let block: f32 = lines.iter().sum();
+    (content_height - block) * 0.5
+}
+
 /// The part of a row's content that the trailing slot occupies, hugging `content.max.x`.
 pub(crate) fn trailing_rect(content: Rect, width: f32) -> Rect {
     let left = (content.max.x - width).max(content.min.x);
@@ -998,9 +1014,17 @@ pub fn song_row(
                     } else {
                         colors.on_surface
                     };
+                    let title_height = measure_text(ui, style, title, text_column, 1).y;
+                    let subtitle_height = if subtitle.is_empty() {
+                        0.0
+                    } else {
+                        measure_text(ui, TextStyle::BodyMedium, subtitle, text_column, 1).y
+                    };
+                    ui.add_space(text_block_top_padding(
+                        content.height(),
+                        &[title_height, subtitle_height],
+                    ));
                     if subtitle.is_empty() {
-                        let height = measure_text(ui, style, title, text_column, 1).y;
-                        ui.add_space((content.height() - height) * 0.5);
                         ui.add(
                             egui::Label::new(text_job(
                                 style,
@@ -1182,6 +1206,17 @@ pub fn row_more_button(ui: &mut Ui, title: &str) -> Response {
 /// handle may also be used on its own with `Sense::drag()` through [`Response::dragged`].
 pub fn row_drag_handle(ui: &mut Ui, title: &str) -> Response {
     let description = format!("Drag {title} to reorder");
+    // Inside a reorderable list the row's own hit area owns the drag, so the handle must not
+    // claim the pointer for itself. Outside one, the handle is draggable on its own.
+    let in_reorder = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(reordering_flag_id()))
+        .unwrap_or(false);
+    let sense = if in_reorder {
+        Sense::hover()
+    } else {
+        Sense::drag()
+    };
     let response = standard_icon(
         ui,
         Symbol::DragHandle,
@@ -1190,8 +1225,11 @@ pub fn row_drag_handle(ui: &mut Ui, title: &str) -> Response {
         scheme(ui).on_surface_variant,
         &description,
         None,
-        Sense::drag(),
+        sense,
     );
+    if in_reorder && response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grab);
+    }
     if response.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
     }
@@ -1414,6 +1452,17 @@ pub fn collection_row(
                 Layout::top_down(Align::LEFT),
                 |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    let title_height =
+                        measure_text(ui, TextStyle::RowTitle, title, text_column, 1).y;
+                    let subtitle_height = if subtitle.is_empty() {
+                        0.0
+                    } else {
+                        measure_text(ui, TextStyle::BodyMedium, subtitle, text_column, 1).y
+                    };
+                    ui.add_space(text_block_top_padding(
+                        content.height(),
+                        &[title_height, subtitle_height],
+                    ));
                     ui.add(
                         egui::Label::new(text_job(
                             TextStyle::RowTitle,
@@ -1551,6 +1600,37 @@ mod tests {
             }
         })
         .drop_without_applying_deltas();
+    }
+
+    fn collect_text(shapes: &[Shape], text: &str, found: &mut Vec<egui::epaint::TextShape>) {
+        for shape in shapes {
+            match shape {
+                Shape::Vec(nested) => collect_text(nested, text, found),
+                Shape::Text(candidate) if candidate.galley.job.text == text => {
+                    found.push(candidate.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The painted vertical bounds of a text block, from its first to its last line.
+    fn text_block_bounds(shapes: &[egui::epaint::ClippedShape], lines: &[&str]) -> (f32, f32) {
+        let mut top = f32::INFINITY;
+        let mut bottom = f32::NEG_INFINITY;
+        for line in lines {
+            let mut found = Vec::new();
+            for clipped in shapes {
+                collect_text(std::slice::from_ref(&clipped.shape), line, &mut found);
+            }
+            let shape = found
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("no painted text for {line}"));
+            top = top.min(shape.pos.y + shape.galley.rect.min.y);
+            bottom = bottom.max(shape.pos.y + shape.galley.rect.max.y);
+        }
+        (top, bottom)
     }
 
     #[test]
@@ -1709,6 +1789,74 @@ mod tests {
                 row.rect.right()
             );
         });
+    }
+
+    #[test]
+    fn song_and_collection_row_text_blocks_are_centred() {
+        let ctx = Context::default();
+        install(&ctx);
+        set_app_scheme(&ctx, &Scheme::app(false));
+        let max_rect = Rect::from_min_size(Pos2::ZERO, vec2(600.0, 900.0));
+        for (title, subtitle) in [("Solo", ""), ("Paper Lanterns", "Mira Okafor")] {
+            let mut row = Rect::NOTHING;
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.scope_builder(UiBuilder::new().max_rect(max_rect), |ui| {
+                    row = song_row(
+                        ui,
+                        title,
+                        subtitle,
+                        RowLead::Cover(None),
+                        SongRowOpts::default(),
+                        |_| {},
+                    )
+                    .rect;
+                });
+            });
+            let shapes = output.shapes.clone();
+            output.drop_without_applying_deltas();
+            let lines = if subtitle.is_empty() {
+                vec![title]
+            } else {
+                vec![title, subtitle]
+            };
+            let (top, bottom) = text_block_bounds(&shapes, &lines);
+            assert!(
+                ((top + bottom) * 0.5 - row.center().y).abs() <= 1.0,
+                "song text [{top}, {bottom}] against row centre {}",
+                row.center().y
+            );
+        }
+        for (title, subtitle) in [("Solo", ""), ("Paper Lanterns", "Mira Okafor")] {
+            let mut row = Rect::NOTHING;
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.scope_builder(UiBuilder::new().max_rect(max_rect), |ui| {
+                    row = collection_row(
+                        ui,
+                        title,
+                        subtitle,
+                        CollectionRowOpts::default(),
+                        |ui| {
+                            ui.allocate_space(Vec2::splat(56.0));
+                        },
+                        None::<fn(&mut Ui)>,
+                    )
+                    .rect;
+                });
+            });
+            let shapes = output.shapes.clone();
+            output.drop_without_applying_deltas();
+            let lines = if subtitle.is_empty() {
+                vec![title]
+            } else {
+                vec![title, subtitle]
+            };
+            let (top, bottom) = text_block_bounds(&shapes, &lines);
+            assert!(
+                ((top + bottom) * 0.5 - row.center().y).abs() <= 1.0,
+                "collection text [{top}, {bottom}] against row centre {}",
+                row.center().y
+            );
+        }
     }
 
     #[test]
@@ -1958,6 +2106,101 @@ mod tests {
             assert_eq!(result.from, None);
             assert_eq!(result.to, None);
         });
+    }
+
+    #[test]
+    fn dragging_by_a_painted_handle_reports_the_row_under_it() {
+        let ctx = Context::default();
+        install(&ctx);
+        set_app_scheme(&ctx, &Scheme::app(false));
+        let id = Id::NULL.with("drag_painted_handle");
+        let titles = ["One", "Two", "Three", "Four"];
+        let pitch = SONG_ROW_HEIGHT + shapes::GROUP_GAP;
+        let max_rect = Rect::from_min_size(Pos2::ZERO, vec2(600.0, 900.0));
+        let mut handles = Vec::new();
+        let mut moved = None;
+        let frame =
+            |input: egui::RawInput, handles: &mut Vec<Rect>, moved: &mut Option<(usize, usize)>| {
+                let output = ctx.run_ui(input, |ui| {
+                    ui.scope_builder(UiBuilder::new().max_rect(max_rect), |ui| {
+                        handles.clear();
+                        let drag = reorderable_items(
+                            ui,
+                            id,
+                            &titles,
+                            SONG_ROW_HEIGHT,
+                            |ui, index, title, lifted| {
+                                let mut handle = Rect::NOTHING;
+                                song_row(
+                                    ui,
+                                    title,
+                                    "Mira Okafor",
+                                    RowLead::Number(index as u32 + 1),
+                                    SongRowOpts {
+                                        lifted,
+                                        ..Default::default()
+                                    },
+                                    |ui| {
+                                        handle = row_drag_handle(ui, title).rect;
+                                    },
+                                );
+                                handles.push(handle);
+                            },
+                        );
+                        if drag.moved {
+                            *moved = Some((drag.from.unwrap(), drag.to.unwrap()));
+                        }
+                    });
+                });
+                output.drop_without_applying_deltas();
+            };
+
+        frame(egui::RawInput::default(), &mut handles, &mut moved);
+        assert_eq!(handles.len(), titles.len());
+        let from = handles[2].center();
+        let to = pos2(from.x, from.y + pitch);
+        let button = |pos: Pos2, pressed: bool, time: f64| egui::RawInput {
+            time: Some(time),
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        frame(
+            egui::RawInput {
+                time: Some(0.01),
+                events: vec![egui::Event::PointerMoved(from)],
+                ..Default::default()
+            },
+            &mut handles,
+            &mut moved,
+        );
+        frame(button(from, true, 0.02), &mut handles, &mut moved);
+        frame(
+            egui::RawInput {
+                time: Some(0.025),
+                ..Default::default()
+            },
+            &mut handles,
+            &mut moved,
+        );
+        frame(
+            egui::RawInput {
+                time: Some(0.03),
+                events: vec![egui::Event::PointerMoved(to)],
+                ..Default::default()
+            },
+            &mut handles,
+            &mut moved,
+        );
+        frame(button(to, false, 0.04), &mut handles, &mut moved);
+        assert_eq!(moved, Some((2, 3)), "hit boxes should match painted rows");
     }
 
     #[test]

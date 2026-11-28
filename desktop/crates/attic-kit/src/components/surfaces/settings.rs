@@ -11,7 +11,7 @@ use egui::{
 
 use crate::components::lists::{
     RowResponse, SETTINGS_ROW_HEIGHT, measure_trailing, place_trailing, row_frame, row_key_state,
-    trailing_rect,
+    text_block_top_padding, trailing_rect,
 };
 use crate::components::navigation::AppBarSurface;
 use crate::components::navigation::detail_app_bar;
@@ -23,7 +23,7 @@ use crate::foundation::scheme_scope::scheme;
 use crate::foundation::state::{
     DISABLED_ALPHA, DISABLED_CONTAINER_ALPHA, LayerShape, layout_box, state_layer,
 };
-use crate::foundation::text::{TextStyle, measure_text, text_job, text_max_lines};
+use crate::foundation::text::{TextStyle, text_job, text_max_lines};
 
 use crate::shapes::{CornerRadii, paint_filled, pill_outline};
 use crate::symbols::Symbol;
@@ -190,6 +190,14 @@ pub fn status(ui: &mut Ui, text: &str, error: bool) -> Response {
     )
 }
 
+/// Measure a wrapping line at the width the label will get. `measure_text` leaves `usize::MAX`
+/// unwrapped, which would undercount a summary that wraps inside the row.
+fn measure_wrapped(ui: &Ui, style: TextStyle, value: &str, width: f32) -> f32 {
+    let mut job = text_job(style, value, Color32::WHITE, width, 2, Align::LEFT);
+    job.wrap.max_rows = usize::MAX;
+    ui.painter().layout_job(job).rect.height()
+}
+
 /// A settings row with a title, optional summary, leading glyph and trailing control.
 /// Ports `SetRow`. The caller puts it in a group cell.
 ///
@@ -215,9 +223,9 @@ pub fn set_row(
         - if leading.is_some() { 24.0 } else { 0.0 }
         - trailing_w)
         .max(1.0);
-    let lines = measure_text(ui, TextStyle::SettingTitle, title, text_width, usize::MAX).y
+    let lines = measure_wrapped(ui, TextStyle::SettingTitle, title, text_width)
         + summary.map_or(0.0, |value| {
-            measure_text(ui, TextStyle::BodyMedium, value, text_width, usize::MAX).y
+            measure_wrapped(ui, TextStyle::BodyMedium, value, text_width)
         });
     let height = SETTINGS_ROW_HEIGHT + (lines - 44.0).max(0.0);
     let (rect, response, corners) = row_frame(ui, height, clickable);
@@ -262,6 +270,7 @@ pub fn set_row(
                 Layout::top_down(Align::LEFT),
                 |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    ui.add_space(text_block_top_padding(content.height(), &[lines]));
                     ui.add(
                         egui::Label::new(text_job(
                             TextStyle::SettingTitle,
@@ -401,7 +410,7 @@ pub fn set_icon_row(
     icon: SetIcon<'_>,
     opts: SetIconOpts,
     mut trailing: Option<impl FnMut(&mut Ui)>,
-    content: impl FnOnce(&mut Ui),
+    mut content: impl FnMut(&mut Ui),
 ) -> RowResponse {
     let colors = scheme(ui);
     let (rect, response, corners) = row_frame(ui, SETTINGS_ROW_HEIGHT, opts.clickable);
@@ -440,6 +449,23 @@ pub fn set_icon_row(
     let mut lines = (**ui.style()).clone();
     lines.spacing.item_spacing = Vec2::ZERO;
     lines.spacing.interact_size.y = 0.0;
+    let block_height = {
+        let mut sizing = ui.new_child(
+            UiBuilder::new()
+                .id_salt("attic_kit::set_icon_content_sizing")
+                .max_rect(Rect::from_min_size(
+                    content_rect.min,
+                    vec2(text_width, content_rect.height()),
+                ))
+                .layout(Layout::top_down(Align::LEFT))
+                .invisible()
+                .sizing_pass(),
+        );
+        sizing.spacing_mut().item_spacing = Vec2::ZERO;
+        sizing.spacing_mut().interact_size.y = 0.0;
+        content(&mut sizing);
+        sizing.min_rect().height()
+    };
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(content_rect)
@@ -476,6 +502,10 @@ pub fn set_icon_row(
                 Layout::top_down(Align::LEFT),
                 |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    ui.add_space(text_block_top_padding(
+                        content_rect.height(),
+                        &[block_height],
+                    ));
                     content(ui);
                 },
             );
@@ -780,6 +810,33 @@ mod tests {
         ctx
     }
 
+    fn collect_text(
+        shapes: &[egui::epaint::Shape],
+        text: &str,
+        found: &mut Vec<egui::epaint::TextShape>,
+    ) {
+        for shape in shapes {
+            match shape {
+                egui::epaint::Shape::Vec(nested) => collect_text(nested, text, found),
+                egui::epaint::Shape::Text(candidate) if candidate.galley.job.text == text => {
+                    found.push(candidate.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn painted_text(shapes: &[egui::epaint::ClippedShape], text: &str) -> egui::epaint::TextShape {
+        let mut found = Vec::new();
+        for clipped in shapes {
+            collect_text(std::slice::from_ref(&clipped.shape), text, &mut found);
+        }
+        found
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("no painted text for {text}"))
+    }
+
     #[test]
     fn switch_and_radio_have_their_visual_sizes() {
         let ctx = ctx();
@@ -930,6 +987,68 @@ mod tests {
             assert!((path.min.y - title.max.y).abs() <= 1.0);
         })
         .drop_without_applying_deltas();
+    fn set_row_text_blocks_are_centred_for_one_two_and_three_lines() {
+        let ctx = ctx();
+        let max_rect = Rect::from_min_size(Pos2::ZERO, vec2(360.0, 900.0));
+        let long_summary = "Back up your music and playlists so they survive a reinstall";
+        for (title, summary, summary_rows) in [
+            ("Backup", None, 0),
+            ("Equaliser", Some("Shape the sound"), 1),
+            ("Downloads", Some(long_summary), 2),
+        ] {
+            let mut row = Rect::NOTHING;
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.scope_builder(UiBuilder::new().max_rect(max_rect), |ui| {
+                    row = set_row(ui, title, summary, None, None::<fn(&mut Ui)>, true).rect;
+                });
+            });
+            let shapes = output.shapes.clone();
+            output.drop_without_applying_deltas();
+            let title_shape = painted_text(&shapes, title);
+            let mut top = title_shape.pos.y + title_shape.galley.rect.min.y;
+            let mut bottom = title_shape.pos.y + title_shape.galley.rect.max.y;
+            if let Some(summary) = summary {
+                let summary_shape = painted_text(&shapes, summary);
+                assert_eq!(summary_shape.galley.rows.len(), summary_rows);
+                top = top.min(summary_shape.pos.y + summary_shape.galley.rect.min.y);
+                bottom = bottom.max(summary_shape.pos.y + summary_shape.galley.rect.max.y);
+            }
+            assert!(
+                ((top + bottom) * 0.5 - row.center().y).abs() <= 1.0,
+                "{title} text [{top}, {bottom}] against row centre {}",
+                row.center().y
+            );
+        }
+    }
+
+    #[test]
+    fn set_icon_row_paints_its_text_centred() {
+        let ctx = ctx();
+        let max_rect = Rect::from_min_size(Pos2::ZERO, vec2(360.0, 900.0));
+        let mut row = Rect::NOTHING;
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.scope_builder(UiBuilder::new().max_rect(max_rect), |ui| {
+                row = set_icon_row(
+                    ui,
+                    SetIcon::Symbol(Symbol::Info),
+                    SetIconOpts::default(),
+                    None::<fn(&mut Ui)>,
+                    |ui| {
+                        row_title(ui, "Licences");
+                    },
+                )
+                .rect;
+            });
+        });
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        let shape = painted_text(&shapes, "Licences");
+        let centre = shape.pos.y + shape.galley.rect.center().y;
+        assert!(
+            (centre - row.center().y).abs() <= 1.0,
+            "text at {centre}, row centre at {}",
+            row.center().y
+        );
     }
 
     #[test]
