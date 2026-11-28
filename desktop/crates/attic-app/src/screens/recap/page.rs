@@ -3,15 +3,16 @@
 use attic_kit::foundation::spacing::readable_inset;
 use attic_kit::shapes::{COOKIE, CornerRadii, rounded_rect_outline};
 use attic_kit::{
-    AppBarSurface, ButtonOpts, EmptyPicture, HorizontalScrollOpts, PlayLabels, PlaySize, RowLead,
-    ScrollOpts, SegOpts, SongRowOpts, Symbol, TextStyle, connected_button_group, detail_app_bar,
-    empty_state, horizontal_scroll_area, loading_indicator, measure_text, play_button_with_labels,
-    row_count, scheme, scroll_area, section_header, song_row, space, text_job,
+    AppBarSurface, ButtonOpts, EmptyPicture, HorizontalScrollOpts, PlayLabels, PlaySize,
+    RecapStyle, RowLead, ScrollOpts, SegOpts, SongRowOpts, Symbol, TextStyle,
+    connected_button_group, detail_app_bar, empty_state, horizontal_scroll_area, loading_indicator,
+    measure_text, play_button_with_labels, row_count, scheme, scroll_area, section_header,
+    song_row, space, text_job,
 };
 use attic_radio::recap::RecapPeriod;
 use egui::{Align, Color32, Pos2, Rect, Role, Sense, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2};
 
-use super::cards::{card_text_style, draw_card, draw_dial, fit_text};
+use super::cards::{draw_card, draw_dial, fit_text};
 use crate::model::recap::{RecapLoadState, RecapModel, RecapStatLabels, build_card};
 use crate::screens::Covers as ScreenCovers;
 
@@ -523,7 +524,7 @@ fn stats(ui: &mut Ui, data: &crate::model::recap::RecapData, labels: &RecapStatL
             pos2(x, minutes_rect.center().y - 42.0),
             vec2(wide - 48.0, 60.0),
         ),
-        card_text_style(57.0, 60.0, 800, 88, 100, -0.0175),
+        RecapStyle::PageMinutesStat.type_style(),
         &grouped(data.minutes()),
         colors.on_surface,
         false,

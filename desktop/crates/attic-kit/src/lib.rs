@@ -24,4 +24,4 @@ pub use foundation::*;
 pub use shapes::CornerRadii;
 pub use symbols::Symbol;
 pub use theme::{VisualColors, install, set_scheme};
-pub use typography::{TYPE_SCALE, TypeStyle};
+pub use typography::{RecapStyle, TYPE_SCALE, TypeStyle, recap_text};
