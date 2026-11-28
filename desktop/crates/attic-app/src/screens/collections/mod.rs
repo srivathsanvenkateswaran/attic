@@ -231,7 +231,7 @@ pub(crate) fn song_list<T>(
                 ui.add_space(2.0 * attic_kit::space::COMPONENT_MARGIN);
                 attic_kit::text_colored(
                     ui,
-                    attic_kit::TextStyle::LabelLarge,
+                    attic_kit::TextStyle::BodyMedium,
                     footer,
                     attic_kit::scheme(ui).on_surface_variant,
                 );
