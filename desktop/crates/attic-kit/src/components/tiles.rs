@@ -1514,20 +1514,19 @@ pub fn instant_mixes<T>(
     mut pill: impl FnMut(&mut Ui, &T),
 ) -> Response {
     let _ = rows;
-    let available = ui.available_width();
+    let box_rect = ui.available_rect_before_wrap();
+    let available = box_rect.width();
     let cell = instant_mix_cell(available);
     let response = ui.allocate_response(Vec2::ZERO, Sense::hover());
     // Place the pills at explicit positions: `ui.columns` reads the caller's cursor and item
-    // spacing, which adds a second gap once the grid sits inside another layout box.
-    let origin = ui.cursor().min;
+    // spacing, which adds a second gap once the grid sits inside another layout box. The grid
+    // fills the box it was given, even when a preceding child moved the cursor horizontally.
+    let origin = box_rect.min;
     let mut y = origin.y;
     for row in items.chunks(INSTANT_MIX_COLUMNS) {
         for (column, item) in row.iter().enumerate() {
             let rect = Rect::from_min_size(
-                pos2(
-                    origin.x + column as f32 * (cell + space::CHIP_GAP),
-                    y,
-                ),
+                pos2(origin.x + column as f32 * (cell + space::CHIP_GAP), y),
                 vec2(cell, 56.0),
             );
             ui.place(rect, |ui: &mut Ui| {
@@ -1581,8 +1580,7 @@ pub fn recap_card_with_height(
     let title_size = foundation::measure_text(ui, TextStyle::RecapCardTitle, title, text_width, 2);
     let body_size =
         foundation::measure_text(ui, TextStyle::BodyMedium, body, text_width, WRAP_ALL_LINES);
-    let card_height =
-        (20.0 + title_size.y.max(28.0) + 6.0 + body_size.y + 20.0).max(min_height);
+    let card_height = (20.0 + title_size.y.max(28.0) + 6.0 + body_size.y + 20.0).max(min_height);
     let card_rect = Rect::from_min_size(card_rect.min, vec2(card_rect.width(), card_height));
     let response = ui.allocate_response(
         vec2(outer.width(), card_height + space::COMPONENT_MARGIN),
@@ -2603,7 +2601,11 @@ mod tests {
             let size = path.visual_bounding_rect().size();
             (size.x - 8.0).abs() < 1.0 && (size.y - 8.0).abs() < 1.0
         });
-        assert_eq!(dot.count(), 0, "no centre dot is painted over the no-art note");
+        assert_eq!(
+            dot.count(),
+            0,
+            "no centre dot is painted over the no-art note"
+        );
         output.drop_without_applying_deltas();
     }
 
