@@ -72,8 +72,6 @@ pub enum LibraryIntent {
 pub struct LibraryViewState {
     /// The visible list's scroll, from 0 to 1 over the first 48 points.
     pub scrolled: f32,
-    /// Open the sort menu on the next frame, once the click that asked for it is spent.
-    pub open_sort: bool,
 }
 
 // Component-local measures from DESIGN.md's Library section, where the kit has no component. Sizes
@@ -329,9 +327,6 @@ fn draw_songs(
             intents.push(LibraryIntent::CycleSort);
         }
         if split.menu.clicked() {
-            view_state.open_sort = true;
-        } else if view_state.open_sort {
-            view_state.open_sort = false;
             open_menu(ui.ctx(), sort_menu_id(), anchor);
         }
         menu(ui, sort_menu_id(), anchor, |items| {
@@ -828,10 +823,11 @@ mod tests {
         click(&mut h, pos2(1200.0, 280.0), false);
         assert!(intents(&h).contains(&LibraryIntent::CycleSort));
 
-        // The menu half opens on the frame after the click, then a menu item reports its sort.
-        h.run_steps(2);
+        // The sort menu opens on the click frame and is still open on the next one.
         click(&mut h, pos2(1236.0, 280.0), false);
-        h.run_steps(2);
+        h.run_steps(1);
+        assert!(attic_kit::is_menu_open(&h.ctx, sort_menu_id()));
+        h.run_steps(1);
         let item = h
             .get_all_by_label(strings::LIBRARY_SORT_ARTIST)
             .last()

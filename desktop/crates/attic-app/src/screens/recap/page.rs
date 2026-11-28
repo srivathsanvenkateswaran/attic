@@ -525,12 +525,19 @@ fn stat_widths(inner: f32) -> (f32, f32) {
     (rest * 2.0 / 3.0, rest / 3.0)
 }
 
+/// The second row's three equal cells. Its two gaps come out of the column, so the row ends at the
+/// column's right edge instead of one gap past it.
+fn third_stat_width(inner: f32) -> f32 {
+    (inner - 2.0 * space::CHIP_GAP) / 3.0
+}
+
 fn stats(ui: &mut Ui, data: &crate::model::recap::RecapData, labels: &RecapStatLabels, width: f32) {
     let colors = scheme(ui);
     let inner = width - 32.0;
     ui.add_space(8.0);
     let gap = space::CHIP_GAP;
     let (wide, narrow) = stat_widths(inner);
+    let third = third_stat_width(inner);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = vec2(gap, 0.0);
         // The wide cell keeps the card's 57-point figure, aligned to its start.
@@ -583,7 +590,7 @@ fn stats(ui: &mut Ui, data: &crate::model::recap::RecapData, labels: &RecapStatL
         stat_cell(
             ui,
             StatCell {
-                width: narrow,
+                width: third,
                 fill: colors.surface_container,
                 corners: CornerRadii::same(57.0),
                 value: grouped(data.recap.song_count as i64),
@@ -595,9 +602,7 @@ fn stats(ui: &mut Ui, data: &crate::model::recap::RecapData, labels: &RecapStatL
                 side: 10.0,
             },
         );
-        let rect = ui
-            .allocate_exact_size(vec2(narrow, 114.0), Sense::hover())
-            .0;
+        let rect = ui.allocate_exact_size(vec2(third, 114.0), Sense::hover()).0;
         let outline = COOKIE.outline(rect, 0.0);
         attic_kit::shapes::paint_filled(ui.painter(), &outline, colors.primary_container);
         put_centered(
@@ -625,7 +630,7 @@ fn stats(ui: &mut Ui, data: &crate::model::recap::RecapData, labels: &RecapStatL
         stat_cell(
             ui,
             StatCell {
-                width: narrow,
+                width: third,
                 fill: colors.surface_container,
                 corners: CornerRadii {
                     nw: 57.0,
@@ -1014,6 +1019,15 @@ mod tests {
                 });
             }
         });
+    }
+
+    #[test]
+    fn the_second_stat_row_ends_at_the_column_edge() {
+        for width in [752.0_f32, 720.0] {
+            let inner = width - 32.0;
+            let row = 3.0 * third_stat_width(inner) + 2.0 * space::CHIP_GAP;
+            assert!((row - inner).abs() < 0.001, "row used {row} at {width}");
+        }
     }
 
     #[test]

@@ -96,7 +96,11 @@ pub fn favourites(
                     attic_kit::IconButtonOpts::default(),
                 );
                 if opened.clicked() {
-                    super::open_menu_later(ui, menu_id(), opened.rect);
+                    attic_kit::open_menu(
+                        ui.ctx(),
+                        menu_id(),
+                        attic_kit::MenuAnchor::Under(opened.rect, egui::Align::Max),
+                    );
                 }
                 menu_anchor = Some(opened.rect);
                 Vec::<LikedIntent>::new()
@@ -120,7 +124,11 @@ pub fn favourites(
         header::controls_intents(&mut out, &response, control);
         if show_menu && let Some(button) = &response.menu {
             if button.clicked() {
-                super::open_menu_later(ui, menu_id(), button.rect);
+                attic_kit::open_menu(
+                    ui.ctx(),
+                    menu_id(),
+                    attic_kit::MenuAnchor::Under(button.rect, egui::Align::Max),
+                );
             }
             menu_anchor = Some(button.rect);
         }
@@ -174,9 +182,6 @@ fn draw_menu(
     anchor: Option<egui::Rect>,
     out: &mut Vec<LikedIntent>,
 ) {
-    if super::take_menu_request(ui.ctx()) {
-        return;
-    }
     let Some(anchor) = anchor else {
         return;
     };
@@ -257,6 +262,7 @@ mod tests {
         );
 
         test_support::click(&mut harness, bar_action_center());
+        assert!(attic_kit::is_menu_open(&harness.ctx, menu_id()));
         test_support::press(&mut harness, egui::Key::Enter);
         assert!(seen(&harness).contains(&LikedIntent::ToggleSmartShuffle));
     }

@@ -15,7 +15,9 @@ use attic_kit::{
     settings_section, symbol_job, text_aligned, text_colored, wavy_linear_progress,
 };
 use attic_store::settings::ThemeMode;
-use egui::{Align, Color32, Direction, Id, Layout, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{
+    Align, Color32, Direction, Id, Layout, Pos2, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2,
+};
 
 use crate::model::settings::onboarding::{LibraryScan, OnboardingState, OnboardingStep};
 use crate::model::settings::settings::{MusicFolderRow, SettingChoice};
@@ -542,15 +544,12 @@ fn welcome_art(ui: &mut Ui, rect: Rect) {
         &attic_kit::shapes::CLOVER.outline(clover, 0.0),
         colors.secondary_container,
     );
-    ui.put(
-        Rect::from_center_size(clover.center(), Vec2::splat(36.0)),
-        egui::Label::new(symbol_job(
-            Symbol::Folder,
-            36.0,
-            false,
-            colors.on_secondary_container,
-        ))
-        .selectable(false),
+    paint_symbol_centred(
+        ui,
+        clover.center(),
+        Symbol::Folder,
+        36.0,
+        colors.on_secondary_container,
     );
 
     let pill = Rect::from_min_size(box_rect.min + vec2(176.0, 136.0), vec2(108.0, 80.0));
@@ -559,39 +558,55 @@ fn welcome_art(ui: &mut Ui, rect: Rect) {
         &attic_kit::shapes::pill_outline(pill),
         colors.surface_container_highest,
     );
-    ui.put(
-        Rect::from_center_size(pill.center(), Vec2::splat(36.0)),
-        egui::Label::new(symbol_job(
-            Symbol::AirplanemodeActive,
-            36.0,
-            false,
-            colors.on_surface_variant,
-        ))
-        .selectable(false),
+    paint_symbol_centred(
+        ui,
+        pill.center(),
+        Symbol::AirplanemodeActive,
+        36.0,
+        colors.on_surface_variant,
     );
 }
 
 fn step_heading(ui: &mut Ui, model: &OnboardingState) {
     ui.add_space(attic_kit::space::CHIP_GAP);
     let column = ui.max_rect();
-    ui.allocate_space(vec2(attic_kit::space::PAGE_MARGIN, 0.0));
-    ui.set_width((column.width() - 2.0 * attic_kit::space::PAGE_MARGIN).max(0.0));
-    text_aligned(
-        ui,
-        TextStyle::PlayerTitle,
-        &model.title,
-        scheme(ui).on_surface,
-        Align::LEFT,
-        usize::MAX,
+    let text = Rect::from_min_max(
+        pos2(
+            column.min.x + attic_kit::space::PAGE_MARGIN,
+            ui.cursor().min.y,
+        ),
+        pos2(column.max.x - attic_kit::space::PAGE_MARGIN, column.max.y),
     );
-    ui.add_space(14.0);
-    text_aligned(
+    let title_h = measure_text(ui, TextStyle::PlayerTitle, &model.title, text.width(), 1).y;
+    let body_h = measure_text(ui, TextStyle::BodyLarge, model.body, text.width(), 1).y;
+    let height = title_h + 14.0 + body_h;
+    at(
         ui,
-        TextStyle::BodyLarge,
-        model.body,
-        scheme(ui).on_surface_variant,
-        Align::LEFT,
-        usize::MAX,
+        Rect::from_min_size(text.min, vec2(text.width(), height)),
+        |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            text_aligned(
+                ui,
+                TextStyle::PlayerTitle,
+                &model.title,
+                scheme(ui).on_surface,
+                Align::LEFT,
+                1,
+            );
+            ui.add_space(14.0);
+            text_aligned(
+                ui,
+                TextStyle::BodyLarge,
+                model.body,
+                scheme(ui).on_surface_variant,
+                Align::LEFT,
+                1,
+            );
+        },
+    );
+    ui.allocate_rect(
+        Rect::from_min_size(pos2(column.min.x, text.min.y), vec2(0.0, height)),
+        Sense::hover(),
     );
 }
 
@@ -762,9 +777,57 @@ fn symbol_centred(ui: &mut Ui, symbol: Symbol, size: f32, tint: Color32) {
     );
 }
 
+/// Paint a galley with its left edge at `left` and its glyphs centred on `centre_y`.
+/// `ui.put` centres its child in the slot and moves the cursor; a fixed picture needs neither.
+fn paint_job_at(ui: &mut Ui, job: egui::epaint::text::LayoutJob, left: f32, centre_y: f32) {
+    let galley = ui.painter().layout_job(job);
+    let y = centre_y - galley.rect.height() * 0.5 - galley.rect.min.y;
+    ui.painter().galley(pos2(left, y), galley, Color32::WHITE);
+}
+
+fn paint_text_left(ui: &mut Ui, rect: Rect, style: TextStyle, text: &str, color: Color32) {
+    let job = attic_kit::text_job(style, text, color, rect.width(), 1, Align::LEFT);
+    paint_job_at(ui, job, rect.min.x, rect.center().y);
+}
+
+fn paint_symbol_centred(ui: &mut Ui, centre: Pos2, symbol: Symbol, size: f32, tint: Color32) {
+    let galley = ui
+        .painter()
+        .layout_job(symbol_job(symbol, size, false, tint));
+    let x = centre.x - galley.rect.width() * 0.5 - galley.rect.min.x;
+    let y = centre.y - galley.rect.height() * 0.5 - galley.rect.min.y;
+    ui.painter().galley(pos2(x, y), galley, Color32::WHITE);
+}
+
 fn theme_step(ui: &mut Ui, model: &OnboardingState, intents: &mut Vec<FirstRunIntent>) {
     step_heading(ui, model);
-    settings_section(ui, strings::ONBOARDING_THEME);
+    let column = ui.max_rect();
+    let colors = scheme(ui);
+    // The section label sits 32 into the column, 24 under the body, with 8 under it before the
+    // group. The group fills the column less 16 at each side, as DESIGN.md specifies.
+    let label = Rect::from_min_size(
+        pos2(
+            column.min.x + 2.0 * attic_kit::space::COMPONENT_MARGIN,
+            ui.cursor().min.y + attic_kit::space::PAGE_MARGIN,
+        ),
+        vec2(
+            (column.width() - 4.0 * attic_kit::space::COMPONENT_MARGIN).max(0.0),
+            20.0,
+        ),
+    );
+    paint_text_left(
+        ui,
+        label,
+        TextStyle::Button,
+        strings::ONBOARDING_THEME,
+        colors.primary,
+    );
+    // The kit insets the segments 16 from the rect it is given; the column is that rect, so the
+    // segments finish 16 from the column's sides.
+    let group = Rect::from_min_max(
+        pos2(column.min.x, label.max.y + attic_kit::space::CHIP_GAP),
+        pos2(column.max.x, f32::INFINITY),
+    );
     let labels: Vec<&str> = model
         .theme_choices
         .iter()
@@ -775,7 +838,12 @@ fn theme_step(ui: &mut Ui, model: &OnboardingState, intents: &mut Vec<FirstRunIn
         .iter()
         .position(|choice| choice.selected)
         .unwrap_or(0);
-    if let Some(index) = connected_group(ui, &labels, selected)
+    let picked = ui
+        .scope_builder(UiBuilder::new().max_rect(group), |ui| {
+            connected_group(ui, &labels, selected)
+        })
+        .inner;
+    if let Some(index) = picked
         && let Some(choice) = model.theme_choices.get(index)
     {
         intents.push(FirstRunIntent::Theme(choice.value));
@@ -1044,10 +1112,7 @@ fn missing_empty(
         } else {
             colors.on_surface_variant
         };
-        ui.put(
-            Rect::from_center_size(picture.center(), Vec2::splat(48.0)),
-            egui::Label::new(symbol_job(glyph, 48.0, false, tint)).selectable(false),
-        );
+        paint_symbol_centred(ui, picture.center(), glyph, 48.0, tint);
         ui.add_space(24.0);
         text_aligned(
             ui,

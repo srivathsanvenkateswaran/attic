@@ -22,6 +22,32 @@ const EMPTY_PANEL_HEIGHT: f32 = 208.0;
 const PAD: f32 = 16.0;
 const ALBUM_COUNT: usize = 5;
 
+/// The pop-over is a fixed 320 × 273. A harness can hand `show` a smaller rect, so the right edge
+/// comes from the design width and a shorter rect loses the height from the two lower gaps.
+fn inner_right(panel: Rect) -> f32 {
+    panel.min.x + PANEL_WIDTH - PAD
+}
+
+fn shortfall(panel: Rect) -> f32 {
+    (PANEL_HEIGHT - panel.height()).max(0.0)
+}
+
+fn album_side() -> f32 {
+    (PANEL_WIDTH - 2.0 * PAD - (ALBUM_COUNT - 1) as f32 * space::CHIP_GAP) / ALBUM_COUNT as f32
+}
+
+fn open_y(panel: Rect, with_albums: bool) -> f32 {
+    if with_albums {
+        PANEL_HEIGHT - PAD - 40.0 - shortfall(panel)
+    } else {
+        EMPTY_PANEL_HEIGHT - PAD - 40.0
+    }
+}
+
+fn album_y(panel: Rect) -> f32 {
+    PANEL_HEIGHT - PAD - 40.0 - 12.0 - album_side() - shortfall(panel) * 0.5
+}
+
 /// What a person did in the mini player.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MiniPlayerIntent {
@@ -92,7 +118,7 @@ fn header(
 
     let titles = Rect::from_min_max(
         top + vec2(PAD + 112.0, PAD),
-        pos2(panel.max.x - PAD, top.y + PAD + 44.0),
+        pos2(inner_right(panel), top.y + PAD + 44.0),
     );
     at(ui, titles, |ui| {
         ui.scope_builder(
@@ -145,15 +171,11 @@ fn art_rect_clicked(ui: &mut Ui, rect: Rect, id: Id) -> bool {
 /// The widget's transport: two tonal circles, the play control and the heart.
 fn controls(ui: &mut Ui, panel: Rect, model: &MiniPlayer, intents: &mut Vec<MiniPlayerIntent>) {
     let top = panel.min;
-    let right = panel.max.x - PAD;
+    let right = inner_right(panel);
     let queued = model.current_key.is_some();
-    // The heart ends at the page's right inset. The transport keeps its 4 point gap to it, so the
-    // whole row fits the inner width whenever the pop-over is narrower than 320.
-    let previous_x = if model.can_like {
-        right - top.x - 176.0
-    } else {
-        128.0
-    };
+    // The transport starts at the title's x. The heart ends at the right inset; the 4 point gap
+    // between them is the one DESIGN.md draws for a 320 point pop-over.
+    let previous_x = PAD + 112.0;
     at(
         ui,
         Rect::from_min_size(top + vec2(previous_x, 68.0), Vec2::splat(40.0)),
@@ -235,18 +257,19 @@ fn controls(ui: &mut Ui, panel: Rect, model: &MiniPlayer, intents: &mut Vec<Mini
 fn progress(ui: &mut Ui, panel: Rect, model: &MiniPlayer) {
     let colors = scheme(ui);
     let top = panel.min;
-    let right = panel.max.x - PAD;
+    let right = inner_right(panel);
+    let y = 124.0;
     let elapsed_width = text_width(ui, TextStyle::Figures, &model.elapsed);
     let length_width = text_width(ui, TextStyle::Figures, &model.length);
     let gap = space::CHIP_GAP;
     let line_width = (right - (top.x + PAD) - elapsed_width - length_width - 2.0 * gap).max(0.0);
-    let elapsed = Rect::from_min_size(top + vec2(PAD, 124.0), vec2(elapsed_width, 16.0));
+    let elapsed = Rect::from_min_size(top + vec2(PAD, y), vec2(elapsed_width, 16.0));
     let line = Rect::from_min_size(
-        top + vec2(PAD + elapsed_width + gap, 124.0),
+        top + vec2(PAD + elapsed_width + gap, y),
         vec2(line_width, 16.0),
     );
     let length = Rect::from_min_size(
-        pos2(right - length_width, top.y + 124.0),
+        pos2(right - length_width, top.y + y),
         vec2(length_width, 16.0),
     );
     at(ui, elapsed, |ui| {
@@ -297,11 +320,11 @@ fn albums(
     intents: &mut Vec<MiniPlayerIntent>,
 ) {
     let top = panel.min;
-    let inner = panel.width() - 2.0 * PAD;
-    let side = (inner - (ALBUM_COUNT - 1) as f32 * space::CHIP_GAP) / ALBUM_COUNT as f32;
+    let side = album_side();
+    let y = album_y(panel);
     for index in 0..ALBUM_COUNT {
         let x = PAD + index as f32 * (side + space::CHIP_GAP);
-        let rect = Rect::from_min_size(top + vec2(x, 154.0), Vec2::splat(side));
+        let rect = Rect::from_min_size(top + vec2(x, y), Vec2::splat(side));
         at(ui, rect, |ui| {
             album_slot(ui, model.albums.get(index), index, covers, intents);
         });
@@ -355,12 +378,8 @@ fn album_slot(
 
 fn open_button(ui: &mut Ui, panel: Rect, model: &MiniPlayer, intents: &mut Vec<MiniPlayerIntent>) {
     let top = panel.min;
-    let y = if model.albums.is_empty() {
-        EMPTY_PANEL_HEIGHT - PAD - 40.0
-    } else {
-        217.0
-    };
-    let rect = Rect::from_min_size(top + vec2(PAD, y), vec2(panel.width() - 2.0 * PAD, 40.0));
+    let y = open_y(panel, !model.albums.is_empty());
+    let rect = Rect::from_min_size(top + vec2(PAD, y), vec2(PANEL_WIDTH - 2.0 * PAD, 40.0));
     at(ui, rect, |ui| {
         let open = button(
             ui,

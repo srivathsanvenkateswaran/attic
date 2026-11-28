@@ -113,7 +113,11 @@ pub fn playlist(
                     attic_kit::IconButtonOpts::default(),
                 );
                 if opened.clicked() {
-                    super::open_menu_later(ui, menu_id(), opened.rect);
+                    attic_kit::open_menu(
+                        ui.ctx(),
+                        menu_id(),
+                        attic_kit::MenuAnchor::Under(opened.rect, Align::Max),
+                    );
                 }
                 menu_anchor = Some(opened.rect);
                 Vec::<PlaylistIntent>::new()
@@ -136,7 +140,11 @@ pub fn playlist(
         header::controls_intents(&mut out, &response, control);
         if let Some(button) = &response.menu {
             if button.clicked() {
-                super::open_menu_later(ui, menu_id(), button.rect);
+                attic_kit::open_menu(
+                    ui.ctx(),
+                    menu_id(),
+                    attic_kit::MenuAnchor::Under(button.rect, Align::Max),
+                );
             }
             menu_anchor = Some(button.rect);
         }
@@ -213,9 +221,6 @@ fn draw_menu(
     anchor: Option<Rect>,
     out: &mut Vec<PlaylistIntent>,
 ) {
-    if super::take_menu_request(ui.ctx()) {
-        return;
-    }
     let Some(anchor) = anchor else {
         return;
     };
@@ -523,6 +528,7 @@ mod tests {
         harness.run();
 
         test_support::click(&mut harness, bar_action_center());
+        assert!(attic_kit::is_menu_open(&harness.ctx, menu_id()));
         test_support::press(&mut harness, egui::Key::Enter);
         assert!(seen(&harness).contains(&PlaylistIntent::ToggleSmartShuffle));
 
