@@ -7,9 +7,9 @@
 //!   store's listening-log API. For screenshots; no song is played.
 //! - `--attic-screen NAME` open a tab, route, overlay, dialog or menu. `story` reaches the Recap
 //!   story, `firstrun`, `scanning`, `empty` and `drop` the window states, and `songmenu:KEY` the
-//!   song menu. Dialog names include `newplaylist`, `addtoplaylist`, `deleteplaylist`,
-//!   `addsongs:ID`, `language:KEY`, `share:KEY`, `sleeptimer`, `equaliserdialog`, `about` and
-//!   `restore`, `restored`.
+//!   song menu. `miniproplayer` opens the menu-bar pop-over. Dialog names include `newplaylist`,
+//!   `addtoplaylist`, `deleteplaylist`, `addsongs:ID`, `language:KEY`, `share:KEY`, `sleeptimer`,
+//!   `equaliserdialog`, `about` and `restore`, `restored`.
 //! - `--attic-theme light|dark|system` override the stored theme for this run.
 //! - `--attic-size WxH` open the window at this size, clamped to the minimum.
 //! - `--attic-screenshot PATH` save one PNG of the loaded app to PATH, then close the window.
@@ -58,6 +58,7 @@ pub struct DebugLaunch {
     pub play: Option<usize>,
     pub seed_listens: Option<usize>,
     pub screen: Option<LaunchScreen>,
+    pub mini_player: bool,
     pub theme: Option<ThemeMode>,
     pub size: Option<WindowSize>,
     pub screenshot: Option<PathBuf>,
@@ -100,7 +101,11 @@ impl DebugLaunch {
                 }
                 "--attic-screen" => {
                     if let Some(name) = value(&mut index) {
-                        launch.screen = screen(&name);
+                        if name == "miniproplayer" {
+                            launch.mini_player = true;
+                        } else {
+                            launch.screen = screen(&name);
+                        }
                     }
                 }
                 "--attic-theme" => {
@@ -325,6 +330,13 @@ mod tests {
         );
         assert_eq!(launch.screenshot, Some(PathBuf::from("/tmp/shot.png")));
         assert_eq!(launch.wait_ms, 900);
+    }
+
+    #[test]
+    fn the_mini_player_screen_opens_the_pop_over() {
+        let launch = DebugLaunch::parse(&args(&["--attic-screen", "miniproplayer"]));
+        assert!(launch.mini_player);
+        assert_eq!(launch.screen, None);
     }
 
     #[test]

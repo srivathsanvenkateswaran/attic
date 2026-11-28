@@ -13,9 +13,11 @@ mod shell;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use app::DebugLaunch;
 use attic_store::settings::WindowSize;
+use parking_lot::RwLock;
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
@@ -165,6 +167,55 @@ fn connected_monitors(event_loop: &ActiveEventLoop) -> Vec<egui::Rect> {
         .collect()
 }
 
+/// A connected monitor as winit reports it: a rectangle in physical pixels and its scale factor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MonitorInfo {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f32,
+}
+
+impl MonitorInfo {
+    fn from_winit(monitor: &winit::monitor::MonitorHandle) -> Self {
+        let position = monitor.position();
+        let size = monitor.size();
+        Self {
+            x: position.x,
+            y: position.y,
+            width: size.width,
+            height: size.height,
+            scale_factor: monitor.scale_factor() as f32,
+        }
+    }
+
+    /// The rectangle in points, at the scale of the viewport placing the pop-over. Windows that
+    /// report no pixel ratio fall back to the factor winit reported for this monitor.
+    pub fn rect(self, pixels_per_point: f32) -> egui::Rect {
+        let scale = if pixels_per_point.is_finite() && pixels_per_point > 0.0 {
+            pixels_per_point
+        } else {
+            self.scale_factor
+        }
+        .max(0.01);
+        egui::Rect::from_min_size(
+            egui::pos2(self.x as f32 / scale, self.y as f32 / scale),
+            egui::vec2(self.width as f32 / scale, self.height as f32 / scale),
+        )
+    }
+}
+
+/// Published by the running event loop and read by the mini player without opening a second one.
+pub type SharedMonitors = Arc<RwLock<Vec<MonitorInfo>>>;
+
+fn monitor_infos(event_loop: &ActiveEventLoop) -> Vec<MonitorInfo> {
+    event_loop
+        .available_monitors()
+        .map(|monitor| MonitorInfo::from_winit(&monitor))
+        .collect()
+}
+
 /// The usable area of the primary monitor, in points. winit 0.30 reports the whole display and has
 /// no `work_area`; reserve 32 points of vertical space for a menu bar or taskbar. On the review
 /// laptop (1920x1080 at 150%) this leaves 1280x688. eframe clamps to the full monitor as a backstop.
@@ -191,10 +242,19 @@ struct Hints {
     monitors: Vec<egui::Rect>,
 }
 
-/// Fills [`Hints`] on the first resumed event, then hands every callback to eframe unchanged.
+/// Publishes monitor data to the app, then hands every callback to eframe unchanged.
 struct Launcher<'app> {
     hints: Arc<Mutex<Hints>>,
+    monitors: SharedMonitors,
+    last_monitor_refresh: Instant,
     app: eframe::EframeWinitApplication<'app>,
+}
+
+impl Launcher<'_> {
+    fn refresh_monitors(&mut self, event_loop: &ActiveEventLoop) {
+        *self.monitors.write() = monitor_infos(event_loop);
+        self.last_monitor_refresh = Instant::now();
+    }
 }
 
 impl ApplicationHandler<eframe::UserEvent> for Launcher<'_> {
@@ -203,6 +263,7 @@ impl ApplicationHandler<eframe::UserEvent> for Launcher<'_> {
         hints.monitors = connected_monitors(event_loop);
         hints.work_area = primary_work_area(event_loop);
         drop(hints);
+        self.refresh_monitors(event_loop);
         self.app.resumed(event_loop);
     }
 
@@ -220,6 +281,17 @@ impl ApplicationHandler<eframe::UserEvent> for Launcher<'_> {
         window_id: WindowId,
         event: WindowEvent,
     ) {
+        // winit 0.30 has no monitor-change event. A scale change, a move or a resize means the
+        // display setup may have changed, so re-read it, at most twice a second while dragging.
+        if matches!(
+            event,
+            WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::Moved(_)
+                | WindowEvent::Resized(_)
+        ) && self.last_monitor_refresh.elapsed() >= Duration::from_millis(500)
+        {
+            self.refresh_monitors(event_loop);
+        }
         self.app.window_event(event_loop, window_id, event);
     }
 
@@ -275,6 +347,7 @@ fn main() -> eframe::Result<()> {
     let event_loop =
         winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event().build()?;
     let hints = Arc::new(Mutex::new(Hints::default()));
+    let monitors: SharedMonitors = Arc::new(RwLock::new(Vec::new()));
     let launch_size = Arc::new(Mutex::new(Some(requested)));
 
     // eframe applies this hook after it restores the saved window settings and before it creates
@@ -335,16 +408,27 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     let app_size = Arc::clone(&launch_size);
+    let app_monitors = Arc::clone(&monitors);
     let app = eframe::create_native(
         "Attic",
         options,
         Box::new(move |cc| {
             let size = app_size.lock().expect("size mutex").unwrap_or(requested);
-            Ok(Box::new(app::AtticApp::new(cc, debug.clone(), Some(size))?))
+            Ok(Box::new(app::AtticApp::new(
+                cc,
+                debug.clone(),
+                Some(size),
+                Arc::clone(&app_monitors),
+            )?))
         }),
         &event_loop,
     );
-    let mut launcher = Launcher { hints, app };
+    let mut launcher = Launcher {
+        hints,
+        monitors,
+        last_monitor_refresh: Instant::now(),
+        app,
+    };
     event_loop.run_app(&mut launcher)?;
     Ok(())
 }
@@ -429,6 +513,22 @@ mod tests {
             }
         );
         assert_eq!(fitted.min, egui::vec2(960.0, 600.0));
+    }
+
+    #[test]
+    fn monitor_rects_convert_physical_pixels_at_the_viewport_scale() {
+        let monitor = MonitorInfo {
+            x: -3840,
+            y: 0,
+            width: 3840,
+            height: 2160,
+            scale_factor: 2.0,
+        };
+        assert_eq!(
+            monitor.rect(2.0),
+            egui::Rect::from_min_size(egui::pos2(-1920.0, 0.0), egui::vec2(1920.0, 1080.0))
+        );
+        assert_eq!(monitor.rect(0.0), monitor.rect(2.0));
     }
 
     #[test]

@@ -82,7 +82,7 @@ pub fn show(app: &mut AtticApp) {
         )
     });
     let anchor = platform::tray_rect(pixels_per_point);
-    let monitors = monitors(pixels_per_point);
+    let monitors = monitor_rects(&app.monitors.read(), pixels_per_point);
     let at = placement(
         anchor,
         &monitors,
@@ -156,83 +156,13 @@ fn fallback_edge() -> PanelEdge {
     }
 }
 
-/// winit knows every monitor's position and size; eframe's viewport info only carries the size of
-/// the monitor the window is on. Query once when the tray opens a pop-over. Positions from winit
-/// are physical pixels, so divide by the same factor the tray rect uses.
-fn monitors(pixels_per_point: f32) -> Vec<Rect> {
-    static CACHE: Mutex<Option<(Instant, Vec<[f32; 4]>)>> = Mutex::new(None);
-    let mut cache = CACHE.lock();
-    let refresh = cache
-        .as_ref()
-        .is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(5));
-    if refresh {
-        let found = query_monitors();
-        *cache = Some((Instant::now(), found));
-    }
-    cache
-        .as_ref()
-        .into_iter()
-        .flat_map(|(_, monitors)| monitors.iter())
-        .map(|[x, y, width, height]| {
-            Rect::from_min_size(
-                pos2(x / pixels_per_point, y / pixels_per_point),
-                vec2(width / pixels_per_point, height / pixels_per_point),
-            )
-        })
+/// The main event loop publishes every monitor in physical pixels. eframe's viewport info only
+/// carries the size of the monitor the window is on, so read the shared list instead.
+fn monitor_rects(monitors: &[crate::MonitorInfo], pixels_per_point: f32) -> Vec<Rect> {
+    monitors
+        .iter()
+        .map(|monitor| monitor.rect(pixels_per_point))
         .collect()
-}
-
-#[cfg(target_os = "macos")]
-fn query_monitors() -> Vec<[f32; 4]> {
-    // The menu-bar item lives on the primary monitor, and macOS must not open a second event loop.
-    Vec::new()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn query_monitors() -> Vec<[f32; 4]> {
-    use winit::application::ApplicationHandler;
-    use winit::event::WindowEvent;
-    use winit::event_loop::{ActiveEventLoop, EventLoop};
-    use winit::window::WindowId;
-
-    struct Probe(std::sync::mpsc::Sender<Vec<[f32; 4]>>);
-
-    impl ApplicationHandler for Probe {
-        fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-            let monitors = event_loop
-                .available_monitors()
-                .map(|monitor| {
-                    let position = monitor.position();
-                    let size = monitor.size();
-                    [
-                        position.x as f32,
-                        position.y as f32,
-                        size.width as f32,
-                        size.height as f32,
-                    ]
-                })
-                .collect();
-            let _ = self.0.send(monitors);
-            event_loop.exit();
-        }
-
-        fn window_event(
-            &mut self,
-            _event_loop: &ActiveEventLoop,
-            _window_id: WindowId,
-            _event: WindowEvent,
-        ) {
-        }
-    }
-
-    let (tx, rx) = std::sync::mpsc::channel();
-    let _ = std::thread::spawn(move || {
-        if let Ok(event_loop) = EventLoop::new() {
-            let mut probe = Probe(tx);
-            let _ = event_loop.run_app(&mut probe);
-        }
-    });
-    rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default()
 }
 
 /// The work area is the monitor minus the panel. With a tray rect the panel's edge and thickness
@@ -411,8 +341,11 @@ fn raise(actions: &mut Vec<AppAction>, open: &mut bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{GAP, HEIGHT, PanelEdge, WIDTH, placement, shrink, work_area};
+    use super::{GAP, HEIGHT, PanelEdge, WIDTH, monitor_rects, placement, shrink, work_area};
+    use crate::{MonitorInfo, SharedMonitors};
     use egui::{Rect, pos2, vec2};
+    use parking_lot::RwLock;
+    use std::sync::Arc;
 
     fn monitor(x: f32, y: f32, width: f32, height: f32) -> Rect {
         Rect::from_min_size(pos2(x, y), vec2(width, height))
@@ -435,6 +368,38 @@ mod tests {
         assert_eq!(at.x, -1920.0);
         assert!(at.y >= 0.0 && at.y + HEIGHT <= 1030.0);
         assert!(monitors[1].contains(at));
+    }
+
+    #[test]
+    fn shared_monitors_place_the_popover_on_the_tray_monitor() {
+        let shared: SharedMonitors = Arc::new(RwLock::new(vec![
+            MonitorInfo {
+                x: 0,
+                y: 0,
+                width: 1280,
+                height: 800,
+                scale_factor: 1.0,
+            },
+            MonitorInfo {
+                x: -1920,
+                y: 0,
+                width: 1920,
+                height: 1080,
+                scale_factor: 1.0,
+            },
+        ]));
+        let rects = monitor_rects(&shared.read(), 1.0);
+        let anchor = Some(monitor(-1800.0, 1030.0, 32.0, 32.0));
+        let at = placement(
+            anchor,
+            &rects,
+            rects[0],
+            vec2(WIDTH, HEIGHT),
+            PanelEdge::Bottom,
+        );
+        assert!(at.x < 0.0);
+        assert!(at.y >= 0.0 && at.y + HEIGHT <= 1030.0);
+        assert!(rects[1].contains(at));
     }
 
     #[test]
