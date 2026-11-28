@@ -987,6 +987,9 @@ mod tests {
             assert!((path.min.y - title.max.y).abs() <= 1.0);
         })
         .drop_without_applying_deltas();
+    }
+
+    #[test]
     fn set_row_text_blocks_are_centred_for_one_two_and_three_lines() {
         let ctx = ctx();
         let max_rect = Rect::from_min_size(Pos2::ZERO, vec2(360.0, 900.0));
