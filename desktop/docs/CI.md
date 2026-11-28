@@ -27,8 +27,10 @@ is older than the 0.3.53 cpal requires. The Cargo cache keys separate the two Li
 Windows job finds `VCToolsRedistDir` for the runtime DLLs and prints `dumpbin /dependents` for the
 built executable.
 
-The artifact is the bundle each script writes to `desktop/dist/`, kept for seven days. The gate
-does not need a display or an audio device: the engine tests render through the mixer directly, and
+The artifact is the bundle each script writes to `desktop/dist/`, kept for seven days. A failed gate
+uploads `desktop/.build/last-test.log` as `attic-test-log-<runner>`; Windows writes the same log from
+its PowerShell commands. The gate does not need a display or an audio device: the engine tests render
+through the mixer directly, and
 the platform tests build dialog and tray values without opening a panel or registering an icon.
 
 ## Native dependencies

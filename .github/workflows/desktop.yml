@@ -138,17 +138,27 @@ jobs:
         if: runner.os == 'macOS'
         run: bash scripts/build.sh test
 
-      # The bash script is not available on Windows; these are the same three commands it runs.
+      # The bash script is not available on Windows; these are the same three commands it runs,
+      # written to the same log so a failed job can upload it.
       - name: Format, Clippy and tests on Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          cargo fmt --all -- --check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo clippy --workspace --all-targets -- -D warnings
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --workspace --no-fail-fast
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:CARGO_TERM_COLOR = 'never'
+          New-Item -ItemType Directory -Path .build -Force | Out-Null
+          $log = '.build/last-test.log'
+          '' | Set-Content -LiteralPath $log
+          $steps = @(
+            @('cargo', 'fmt', '--all', '--', '--check'),
+            @('cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'),
+            @('cargo', 'test', '--workspace', '--no-fail-fast')
+          )
+          foreach ($step in $steps) {
+            "+ $($step -join ' ')" | Tee-Object -FilePath $log -Append
+            $arguments = @($step[1..($step.Count - 1)])
+            & $step[0] @arguments 2>&1 | Tee-Object -FilePath $log -Append
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Bundle macOS app
         if: runner.os == 'macOS'
@@ -184,6 +194,16 @@ jobs:
           name: ${{ matrix.artifact }}
           path: desktop/dist/
           if-no-files-found: error
+          retention-days: 7
+
+      # A bundle step can fail after the tests passed, so the log may not exist.
+      - name: Keep the test log on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: attic-test-log-${{ matrix.os }}
+          path: desktop/.build/last-test.log
+          if-no-files-found: ignore
           retention-days: 7
 
   linux-tests:
@@ -237,6 +257,15 @@ jobs:
 
       - name: Format, Clippy and tests
         run: bash scripts/build.sh test
+
+      - name: Keep the test log on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: attic-test-log-ubuntu-24.04
+          path: desktop/.build/last-test.log
+          if-no-files-found: ignore
+          retention-days: 7
 
   linux-appimage:
     name: ubuntu-24.04 AppImage
