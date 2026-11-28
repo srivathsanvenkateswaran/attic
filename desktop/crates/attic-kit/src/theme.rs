@@ -167,6 +167,7 @@ const WINDOWS_FALLBACKS: &[(&str, &[&str])] = &[
 
 /// Map the listed files that exist. The mapping lives for the process lifetime; FontData only
 /// reads from it.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn load_fallbacks(
     entries: &[(&'static str, std::path::PathBuf, u32)],
 ) -> Vec<(&'static str, FontData)> {
