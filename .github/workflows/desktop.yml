@@ -1,4 +1,5 @@
-# Checks the desktop workspace on all three shipping platforms and keeps a bundle from each run.
+# Checks the desktop workspace on macOS, Windows and Ubuntu 24.04. The AppImage is built on
+# Ubuntu 22.04 so its glibc requirement matches Ubuntu 22.04 and Debian 12.
 # Native library lists here follow desktop/docs/LINUX.md; keep the two in step.
 name: Desktop
 
@@ -34,8 +35,6 @@ jobs:
             artifact: attic-macos-arm64
           - os: windows-latest
             artifact: attic-windows-x64
-          - os: ubuntu-24.04
-            artifact: attic-linux-x64
 
     defaults:
       run:
@@ -66,7 +65,7 @@ jobs:
         run: echo 'MACOSX_DEPLOYMENT_TARGET=13.4' >> "$GITHUB_ENV"
 
       # symphonia-adapter-libopus builds libopus with CMake. The macOS and Windows images normally
-      # ship CMake, so check first and install only when it is missing. Ubuntu gets it below.
+      # ship CMake, so check first and install only when it is missing. Linux installs it below.
       - name: Check CMake on macOS
         if: runner.os == 'macOS'
         run: |
@@ -86,21 +85,6 @@ jobs:
             Add-Content $env:GITHUB_PATH "$env:ProgramFiles\CMake\bin"
           }
           cmake --version
-
-      # The list comes from desktop/docs/LINUX.md. If the Linux work moves media keys from D-Bus
-      # to zbus, drop libdbus-1-dev here and in that document.
-      - name: Install Linux build libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libasound2-dev \
-            libgtk-3-dev \
-            libayatana-appindicator3-dev \
-            libxdo-dev \
-            libdbus-1-dev \
-            pkg-config \
-            cmake
 
       # bundle-windows.ps1 copies the MSVC runtime DLLs from VCToolsRedistDir. Plain PowerShell on
       # the runner has no Visual Studio environment, so find the newest v14 redist folder here.
@@ -123,13 +107,11 @@ jobs:
       # in desktop/Cargo.toml. Do not set ORT_LIB_LOCATION: it would replace that default. Cache
       # the download folder instead. ort uses ~/Library/Caches on macOS and %LOCALAPPDATA% on
       # Windows; bundle-macos.sh reads the macOS folder too.
-      - name: Cache ONNX Runtime binaries on macOS and Linux
-        if: runner.os != 'Windows'
+      - name: Cache ONNX Runtime binaries on macOS
+        if: runner.os == 'macOS'
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.cache/ort.pyke.io
-            ~/Library/Caches/ort.pyke.io
+          path: ~/Library/Caches/ort.pyke.io
           key: ort-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
 
       - name: Cache ONNX Runtime binaries on Windows
@@ -140,8 +122,8 @@ jobs:
           key: ort-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
 
       # The engine tests drive the mixer's offline render path, so no test needs an audio device.
-      - name: Format, Clippy and tests on macOS and Linux
-        if: runner.os != 'Windows'
+      - name: Format, Clippy and tests on macOS
+        if: runner.os == 'macOS'
         run: bash scripts/build.sh test
 
       # The bash script is not available on Windows; these are the same three commands it runs.
@@ -275,13 +257,12 @@ jobs:
 
       # Release only: the bundled exe must link against glibc 2.35, not the 24.04 runner's newer one.
       - name: Bundle Linux app
-        if: runner.os == 'Linux'
-        run: bash scripts/bundle-linux.sh
+        run: bash scripts/bundle-linux.sh release
 
-      - name: Keep the bundle
+      - name: Keep the AppImage
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.artifact }}
+          name: attic-linux-x64
           path: desktop/dist/
           if-no-files-found: error
           retention-days: 7

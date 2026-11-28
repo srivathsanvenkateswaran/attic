@@ -52,12 +52,11 @@ cp -R packaging/linux/icons/hicolor/. "$appdir/usr/share/icons/hicolor/"
 cp ../../LICENSE "$appdir/usr/share/doc/attic/LICENSE"
 cp ../../third_party/*.txt "$appdir/usr/share/doc/attic/"
 
-# AppRun keeps the analysis models next to the bundled binary until attic-analysis knows the
-# installed Linux path. The installed .desktop file keeps Exec=attic %F.
+# attic-analysis finds the models at <exe>/../share/attic/assets, so AppRun only has to start the
+# bundled binary. The installed .desktop file keeps Exec=attic %F.
 cat > "$appdir/AppRun" <<'APP_RUN'
 #!/bin/sh
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-export ATTIC_ASSETS="$here/usr/share/attic/assets"
 exec "$here/usr/bin/attic" "$@"
 APP_RUN
 chmod +x "$appdir/AppRun"

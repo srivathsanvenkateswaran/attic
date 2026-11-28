@@ -55,14 +55,6 @@ sudo dnf install gtk3 libayatana-appindicator-gtk3 alsa-lib \
 
 KDE systems can use `xdg-desktop-portal-kde` instead of the GNOME portal backend. PipeWire users should add `pipewire-alsa` (Fedora: `pipewire-alsa`) for audio. A software Vulkan driver such as `mesa-vulkan-drivers` is enough when there is no GPU.
 
-## X11 and Wayland
-
-winit picks Wayland when `WAYLAND_DISPLAY` is set and X11 otherwise. Starting Attic with `WAYLAND_DISPLAY` unset forces X11. Both backends get a system title bar, keep the rail's mark as the button that opens the application menu, and use MPRIS over D-Bus for media keys and the system Now Playing panel.
-
-The tray is the part that depends on the desktop. On KDE Plasma the Status Notifier Item is built in. On GNOME the shell needs the AppIndicator / KStatusNotifierItem extension (`gnome-shell-extension-appindicator`, or the same extension from GNOME Extensions); without it the tray icon does not appear. Other Wayland compositors need a panel with Status Notifier Item support, such as a recent Waybar. On X11 a classic system tray works with the same AppIndicator library.
-
-Dialogs work on both display servers through the portal. The wlroots portal backend does not implement the file chooser interface that `rfd` uses, so a GNOME, KDE or GTK portal backend has to be present. Zenity shows message dialogs and covers file dialogs when the portal is unavailable.
-
 ## Fonts
 
 eframe 0.37 has `system_fonts` in its default features; this workspace keeps the defaults on. Its
@@ -98,7 +90,7 @@ desktop/scripts/bundle-linux.sh release
 
 The script builds `attic-app`, fills `desktop/dist/Attic.AppDir` with `usr/bin/attic`, the analysis models and mood files in `usr/share/attic/assets`, the desktop file, the hicolor icons, the metainfo and the licences, and writes `AppRun`. When `appimagetool` is on PATH it also writes `desktop/dist/Attic-<version>-<arch>.AppImage`; `APPIMAGETOOL=/path/to/appimagetool` works too. `ATTIC_TARGET` selects the Cargo target folder, as it does for the macOS bundle script.
 
-`AppRun` sets `ATTIC_ASSETS` to `usr/share/attic/assets` inside the AppDir. `desktop/crates/attic-analysis/src/effnet.rs` currently looks at `ATTIC_ASSETS` and then at `<exe>/../Resources/assets`; the installed Linux path `<exe>/../share/attic/assets` still needs to be added there, after which the explicit environment variable is no longer needed.
+`desktop/crates/attic-analysis/src/effnet.rs` looks in `<exe>/../share/attic/assets`, which is where the AppDir and the `.deb` put the models, after `ATTIC_ASSETS` and the macOS `<exe>/../Resources/assets` path. Setting `ATTIC_ASSETS` in `AppRun` is therefore redundant, and `AppRun` just runs the bundled binary.
 
 ## Debian package
 
@@ -129,7 +121,7 @@ assets = [
 ]
 ```
 
-The asset paths are relative to `desktop/crates/attic-app` and assume Cargo's normal workspace target folder, `desktop/target`. Run `cargo deb -p attic-app` from `desktop/` on the Linux machine. The `depends` and `recommends` lines use Ubuntu 24.04 package names; `desktop/packaging/linux/debian-control` carries the same values for a traditional Debian build. change those names for Fedora or another distribution.
+The asset paths are relative to `desktop/crates/attic-app` and assume Cargo's normal workspace target folder, `desktop/target`. Run `cargo deb -p attic-app` from `desktop/` on the Linux machine. The `depends` and `recommends` lines use Ubuntu 24.04 package names; `desktop/packaging/linux/debian-control` carries the same values for a traditional Debian build. Change the names for Fedora or another distribution.
 
 ## What has not been verified here
 
