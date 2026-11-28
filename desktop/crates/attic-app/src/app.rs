@@ -35,7 +35,7 @@ use attic_platform::tray::Tray;
 use attic_store::settings::ThemeMode;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::{Pos2, Theme};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 
 use self::screenshot::Screenshot;
 
@@ -82,6 +82,8 @@ pub struct AtticApp {
     pub covers: CoverTextures,
     pub router: Router,
     pub ctx: egui::Context,
+    /// Monitors published by the event loop, in physical pixels. The mini player reads these.
+    pub monitors: crate::SharedMonitors,
     pub actions: Vec<AppAction>,
     pub menu: Option<AppMenu>,
     pub tray: Option<Tray>,
@@ -139,6 +141,7 @@ impl AtticApp {
         cc: &eframe::CreationContext<'_>,
         debug: DebugLaunch,
         launch_size: Option<attic_store::settings::WindowSize>,
+        monitors: crate::SharedMonitors,
     ) -> Result<Self, ServicesError> {
         let ctx = cc.egui_ctx.clone();
         attic_kit::theme::install(&ctx);
@@ -183,6 +186,7 @@ impl AtticApp {
             .map(|path| Screenshot::new(path, debug.wait_ms));
         let handles = PlatformHandles { menu, tray, media };
         let mut app = Self::assemble(services, ctx, debug, window, theme, handles);
+        app.monitors = monitors;
         app.screenshot = screenshot;
 
         if let Some(position) = app.window.position {
@@ -239,6 +243,7 @@ impl AtticApp {
             lyrics_rx,
             user_rx,
             ctx,
+            monitors: Arc::new(RwLock::new(Vec::new())),
             debug,
             window,
             theme,
