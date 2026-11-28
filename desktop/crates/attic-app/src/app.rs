@@ -100,6 +100,8 @@ pub struct AtticApp {
     pub recap_story: Option<StoryModel>,
     pub story_view: StoryViewState,
     pub recap_available: bool,
+    /// The last radio notice shown as a snackbar, so the same one is not posted twice.
+    pub last_radio_message: Option<String>,
     pub played_from_launch: bool,
     /// True after `--attic-seed-listens` has written its events for this launch.
     pub seeded_listens: bool,
@@ -242,6 +244,7 @@ impl AtticApp {
             recap_story: None,
             story_view: StoryViewState::default(),
             recap_available: false,
+            last_radio_message: None,
             played_from_launch: false,
             seeded_listens: false,
             text_field_focused: false,
