@@ -7,7 +7,11 @@
 use std::io;
 #[cfg(not(target_os = "windows"))]
 use std::process::Command;
+#[cfg(not(target_os = "windows"))]
+use std::thread;
 
+#[cfg(not(target_os = "windows"))]
+use crate::spawn::spawn_and_wait;
 use thiserror::Error;
 
 /// Errors from opening a link.
@@ -27,22 +31,27 @@ pub fn open(url: &str) -> Result<(), OpenUrlError> {
     if allowed_scheme(url).is_none() {
         return Err(OpenUrlError::Scheme);
     }
-    #[cfg(target_os = "macos")]
-    {
-        Command::new("open")
-            .arg(url)
-            .spawn()
-            .map_err(OpenUrlError::Start)?;
-    }
     #[cfg(target_os = "windows")]
     {
         windows_open(url)?;
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(not(target_os = "windows"))]
     {
-        Command::new("xdg-open")
-            .arg(url)
-            .spawn()
+        // The default handler can take a moment to hand the link on. Wait for it on a worker
+        // thread so the UI loop is not blocked and the helper is reaped when it exits.
+        let program = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        let target = url.to_owned();
+        thread::Builder::new()
+            .name("attic-open-url".into())
+            .spawn(move || {
+                if let Err(error) = spawn_and_wait(Command::new(program).arg(&target)) {
+                    log::warn!("cannot open {target}: {error}");
+                }
+            })
             .map_err(OpenUrlError::Start)?;
     }
     Ok(())
