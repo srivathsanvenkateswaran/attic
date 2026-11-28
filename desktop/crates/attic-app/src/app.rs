@@ -3,6 +3,7 @@
 //! Screens draw from the state in `Router` and push `AppAction`s. `logic` pumps services on the
 //! main thread; `ui` draws the shell, handles the keyboard and drains the action queue.
 
+mod about_window;
 mod actions;
 mod debug_launch;
 mod keys;
@@ -85,6 +86,8 @@ pub struct AtticApp {
     pub search_focus: bool,
     pub volume_before_mute: Option<f32>,
     pub menu_seen: Vec<MenuAction>,
+    /// True while the separate About window exists.
+    pub about_window: bool,
     pub recap_available: bool,
     pub played_from_launch: bool,
     /// True while a text field owns focus, so Space and Escape stay with the field.
@@ -214,6 +217,7 @@ impl AtticApp {
             search_focus: false,
             volume_before_mute: None,
             menu_seen: Vec::new(),
+            about_window: false,
             recap_available: false,
             played_from_launch: false,
             text_field_focused: false,
@@ -301,6 +305,7 @@ impl eframe::App for AtticApp {
         let songs = self.services.library.library().tracks.len();
         crate::shell::show(ui, &mut self.router, &mut self.actions, songs);
         mini_player_viewport::show(self);
+        about_window::show(self);
         wiring::drain_actions(self);
         screenshot::tick(self);
     }

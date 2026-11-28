@@ -403,6 +403,7 @@ impl AtticApp {
             AppAction::CloseTopmost => {
                 self.router.close_topmost();
             }
+            AppAction::OpenDialog(Dialog::About) => self.about_window = true,
             AppAction::OpenDialog(dialog) => self.router.open_dialog(dialog),
             AppAction::CloseDialog => self.router.close_dialog(),
             AppAction::OpenMenu(menu) => self.router.open_menu(menu),
