@@ -7,7 +7,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
-use notify::event::{CreateKind, RemoveKind};
+use notify::event::{CreateKind, ModifyKind, RemoveKind};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use thiserror::Error;
 
@@ -29,32 +29,57 @@ pub enum WatchError {
 /// Recursive watches over the added folders. Keep this value alive while watching; dropping it
 /// stops the debounce thread and the watches.
 pub struct FolderWatcher {
-    _watcher: RecommendedWatcher,
+    _watchers: Vec<RecommendedWatcher>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    /// Folders whose watch could not be installed. The app rescans them when it regains focus.
+    unwatched: Vec<PathBuf>,
 }
 
 impl FolderWatcher {
-    /// Starts watching every root and sends one rescan message when relevant changes settle.
+    /// Starts one watch per root and sends one rescan message when relevant changes settle. A
+    /// folder that cannot be watched does not take the others down with it.
     pub fn start(roots: &Roots, rescan: Sender<()>) -> Result<Self, WatchError> {
         let (events_tx, events_rx) = crossbeam_channel::unbounded::<notify::Result<Event>>();
-        let mut watcher = notify::recommended_watcher(move |event| {
-            let _ = events_tx.send(event);
-        })
-        .map_err(WatchError::Create)?;
+        let mut watchers = Vec::new();
+        let mut unwatched = Vec::new();
         for root in roots.list() {
-            watcher
-                .watch(&root.path, RecursiveMode::Recursive)
-                .map_err(|e| WatchError::Watch(root.path.clone(), e))?;
+            let tx = events_tx.clone();
+            let created = notify::recommended_watcher(move |event| {
+                let _ = tx.send(event);
+            });
+            let mut watcher = match created {
+                Ok(watcher) => watcher,
+                Err(error) => {
+                    log::warn!(
+                        "cannot create a watcher for {}: {error}",
+                        root.path.display()
+                    );
+                    unwatched.push(root.path.clone());
+                    continue;
+                }
+            };
+            if let Err(error) = watcher.watch(&root.path, RecursiveMode::Recursive) {
+                log::warn!("cannot watch {}: {error}", root.path.display());
+                unwatched.push(root.path.clone());
+            } else {
+                watchers.push(watcher);
+            }
         }
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
         let worker = thread::spawn(move || debounce(events_rx, rescan, worker_stop));
         Ok(Self {
-            _watcher: watcher,
+            _watchers: watchers,
             stop,
             worker: Some(worker),
+            unwatched,
         })
+    }
+
+    /// Folders that could not be watched and need a rescan when the window regains focus.
+    pub fn unwatched(&self) -> &[PathBuf] {
+        &self.unwatched
     }
 }
 
@@ -102,8 +127,9 @@ fn is_relevant(event: &Event) -> bool {
 }
 
 /// Audio files, cover images and lyrics change what the library shows. Folder changes matter too:
-/// a whole album can arrive as one new directory.
-fn relevant_path(path: &Path, kind: &EventKind) -> bool {
+/// a whole album can arrive as one new directory. A folder that was deleted or moved away no longer
+/// exists on disk, so its event is recognised from the kind alone.
+pub fn relevant_path(path: &Path, kind: &EventKind) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
@@ -121,10 +147,34 @@ fn relevant_path(path: &Path, kind: &EventKind) -> bool {
     {
         return true;
     }
+    if matches!(
+        kind,
+        EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+    ) && path.extension().is_none()
+    {
+        return true;
+    }
     let extension = name
         .rsplit_once('.')
         .map(|(_, extension)| extension.to_ascii_lowercase())
         .unwrap_or_default();
     AUDIO_EXTENSIONS.contains(&extension.as_str())
         || SIDECAR_EXTENSIONS.contains(&extension.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unwatched_folders_are_exposed_for_the_focus_rescan() {
+        let missing = PathBuf::from("/music/Offline");
+        let watcher = FolderWatcher {
+            _watchers: Vec::new(),
+            stop: Arc::new(AtomicBool::new(false)),
+            worker: None,
+            unwatched: vec![missing.clone()],
+        };
+        assert_eq!(watcher.unwatched(), vec![missing].as_slice());
+    }
 }

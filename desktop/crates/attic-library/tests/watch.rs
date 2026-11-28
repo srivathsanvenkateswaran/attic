@@ -2,8 +2,9 @@ use std::fs;
 use std::time::Duration;
 
 use attic_library::roots::Roots;
-use attic_library::watch::FolderWatcher;
+use attic_library::watch::{FolderWatcher, relevant_path};
 use crossbeam_channel::unbounded;
+use notify::event::{EventKind, ModifyKind, RemoveKind, RenameMode};
 use tempfile::TempDir;
 
 #[test]
@@ -45,6 +46,24 @@ fn sends_one_rescan_after_audio_cover_or_lyrics_change() {
         .expect("a rescan after a lyrics file");
 
     drop(watcher);
+}
+
+#[test]
+fn a_deleted_folder_still_counts_as_a_relevant_change() {
+    let removed = std::path::Path::new("/music/Artist/Album");
+    assert!(relevant_path(removed, &EventKind::Remove(RemoveKind::Any)));
+    assert!(relevant_path(
+        removed,
+        &EventKind::Modify(ModifyKind::Name(RenameMode::From))
+    ));
+    assert!(relevant_path(
+        removed,
+        &EventKind::Modify(ModifyKind::Name(RenameMode::To))
+    ));
+    assert!(!relevant_path(
+        std::path::Path::new("/music/notes.txt"),
+        &EventKind::Modify(ModifyKind::Name(RenameMode::From))
+    ));
 }
 
 #[test]
