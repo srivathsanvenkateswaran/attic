@@ -7,6 +7,7 @@
 
 use egui::containers::scroll_area::{DragScroll, ScrollBarVisibility, ScrollSource};
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
+use egui::text::LayoutJob;
 use egui::{
     Align, Color32, CornerRadius, Event, Id, Key, Layout, Pos2, Rect, Response, Sense, TextureId,
     Ui, UiBuilder, Vec2, pos2, vec2,
@@ -18,6 +19,7 @@ use crate::foundation;
 use crate::foundation::motion::SCROLL_SETTLE_MS;
 use crate::foundation::spacing::{columns, space};
 use crate::shapes::{self, CornerRadii};
+use crate::typography::{TypeStyle, font_name_for};
 use crate::{Symbol, TextStyle};
 
 /// The options of [`tile`], porting `Tile`'s named parameters.
@@ -1691,6 +1693,55 @@ pub fn spotlight(
     response
 }
 
+/// `browseTitleLarge` on a static cut that actually has narrow faces. The font set has no 700,
+/// round, optical-size-16 cuts, so `TextStyle::narrowed` would keep the full-width face and cut
+/// names that have room on a narrower one. Optical size 22 is the nearest cut for this weight.
+fn browse_title_face(width: u16) -> Option<TypeStyle> {
+    let mut style = TextStyle::BrowseTitleLarge.type_style();
+    style.font = font_name_for(style.weight, width, style.round, 22)?;
+    style.width = width;
+    Some(style)
+}
+
+/// Paint a large browse title at `rect`'s left edge. Narrow the face until the name fits; if even
+/// the narrowest face cuts it, wrap onto two lines at that face before using an ellipsis.
+/// Returns the number of lines and whether the text was cut.
+fn paint_browse_title(ui: &Ui, title: &str, color: Color32, rect: Rect) -> (usize, bool) {
+    for width in [100, 75, 50] {
+        let Some(face) = browse_title_face(width) else {
+            continue;
+        };
+        let mut format = face.text_format(color);
+        format.line_height = None;
+        let mut job = LayoutJob::single_section(title.to_owned(), format);
+        job.wrap.max_width = rect.width();
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        job.wrap.overflow_character = Some('…');
+        let galley = ui.painter().layout_job(job);
+        if !galley.elided {
+            let top = rect.center().y - galley.rect.height() * 0.5;
+            ui.painter()
+                .galley(pos2(rect.min.x, top - galley.rect.min.y), galley, color);
+            return (1, false);
+        }
+    }
+    let face = browse_title_face(50).expect("the narrow browse face is cut");
+    let mut job = LayoutJob::single_section(title.to_owned(), face.text_format(color));
+    job.wrap.max_width = rect.width();
+    job.wrap.max_rows = 2;
+    job.wrap.break_anywhere = true;
+    job.wrap.overflow_character = Some('…');
+    let galley = ui.painter().layout_job(job);
+    let cut = galley.elided;
+    ui.painter().galley(
+        pos2(rect.min.x, rect.min.y - galley.rect.min.y),
+        galley,
+        color,
+    );
+    (2, cut)
+}
+
 /// A Search browse tile, porting `BrowseTile`. The tile is drawn on the cover's scheme when `seed`
 /// is set, as Android's `FromArt` does.
 pub fn browse_tile(
@@ -1727,25 +1778,19 @@ pub fn browse_tile(
             pos2(rect.min.x + 16.0, rect.min.y),
             pos2(rect.min.x + 16.0 + text_width, rect.max.y),
         );
+        let mut cut = false;
         if let Some(subtitle) = subtitle {
-            let title_row = Rect::from_min_size(text_rect.min, vec2(text_width, 24.0));
-            let _ = ui.place(title_row, |ui: &mut Ui| {
-                foundation::narrowing_text_default(
-                    ui,
-                    title,
-                    TextStyle::BrowseTitleLarge,
-                    scheme.on_secondary_container,
-                    text_width,
-                    1,
-                )
-            });
+            let title_rect = Rect::from_min_size(text_rect.min, vec2(text_width, 24.0));
+            let (lines, truncated) =
+                paint_browse_title(ui, title, scheme.on_secondary_container, title_rect);
+            cut = truncated;
             paint_text(
                 ui,
                 TextStyle::LabelMedium,
                 subtitle,
                 scheme.on_surface_variant,
                 Rect::from_min_size(
-                    pos2(text_rect.min.x, text_rect.min.y + 26.0),
+                    pos2(text_rect.min.x, text_rect.min.y + lines as f32 * 24.0 + 2.0),
                     vec2(text_width, 16.0),
                 ),
                 Align::LEFT,
@@ -1767,7 +1812,7 @@ pub fn browse_tile(
             vec2(art_size, art_size),
         );
         place_art(ui, art_rect, art);
-        if !foundation::text_fits(ui, TextStyle::BrowseTitle, title, text_width) {
+        if cut {
             foundation::tooltip(&response, title, None);
         }
         response
@@ -1842,6 +1887,35 @@ mod tests {
 
     fn frame(ctx: &egui::Context, input: egui::RawInput, add: impl FnMut(&mut Ui)) {
         ctx.run_ui(input, add).drop_without_applying_deltas();
+    }
+
+    /// Run one headless frame and return the painted text as (rect, text, elided) tuples.
+    fn painted_text(
+        ctx: &egui::Context,
+        size: Vec2,
+        add: impl FnOnce(&mut Ui),
+    ) -> Vec<(Rect, String, bool)> {
+        let mut add = Some(add);
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            if let Some(add) = add.take() {
+                ui.scope_builder(
+                    UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, size)),
+                    add,
+                );
+            }
+        });
+        let mut painted = Vec::new();
+        for clipped in &output.shapes {
+            if let egui::epaint::Shape::Text(text) = &clipped.shape {
+                painted.push((
+                    text.galley.rect.translate(text.pos.to_vec2()),
+                    text.galley.text().to_owned(),
+                    text.galley.elided,
+                ));
+            }
+        }
+        output.drop_without_applying_deltas();
+        painted
     }
 
     fn click_frame(
@@ -2236,6 +2310,40 @@ mod tests {
             });
         });
         let _ = texture;
+    }
+
+    #[test]
+    fn browse_tile_aligns_the_text_column_and_keeps_a_long_title() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut art = Vec::new();
+        let painted = painted_text(&ctx, vec2(400.0, 100.0), |ui| {
+            ui.allocate_ui_with_layout(vec2(182.67, 100.0), Layout::top_down(Align::LEFT), |ui| {
+                browse_tile(ui, "Bollywood", Some("12 songs"), None, |ui, size| {
+                    art.push(ui.allocate_space(vec2(size, size)).1);
+                });
+            });
+        });
+        let (title, text, elided) = painted
+            .iter()
+            .find(|(_, text, _)| text == "Bollywood")
+            .expect("the title is painted");
+        let (count, _, _) = painted
+            .iter()
+            .find(|(_, text, _)| text == "12 songs")
+            .expect("the count is painted");
+        assert!(
+            (title.min.x - count.min.x).abs() <= 1.0,
+            "title at {:?}, count at {:?}",
+            title,
+            count
+        );
+        assert_eq!(text, "Bollywood");
+        assert!(!elided, "a nine-character title fits the browse tile");
+        assert_eq!(art.len(), 1);
+        assert_eq!(art[0].size(), Vec2::splat(64.0));
+        assert!((art[0].max.x - (182.67 - 12.0)).abs() <= 0.1);
+        assert!((art[0].center().y - 44.0).abs() <= 0.1);
     }
 
     #[test]
