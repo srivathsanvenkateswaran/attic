@@ -292,6 +292,38 @@ fn overlays_open_and_escape_closes_the_topmost_one() {
 }
 
 #[test]
+fn debug_play_shows_the_song_in_now_playing_and_queues_the_rest() {
+    let mut app = test_app();
+    let title = app.services.library.library().tracks[0].title.clone();
+    app.debug.play = Some(0);
+    app.router.open_overlay(Overlay::NowPlaying);
+    let mut h = harness(app);
+    settle(&mut h);
+    let (shown, up_next) = super::draw::test_overlay_snapshot(h.state());
+    assert_eq!(shown.as_deref(), Some(title.as_str()));
+    assert_eq!(up_next, 5);
+}
+
+#[test]
+fn debug_play_waits_for_the_scan_before_sending_the_queue() {
+    let mut app = assembled_app();
+    app.debug.play = Some(0);
+    super::wiring::apply_debug_launch(&mut app);
+    app.services
+        .library
+        .add_folder(&fixture_folder())
+        .expect("add the fixture folder");
+    wait_for_scan(&mut app);
+    assert!(
+        app.actions.iter().any(|action| matches!(
+            action,
+            AppAction::Play { keys, start_index: 0, .. } if keys.len() == 6
+        )),
+        "the whole fixture library is queued after the scan"
+    );
+}
+
+#[test]
 fn escape_closes_a_menu_before_the_overlay_under_it() {
     let mut h = harness(test_app());
     settle(&mut h);

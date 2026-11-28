@@ -76,18 +76,25 @@ impl Snapshots {
         let library = app.services.library.library();
         let mut player = app.services.player.state();
         // A screenshot run can ask for a song even where this machine has no audio device, so the
-        // overlays have something to draw. Real playback still comes from the player service.
-        if player.current_key.is_none()
-            && let Some(index) = app.debug.play
+        // overlays have the whole queue to draw. Real playback still comes from the player service;
+        // filling the snapshot also covers a stale player state after a song has finished.
+        if let Some(index) = app.debug.play
             && let Some(track) = library
                 .tracks
                 .get(index.min(library.tracks.len().saturating_sub(1)))
         {
-            player.keys = vec![track.key.clone()];
+            let start = index.min(library.tracks.len() - 1);
+            let same = player.current_key.as_deref() == Some(track.key.as_str());
+            player.keys = library.tracks[start..]
+                .iter()
+                .map(|track| track.key.clone())
+                .collect();
             player.current_index = Some(0);
             player.current_key = Some(track.key.clone());
             player.duration_ms = track.duration_ms;
-            player.position_ms = 0;
+            if !same {
+                player.position_ms = 0;
+            }
         }
         Self {
             library,
