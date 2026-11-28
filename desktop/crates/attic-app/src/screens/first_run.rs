@@ -115,12 +115,12 @@ pub fn show(ui: &mut Ui, model: &OnboardingState, _covers: &dyn Covers) -> Vec<F
     let mut intents = Vec::new();
     let area = ui.available_rect_before_wrap();
     let width = COLUMN_WIDTH.min((area.width() - 2.0 * attic_kit::space::PAGE_MARGIN).max(0.0));
-    let below_strip = (area.height() - attic_kit::space::TITLE_STRIP).max(0.0);
+    let below_strip = (area.height() - attic_kit::space::title_strip()).max(0.0);
     let height = COLUMN_HEIGHT.min(below_strip);
     let column = Rect::from_min_size(
         pos2(
             area.center().x - width * 0.5,
-            area.top() + attic_kit::space::TITLE_STRIP + (below_strip - height) * 0.5,
+            area.top() + attic_kit::space::title_strip() + (below_strip - height) * 0.5,
         ),
         vec2(width, height),
     );
@@ -319,7 +319,7 @@ pub fn show_drop(ui: &mut Ui, model: &DropOverlay) {
     let zone = Rect::from_min_max(
         pos2(
             area.min.x + attic_kit::space::PAGE_MARGIN,
-            area.min.y + attic_kit::space::TITLE_STRIP + attic_kit::space::PAGE_MARGIN,
+            area.min.y + attic_kit::space::title_strip() + attic_kit::space::PAGE_MARGIN,
         ),
         pos2(
             area.max.x - attic_kit::space::PAGE_MARGIN,
@@ -1491,7 +1491,7 @@ mod tests {
         match shoot("drop-overlay", 1280.0, 800.0, false, |ui| {
             let colors = scheme(ui);
             let rect = Rect::from_min_size(
-                pos2(attic_kit::space::RAIL, attic_kit::space::TITLE_STRIP),
+                pos2(attic_kit::space::RAIL, attic_kit::space::title_strip()),
                 vec2(1184.0, 772.0),
             );
             ui.painter().rect_filled(rect, 0.0, colors.surface);

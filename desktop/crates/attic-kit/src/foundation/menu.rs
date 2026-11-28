@@ -706,10 +706,11 @@ pub fn popover(ui: &mut Ui, id: Id, anchor: Rect, add: impl FnOnce(&mut Ui)) -> 
 /// A drag sends `StartDrag`; a double click toggles maximisation. The first 76 points are left
 /// empty so the traffic lights keep their own input. On Windows and Linux the strip is zero tall.
 pub fn title_strip(ui: &mut Ui) -> Response {
-    if cfg!(not(target_os = "macos")) {
+    let height = crate::space::title_strip();
+    if height == 0.0 {
         return ui.allocate_response(Vec2::ZERO, Sense::hover());
     }
-    let size = Vec2::new(ui.available_width(), 28.0);
+    let size = Vec2::new(ui.available_width(), height);
     let response = ui.allocate_response(size, Sense::click_and_drag());
     let pointer = ui.input(|input| input.pointer.interact_pos());
     let clear = pointer.is_some_and(|pos| pos.x >= ui.min_rect().min.x + 76.0);

@@ -115,12 +115,12 @@ fn put(
 /// to what its contents allocate, so the frame comes from the viewport, not the area's last size.
 fn frame_rect(ui: &Ui) -> Rect {
     let full = ui.ctx().viewport_rect();
-    let height = (full.height() - space::TITLE_STRIP).max(0.0);
+    let height = (full.height() - space::title_strip()).max(0.0);
     let width = height * 411.0 / 914.0;
     Rect::from_center_size(
         pos2(
             full.center().x,
-            full.min.y + space::TITLE_STRIP + height * 0.5,
+            full.min.y + space::title_strip() + height * 0.5,
         ),
         vec2(width, height),
     )
@@ -164,7 +164,7 @@ pub fn show_story(
     // Keep the overlay area at window height; the cards are placed by rect and do not grow it.
     ui.allocate_space(Vec2::new(
         0.0,
-        (ui.ctx().viewport_rect().height() - space::TITLE_STRIP).max(0.0),
+        (ui.ctx().viewport_rect().height() - space::title_strip()).max(0.0),
     ));
     let Some(page) = model.current() else {
         return intents;

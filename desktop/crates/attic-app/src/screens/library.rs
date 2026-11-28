@@ -975,7 +975,7 @@ mod tests {
                 .map(|item| item.title.clone())
                 .unwrap_or_default();
             show(ui, &page, &NoCovers, &mut view, |detail| {
-                detail.add_space(space::TITLE_STRIP + shapes::SMALL);
+                detail.add_space(space::title_strip() + shapes::SMALL);
                 detail.horizontal(|ui| {
                     ui.add_space(space::PAGE_MARGIN);
                     attic_kit::text(

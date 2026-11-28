@@ -96,7 +96,7 @@ pub fn show(
     column.spacing_mut().item_spacing = Vec2::ZERO;
 
     if state.layout == QueueLayout::FullWindow {
-        column.add_space(attic_kit::space::TITLE_STRIP);
+        column.add_space(attic_kit::space::title_strip());
         bar(&mut column, model, &mut intents);
     }
 

@@ -338,7 +338,7 @@ pub fn dialog(
             .unwrap_or(false)
     });
     let outside = click
-        .is_some_and(|at| at.y >= window.min.y + crate::space::TITLE_STRIP && !rect.contains(at));
+        .is_some_and(|at| at.y >= window.min.y + crate::space::title_strip() && !rect.contains(at));
     let mut dismissed = escape || outside;
     let mut confirmed = enter && !multiline && !dismissed;
 
