@@ -605,7 +605,7 @@ mod tests {
             harness
                 .state()
                 .intents
-                .contains(&QueueIntent::Move { from: 2, to: 3 }),
+                .contains(&QueueIntent::Move { from: 1, to: 3 }),
             "intents: {:?}",
             harness.state().intents
         );

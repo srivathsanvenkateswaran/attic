@@ -718,6 +718,10 @@ pub fn group_items<T>(
     }
 }
 
+fn reordering_flag_id() -> Id {
+    Id::NULL.with("attic_kit::reordering_rows")
+}
+
 /// A reorderable list for the queue and a playlist's reorder mode.
 ///
 /// Drag starts after egui's 4 point threshold, from the row or its handle. The row being dragged
@@ -746,11 +750,21 @@ pub fn reorderable_items<T>(
     let order = state.active.then_some(&lift_order[..]);
 
     let rows = virtual_rows(ui, id, items, row_height, order, |ui, index, item, rect| {
-        let response = ui.allocate_rect(rect, Sense::click_and_drag());
+        // Interact over the row's rect without advancing the cursor: the cell below must be
+        // painted from this row's top, not from the hit box's bottom.
+        let hit_id = ui.next_auto_id();
+        ui.skip_ahead_auto_ids(1);
+        let response = ui.interact(rect, hit_id, Sense::click_and_drag());
         let lifted = state.active && index == state.from;
+        let ctx = ui.ctx().clone();
+        ctx.data_mut(|data| data.insert_temp(reordering_flag_id(), true));
         liftable_cell(ui, index, items.len(), lifted, |ui| {
             cell(ui, index, item, lifted);
         });
+        ctx.data_mut(|data| data.remove_temp::<bool>(reordering_flag_id()));
+        if response.dragged() {
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        }
         if response.drag_started() {
             state = State {
                 active: true,
@@ -1194,6 +1208,17 @@ pub fn row_more_button(ui: &mut Ui, title: &str) -> Response {
 /// handle may also be used on its own with `Sense::drag()` through [`Response::dragged`].
 pub fn row_drag_handle(ui: &mut Ui, title: &str) -> Response {
     let description = format!("Drag {title} to reorder");
+    // Inside a reorderable list the row's own hit area owns the drag, so the handle must not
+    // claim the pointer for itself. Outside one, the handle is draggable on its own.
+    let in_reorder = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(reordering_flag_id()))
+        .unwrap_or(false);
+    let sense = if in_reorder {
+        Sense::hover()
+    } else {
+        Sense::drag()
+    };
     let response = standard_icon(
         ui,
         Symbol::DragHandle,
@@ -1202,8 +1227,11 @@ pub fn row_drag_handle(ui: &mut Ui, title: &str) -> Response {
         scheme(ui).on_surface_variant,
         &description,
         None,
-        Sense::drag(),
+        sense,
     );
+    if in_reorder && response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grab);
+    }
     if response.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
     }
@@ -2029,6 +2057,101 @@ mod tests {
             assert_eq!(result.from, None);
             assert_eq!(result.to, None);
         });
+    }
+
+    #[test]
+    fn dragging_by_a_painted_handle_reports_the_row_under_it() {
+        let ctx = Context::default();
+        install(&ctx);
+        set_app_scheme(&ctx, &Scheme::app(false));
+        let id = Id::NULL.with("drag_painted_handle");
+        let titles = ["One", "Two", "Three", "Four"];
+        let pitch = SONG_ROW_HEIGHT + shapes::GROUP_GAP;
+        let max_rect = Rect::from_min_size(Pos2::ZERO, vec2(600.0, 900.0));
+        let mut handles = Vec::new();
+        let mut moved = None;
+        let frame =
+            |input: egui::RawInput, handles: &mut Vec<Rect>, moved: &mut Option<(usize, usize)>| {
+                let output = ctx.run_ui(input, |ui| {
+                    ui.scope_builder(UiBuilder::new().max_rect(max_rect), |ui| {
+                        handles.clear();
+                        let drag = reorderable_items(
+                            ui,
+                            id,
+                            &titles,
+                            SONG_ROW_HEIGHT,
+                            |ui, index, title, lifted| {
+                                let mut handle = Rect::NOTHING;
+                                song_row(
+                                    ui,
+                                    title,
+                                    "Mira Okafor",
+                                    RowLead::Number(index as u32 + 1),
+                                    SongRowOpts {
+                                        lifted,
+                                        ..Default::default()
+                                    },
+                                    |ui| {
+                                        handle = row_drag_handle(ui, title).rect;
+                                    },
+                                );
+                                handles.push(handle);
+                            },
+                        );
+                        if drag.moved {
+                            *moved = Some((drag.from.unwrap(), drag.to.unwrap()));
+                        }
+                    });
+                });
+                output.drop_without_applying_deltas();
+            };
+
+        frame(egui::RawInput::default(), &mut handles, &mut moved);
+        assert_eq!(handles.len(), titles.len());
+        let from = handles[2].center();
+        let to = pos2(from.x, from.y + pitch);
+        let button = |pos: Pos2, pressed: bool, time: f64| egui::RawInput {
+            time: Some(time),
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        frame(
+            egui::RawInput {
+                time: Some(0.01),
+                events: vec![egui::Event::PointerMoved(from)],
+                ..Default::default()
+            },
+            &mut handles,
+            &mut moved,
+        );
+        frame(button(from, true, 0.02), &mut handles, &mut moved);
+        frame(
+            egui::RawInput {
+                time: Some(0.025),
+                ..Default::default()
+            },
+            &mut handles,
+            &mut moved,
+        );
+        frame(
+            egui::RawInput {
+                time: Some(0.03),
+                events: vec![egui::Event::PointerMoved(to)],
+                ..Default::default()
+            },
+            &mut handles,
+            &mut moved,
+        );
+        frame(button(to, false, 0.04), &mut handles, &mut moved);
+        assert_eq!(moved, Some((2, 3)), "hit boxes should match painted rows");
     }
 
     #[test]
