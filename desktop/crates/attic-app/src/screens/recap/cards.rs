@@ -19,7 +19,6 @@ use crate::services::library::CoverKey;
 /// The width the card is designed on. Its height is `CARD_H`.
 const CARD_W: f32 = 360.0;
 const CARD_H: f32 = 640.0;
-const GOLDEN_RATIO: f32 = CARD_H / CARD_W;
 
 /// The fixed seed a card takes when its cover has no art (DESIGN.md, Recap cards).
 fn fallback_seed() -> Color32 {
@@ -1736,13 +1735,17 @@ pub fn card_seed(card: &RecapCardData, covers: &dyn Covers) -> Color32 {
         .unwrap_or_else(fallback_seed)
 }
 
-/// A closure the shell can run in an offscreen egui pass to write a share image. The rect takes
-/// the ui's width and the card's 9:16 height, with square corners and the Minutes figure at its
-/// total, so the drawing is deterministic and independent of the story's timer.
-pub fn card_painter<'a>(card: &'a RecapCardData, covers: &'a dyn Covers) -> impl Fn(&mut Ui) + 'a {
+/// A closure the shell can run in an offscreen egui pass to write a share image. It paints the
+/// given rect with square corners and the Minutes figure at its total, so the drawing is
+/// deterministic and independent of the story's timer. The caller also widens the clip rect: the
+/// offscreen harness wraps the UI in a margin, which would otherwise cut the card's edges off.
+pub fn card_painter<'a>(
+    card: &'a RecapCardData,
+    covers: &'a dyn Covers,
+    rect: Rect,
+) -> impl Fn(&mut Ui) + 'a {
     move |ui| {
-        let width = ui.available_width().max(0.0);
-        let rect = Rect::from_min_size(ui.min_rect().min, vec2(width, width * GOLDEN_RATIO));
+        ui.set_clip_rect(rect);
         draw_card(ui, card, covers, rect, CornerRadii::same(0.0), None);
     }
 }
