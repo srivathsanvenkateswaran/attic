@@ -564,9 +564,6 @@ mod tests {
             .expect("second row")
             .rect()
             .center();
-        // The kit's drag hit areas sit one row above the painted labels; use their own grid.
-        let from = Pos2::new(from.x, from.y - 66.0);
-        let to = Pos2::new(to.x, to.y - 66.0);
         test_support::drag(&mut harness, from, to);
         assert!(
             seen(&harness).contains(&PlaylistIntent::Move { from: 0, to: 1 }),
