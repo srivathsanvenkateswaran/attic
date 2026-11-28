@@ -1,0 +1,237 @@
+//! Launch arguments for running the app without touching it, for checks and screenshots. They are
+//! harmless in release builds.
+//!
+//! - `--attic-folder PATH` add a music folder without opening the native picker. Repeatable.
+//! - `--attic-play N` play song N of the library once the first scan finishes.
+//! - `--attic-screen NAME` open `home`, `search`, `library`, `album:KEY`, `artist:KEY`,
+//!   `playlist:ID`, `folder:KEY`, `genre:KEY`, `mood:KEY`, `liked`, `settings`, `equaliser`,
+//!   `recap`, `nowplaying`, `queue` or `lyrics`.
+//! - `--attic-theme light|dark|system` override the stored theme for this run.
+//! - `--attic-size WxH` open the window at this size, clamped to the minimum.
+//! - `--attic-screenshot PATH` save one PNG of the loaded app to PATH, then close the window.
+//! - `--attic-wait MS` hold the screenshot back by MS milliseconds, on top of the settle time.
+
+use std::path::PathBuf;
+
+use attic_store::settings::{ThemeMode, WindowSize};
+
+use crate::route::{Overlay, Route, Tab};
+
+/// Where `--attic-screen` should leave the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaunchScreen {
+    Tab(Tab),
+    Route(Route),
+    Overlay(Overlay),
+}
+
+/// Parsed launch arguments. Unknown arguments are ignored.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DebugLaunch {
+    pub folders: Vec<PathBuf>,
+    pub play: Option<usize>,
+    pub screen: Option<LaunchScreen>,
+    pub theme: Option<ThemeMode>,
+    pub size: Option<WindowSize>,
+    pub screenshot: Option<PathBuf>,
+    pub wait_ms: u64,
+}
+
+impl DebugLaunch {
+    pub fn parse(args: &[String]) -> Self {
+        let mut launch = Self::default();
+        let mut index = 0;
+        while index < args.len() {
+            let arg = args[index].as_str();
+            let (name, inline) = match arg.split_once('=') {
+                Some((name, value)) => (name, Some(value.to_owned())),
+                None => (arg, None),
+            };
+            let value = |index: &mut usize| -> Option<String> {
+                if let Some(inline) = inline.clone() {
+                    return Some(inline);
+                }
+                let next = args.get(*index + 1)?.clone();
+                *index += 1;
+                Some(next)
+            };
+            match name {
+                "--attic-folder" => {
+                    if let Some(path) = value(&mut index) {
+                        launch.folders.push(PathBuf::from(path));
+                    }
+                }
+                "--attic-play" => {
+                    if let Some(number) = value(&mut index) {
+                        launch.play = number.parse().ok();
+                    }
+                }
+                "--attic-screen" => {
+                    if let Some(name) = value(&mut index) {
+                        launch.screen = screen(&name);
+                    }
+                }
+                "--attic-theme" => {
+                    if let Some(name) = value(&mut index) {
+                        launch.theme = match name.to_ascii_lowercase().as_str() {
+                            "light" => Some(ThemeMode::Light),
+                            "dark" => Some(ThemeMode::Dark),
+                            "system" => Some(ThemeMode::System),
+                            _ => None,
+                        };
+                    }
+                }
+                "--attic-size" => {
+                    if let Some(text) = value(&mut index) {
+                        launch.size = size(&text);
+                    }
+                }
+                "--attic-screenshot" => {
+                    if let Some(path) = value(&mut index) {
+                        launch.screenshot = Some(PathBuf::from(path));
+                    }
+                }
+                "--attic-wait" => {
+                    if let Some(text) = value(&mut index) {
+                        launch.wait_ms = text.parse().unwrap_or(0);
+                    }
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        launch
+    }
+}
+
+/// Parses one screen name. A key after `:` is kept as given; a bad playlist id is ignored.
+pub fn screen(name: &str) -> Option<LaunchScreen> {
+    let (name, key) = name.split_once(':').unwrap_or((name, ""));
+    let tab = match name {
+        "home" => Some(Tab::Home),
+        "search" => Some(Tab::Search),
+        "library" => Some(Tab::Library),
+        _ => None,
+    };
+    if let Some(tab) = tab {
+        return Some(LaunchScreen::Tab(tab));
+    }
+    let route = match name {
+        "album" => Some(Route::Album(key.to_owned())),
+        "artist" => Some(Route::Artist(key.to_owned())),
+        "folder" => Some(Route::Folder(key.to_owned())),
+        "genre" => Some(Route::Genre(key.to_owned())),
+        "mood" => Some(Route::Mood(key.to_owned())),
+        "playlist" => key.parse::<i64>().ok().map(Route::Playlist),
+        "liked" => Some(Route::Liked),
+        "settings" => Some(Route::Settings),
+        "equaliser" => Some(Route::Equaliser),
+        "recap" => Some(Route::Wrapped),
+        "licences" => Some(Route::Licences),
+        "interests" => Some(Route::Interests),
+        _ => None,
+    };
+    if let Some(route) = route {
+        return Some(LaunchScreen::Route(route));
+    }
+    match name {
+        "nowplaying" => Some(LaunchScreen::Overlay(Overlay::NowPlaying)),
+        "queue" => Some(LaunchScreen::Overlay(Overlay::Queue)),
+        "lyrics" => Some(LaunchScreen::Overlay(Overlay::Lyrics)),
+        _ => None,
+    }
+}
+
+/// Parses `WxH` with a lower or upper case x.
+fn size(text: &str) -> Option<WindowSize> {
+    let (width, height) = text.split_once(['x', 'X'])?;
+    let width = width.parse().ok()?;
+    let height = height.parse().ok()?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some(WindowSize { width, height })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn parses_all_launch_arguments() {
+        let launch = DebugLaunch::parse(&args(&[
+            "--attic-folder",
+            "/tmp/music",
+            "--attic-folder=/tmp/other",
+            "--attic-play",
+            "7",
+            "--attic-screen",
+            "album:KEY",
+            "--attic-theme",
+            "light",
+            "--attic-size",
+            "1600x1000",
+            "--attic-screenshot",
+            "/tmp/shot.png",
+            "--attic-wait",
+            "900",
+            "--unknown",
+        ]));
+        assert_eq!(
+            launch.folders,
+            vec![PathBuf::from("/tmp/music"), PathBuf::from("/tmp/other")]
+        );
+        assert_eq!(launch.play, Some(7));
+        assert_eq!(
+            launch.screen,
+            Some(LaunchScreen::Route(Route::Album("KEY".into())))
+        );
+        assert_eq!(launch.theme, Some(ThemeMode::Light));
+        assert_eq!(
+            launch.size,
+            Some(WindowSize {
+                width: 1600,
+                height: 1000
+            })
+        );
+        assert_eq!(launch.screenshot, Some(PathBuf::from("/tmp/shot.png")));
+        assert_eq!(launch.wait_ms, 900);
+    }
+
+    #[test]
+    fn bad_values_are_ignored_without_a_panic() {
+        let launch = DebugLaunch::parse(&args(&[
+            "--attic-play",
+            "many",
+            "--attic-size",
+            "0x800",
+            "--attic-screen",
+            "playlist:nope",
+            "--attic-theme",
+            "orange",
+        ]));
+        assert_eq!(launch.play, None);
+        assert_eq!(launch.size, None);
+        assert_eq!(launch.screen, None);
+        assert_eq!(launch.theme, None);
+    }
+
+    #[test]
+    fn screen_names_map_to_routes_tabs_and_overlays() {
+        assert_eq!(screen("library"), Some(LaunchScreen::Tab(Tab::Library)));
+        assert_eq!(
+            screen("playlist:12"),
+            Some(LaunchScreen::Route(Route::Playlist(12)))
+        );
+        assert_eq!(screen("recap"), Some(LaunchScreen::Route(Route::Wrapped)));
+        assert_eq!(
+            screen("nowplaying"),
+            Some(LaunchScreen::Overlay(Overlay::NowPlaying))
+        );
+        assert_eq!(screen("elsewhere"), None);
+    }
+}
