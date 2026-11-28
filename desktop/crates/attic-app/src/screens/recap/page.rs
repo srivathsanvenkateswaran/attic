@@ -343,17 +343,17 @@ fn loaded(
     inset_block(ui, width, |ui| when(ui, model, width));
     if let Some(footnote) = &data.footnote {
         ui.add_space(20.0);
+        let side = 2.0 * space::COMPONENT_MARGIN;
         let rect = ui
-            .allocate_exact_size(vec2(width - 64.0, 20.0), Sense::hover())
+            .allocate_exact_size(vec2(width - 2.0 * side, 20.0), Sense::hover())
             .0;
-        put(
+        put_centered(
             ui,
-            rect,
+            Rect::from_min_size(rect.min + vec2(side, 0.0), rect.size()),
             TextStyle::BodySmall,
             footnote,
             scheme(ui).on_surface_variant,
             2,
-            false,
         );
         ui.add_space(12.0);
     }
@@ -703,46 +703,46 @@ fn cards(
     let total = model.cards.len() as f32 * (thumb_w + 8.0) + 32.0;
     let id = ui.scope_id().with("attic_recap_thumbs");
     inset_block(ui, width, |ui| {
-    horizontal_scroll_area(
-        ui,
-        id,
-        vec2(row_w, thumb_h + 8.0),
-        HorizontalScrollOpts {
-            content_width: total.max(row_w),
-            key_step: thumb_w + 8.0,
-        },
-        |ui| {
-            ui.add_space(16.0);
-            for (index, &card) in model.cards.iter().enumerate() {
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(thumb_w, thumb_h), Sense::click());
-                response.widget_info(|| {
-                    WidgetInfo::labeled(
-                        Role::Button,
-                        true,
-                        format!("{} {}", model.share_a_card_label, index + 1),
-                    )
-                });
-                let card_data = build_card(card, data);
-                // `draw_card` clips the ui it is given; keep that clipping in a child so the
-                // other thumbnails keep the scroller's own clip rect.
-                let mut card_ui = ui.new_child(UiBuilder::new().max_rect(rect));
-                card_ui.spacing_mut().item_spacing = Vec2::ZERO;
-                draw_card(
-                    &mut card_ui,
-                    &card_data,
-                    covers,
-                    rect,
-                    CornerRadii::same(28.0 * thumb_w / 360.0),
-                    None,
-                );
-                if response.clicked() {
-                    intents.push(RecapIntent::OpenStory(index));
+        horizontal_scroll_area(
+            ui,
+            id,
+            vec2(row_w, thumb_h + 8.0),
+            HorizontalScrollOpts {
+                content_width: total.max(row_w),
+                key_step: thumb_w + 8.0,
+            },
+            |ui| {
+                ui.add_space(16.0);
+                for (index, &card) in model.cards.iter().enumerate() {
+                    let (rect, response) =
+                        ui.allocate_exact_size(vec2(thumb_w, thumb_h), Sense::click());
+                    response.widget_info(|| {
+                        WidgetInfo::labeled(
+                            Role::Button,
+                            true,
+                            format!("{} {}", model.share_a_card_label, index + 1),
+                        )
+                    });
+                    let card_data = build_card(card, data);
+                    // `draw_card` clips the ui it is given; keep that clipping in a child so the
+                    // other thumbnails keep the scroller's own clip rect.
+                    let mut card_ui = ui.new_child(UiBuilder::new().max_rect(rect));
+                    card_ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    draw_card(
+                        &mut card_ui,
+                        &card_data,
+                        covers,
+                        rect,
+                        CornerRadii::same(28.0 * thumb_w / 360.0),
+                        None,
+                    );
+                    if response.clicked() {
+                        intents.push(RecapIntent::OpenStory(index));
+                    }
+                    ui.add_space(8.0);
                 }
-                ui.add_space(8.0);
-            }
-        },
-    );
+            },
+        );
     });
     ui.add_space(8.0);
 }
