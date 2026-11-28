@@ -189,7 +189,10 @@ pub fn show(
                 UiBuilder::new()
                     .scope_id(root_id().with("player_bar"))
                     .max_rect(bar),
-                |ui| draw_player_bar(ui, model, covers, &mut intents),
+                |ui| {
+                    ui.set_clip_rect(bar);
+                    draw_player_bar(ui, bar, model, covers, &mut intents);
+                },
             );
         }
 
@@ -522,6 +525,7 @@ fn draw_analysis_popover(ui: &mut Ui, model: &ShellModel, id: &Id, intents: &mut
 
 fn draw_player_bar(
     ui: &mut Ui,
+    bar_rect: Rect,
     model: &ShellModel,
     covers: &dyn Covers,
     intents: &mut Vec<ShellIntent>,
@@ -564,7 +568,7 @@ fn draw_player_bar(
             volume: model.volume.level,
             muted: model.volume.muted,
         };
-        attic_kit::player_bar(ui, ui.available_width(), track, &labels)
+        attic_kit::player_bar(ui, bar_rect.width(), track, &labels)
     };
     let response = match key.as_ref().and_then(|key| covers.seed(key)) {
         Some(seed) => attic_kit::from_art(ui, seed, make_bar),

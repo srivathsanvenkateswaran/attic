@@ -936,12 +936,13 @@ pub fn wavy_linear_progress(
     running: bool,
     seek: Option<SeekSpec<'_>>,
 ) -> Option<SeekResponse> {
-    let height = if seek.is_some() { 24.0 } else { 10.0 };
     let rect = ui
-        .allocate_response(vec2(ui.available_width(), height), Sense::hover())
+        .allocate_response(vec2(ui.available_width(), 10.0), Sense::hover())
         .rect;
-    let line = if seek.is_some() {
-        Rect::from_min_size(rect.min + vec2(0.0, 7.0), vec2(rect.width(), 10.0))
+    let line = rect;
+    // The seek hit area grows to 24 tall around the line, not below it.
+    let hit = if seek.is_some() {
+        rect.expand2(vec2(0.0, 7.0))
     } else {
         rect
     };
@@ -952,7 +953,7 @@ pub fn wavy_linear_progress(
     let mut result = None;
     if let Some(spec) = seek {
         let (response, seek_result) =
-            seek_interaction(ui, id, rect, p, spec.duration_ms, spec.label);
+            seek_interaction(ui, id, hit, p, spec.duration_ms, spec.label);
         let shown = seek_result.scrub.unwrap_or(p);
         result = Some(seek_result);
         let scrubbing = seek_result.scrub.is_some();
@@ -1003,18 +1004,18 @@ pub fn wavy_linear_progress(
         state_layer(
             ui,
             &response,
-            LayerShape::Rect(rect, CornerRadii::same(shapes::EXTRA_SMALL)),
+            LayerShape::Rect(hit, CornerRadii::same(shapes::EXTRA_SMALL)),
             colors.on_surface_variant,
         );
         focus_ring_if_focused(
             ui,
             &response,
-            rect,
+            hit,
             CornerRadii::same(shapes::EXTRA_SMALL),
             false,
         );
         if response.hovered() || scrubbing {
-            seek_tooltip(ui, id, rect, shown, spec.duration_ms);
+            seek_tooltip(ui, id, hit, shown, spec.duration_ms);
         }
     } else {
         let amplitude = wave_amplitude(ui, id.with("wave"), running);
@@ -2143,6 +2144,45 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_seek_hit_area_stays_centred_on_the_progress_line() {
+        let ctx = egui::Context::default();
+        set_app_scheme(&ctx, &Scheme::app(false));
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0));
+        let line = Rect::from_min_size(pos2(100.0, 100.0), vec2(200.0, 10.0));
+        let spec = SeekSpec {
+            duration_ms: 200_000,
+            label: "Seek",
+        };
+        let draw = |ui: &mut Ui| {
+            ui.scope_builder(UiBuilder::new().max_rect(line), |ui| {
+                wavy_linear_progress(ui, 0.5, false, Some(spec))
+            })
+            .inner
+        };
+        // Nine points above the line is outside its ten-point visual but inside the 24-point hit area.
+        let at = pos2(200.0, 96.0);
+        frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![egui::Event::PointerMoved(at)],
+                ..Default::default()
+            },
+            |ui| {
+                let _ = draw(ui);
+            },
+        );
+        frame(&ctx, click_input(at, screen), |ui| {
+            assert_eq!(draw(ui).and_then(|response| response.scrub), Some(0.5));
+        });
+        let mut sought = None;
+        frame(&ctx, release_input(at, screen), |ui| {
+            sought = draw(ui).and_then(|response| response.seek);
+        });
+        assert_eq!(sought, Some(0.5));
     }
 
     #[test]
