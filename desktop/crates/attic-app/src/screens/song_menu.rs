@@ -3,10 +3,10 @@
 use attic_core::strings;
 use attic_kit::{
     Elevation, LayerShape, MenuAnchor, Symbol, TextStyle, close_menu, elevation_shadows,
-    is_menu_open, menu_position, open_context_menu, open_menu, scheme, state_layer, symbol_job,
-    text_job, text_width,
+    is_menu_open, menu_position, open_context_menu, open_menu, paint_text, scheme, state_layer,
+    symbol_job, text_job, text_width,
 };
-use egui::{Area, Order, Painter, Pos2, Rect, Sense, Ui, Vec2};
+use egui::{Align2, Area, Order, Painter, Pos2, Rect, Role, Sense, Ui, Vec2};
 
 use crate::model::sheets::TrackMenuModel;
 use crate::screens::Covers;
@@ -143,9 +143,10 @@ fn paint_row(ui: &mut Ui, rect: Rect, id: egui::Id, row: &Row<'_>, highlighted: 
         colors.on_surface,
     );
     let mut x = rect.min.x + 12.0;
-    ui.put(
+    paint_text(
+        ui,
         Rect::from_center_size(Pos2::new(x + 12.0, rect.center().y), Vec2::splat(24.0)),
-        egui::Label::new(symbol_job(
+        symbol_job(
             row.symbol,
             24.0,
             row.active,
@@ -154,44 +155,49 @@ fn paint_row(ui: &mut Ui, rect: Rect, id: egui::Id, row: &Row<'_>, highlighted: 
             } else {
                 colors.on_surface_variant
             },
-        ))
-        .selectable(false),
+        ),
+        Align2::CENTER_CENTER,
+        None,
     );
     x += 24.0 + 12.0;
     let value_width = row
         .value
         .map_or(0.0, |text| text_width(ui, TextStyle::LabelMedium, text));
     let label_width = (rect.width() - (x - rect.min.x) - 24.0 - value_width).max(0.0);
-    ui.put(
+    paint_text(
+        ui,
         Rect::from_min_size(
             Pos2::new(x, rect.center().y - 10.0),
             Vec2::new(label_width, 20.0),
         ),
-        egui::Label::new(text_job(
+        text_job(
             TextStyle::LabelLarge,
             row.label,
             colors.on_surface,
             label_width,
             1,
             egui::Align::LEFT,
-        ))
-        .selectable(false),
+        ),
+        Align2::LEFT_CENTER,
+        Some((&response, Role::Button)),
     );
     if let Some(value) = row.value {
-        ui.put(
+        paint_text(
+            ui,
             Rect::from_min_size(
                 Pos2::new(rect.max.x - 12.0 - value_width, rect.center().y - 10.0),
                 Vec2::new(value_width, 20.0),
             ),
-            egui::Label::new(text_job(
+            text_job(
                 TextStyle::LabelMedium,
                 value,
                 colors.on_surface_variant,
                 value_width,
                 1,
                 egui::Align::LEFT,
-            ))
-            .selectable(false),
+            ),
+            Align2::LEFT_CENTER,
+            None,
         );
     }
     response.clicked()

@@ -1,7 +1,7 @@
 //! The missing-collection state, shared by all six pages.
 
-use attic_kit::{AppBarSurface, ButtonOpts, ButtonSize, ButtonVariant};
-use egui::{Align, Ui};
+use attic_kit::{AppBarSurface, ButtonOpts, ButtonSize, ButtonVariant, paint_text};
+use egui::{Align, Align2, Ui};
 
 use crate::model::collections::{GoneKind, GoneState};
 
@@ -50,15 +50,12 @@ pub(crate) fn gone_with(
             egui::CornerRadius::same(16),
             colors.surface_container_highest,
         );
-        ui.put(
+        paint_text(
+            ui,
             egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(48.0)),
-            egui::Label::new(attic_kit::symbol_job(
-                glyph,
-                48.0,
-                false,
-                colors.on_surface_variant,
-            ))
-            .selectable(false),
+            attic_kit::symbol_job(glyph, 48.0, false, colors.on_surface_variant),
+            Align2::CENTER_CENTER,
+            None,
         );
         ui.add_space(24.0);
         attic_kit::text_aligned(

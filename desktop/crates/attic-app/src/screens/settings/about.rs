@@ -1,10 +1,10 @@
 //! The contents of the About viewport. The shell draws the title strip and the viewport itself;
 //! this function paints the 360 × 420 page and reports which link was activated.
 
-use egui::{Align, Color32, Rect, Sense, Ui, Vec2, vec2};
+use egui::{Align, Align2, Color32, Rect, Role, Sense, Ui, Vec2, vec2};
 
 use attic_core::strings;
-use attic_kit::TextStyle;
+use attic_kit::{TextStyle, paint_text};
 
 use crate::model::settings::about::{AboutLink, AboutModel};
 use crate::screens::Covers;
@@ -102,7 +102,7 @@ fn centered_text(
     ui.horizontal(|ui| {
         ui.add_space(inset);
         let (rect, _) = ui.allocate_exact_size(vec2(wrap, height), Sense::hover());
-        ui.put(rect, egui::Label::new(job).selectable(false));
+        paint_text(ui, rect, job, Align2::CENTER_CENTER, None);
     });
 }
 
@@ -124,9 +124,12 @@ fn link_click(ui: &mut Ui, link: &AboutLink) -> bool {
             section.format.underline = egui::Stroke::new(1.0, colors.primary);
         }
     }
-    ui.put(
+    paint_text(
+        ui,
         Rect::from_center_size(rect.center(), vec2(width, 20.0)),
-        egui::Label::new(job).selectable(false),
+        job,
+        Align2::LEFT_CENTER,
+        Some((&response, Role::Link)),
     );
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)

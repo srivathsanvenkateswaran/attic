@@ -7,10 +7,11 @@ use attic_kit::{
     MenuAnchor, PlayLabels, PlaySize, SeekBar, SegOpts, TextStyle, ToggleOpts, TransportLabels,
     VolumeLabels, animate_alpha, animate_spatial, button, command_shortcut, from_art,
     heart_button_with_description, icon_button, info_card, key_value, lyric_line,
-    narrowing_text_default, play_button_with_labels, secondary_text, seek_bar, shortcut,
-    state_layer, text_colored, text_max_lines, text_width, toggle_button, tooltip, volume_button,
+    narrowing_text_default, paint_text, play_button_with_labels, secondary_text, seek_bar,
+    shortcut, state_layer, text_colored, text_max_lines, text_width, toggle_button, tooltip,
+    volume_button,
 };
-use egui::{Align, Color32, Label, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Align, Align2, Color32, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use crate::{
     model::{
@@ -496,9 +497,12 @@ fn symbol_glyph(ui: &mut Ui, symbol: attic_kit::Symbol, size: f32, filled: bool)
         pos2(area.min.x + size * 0.5, area.center().y),
         vec2(size, size),
     );
-    ui.put(
+    paint_text(
+        ui,
         rect,
-        Label::new(attic_kit::symbol_job(symbol, size, filled, colors.primary)).selectable(false),
+        attic_kit::symbol_job(symbol, size, filled, colors.primary),
+        Align2::CENTER_CENTER,
+        None,
     );
 }
 
@@ -563,15 +567,17 @@ fn paint_cover(ui: &mut Ui, covers: &dyn Covers, key: &CoverKey, rect: Rect, cor
     let outline = attic_kit::shapes::rounded_rect_outline(rect, CornerRadii::same(corner));
     attic_kit::shapes::paint_filled(ui.painter(), &outline, colors.surface_container_highest);
     let note = rect.width() * 0.46;
-    ui.put(
+    paint_text(
+        ui,
         Rect::from_center_size(rect.center(), vec2(note, note)),
-        Label::new(attic_kit::symbol_job(
+        attic_kit::symbol_job(
             attic_kit::Symbol::MusicNote,
             note,
             false,
             colors.on_surface_variant,
-        ))
-        .selectable(false),
+        ),
+        Align2::CENTER_CENTER,
+        None,
     );
     if let Some(texture) = covers.texture(key, rect.width()) {
         attic_kit::shapes::paint_texture(
@@ -601,15 +607,17 @@ fn paint_slice(
     let glyph = Rect::from_center_size(full.center(), vec2(note, note));
     ui.scope_builder(UiBuilder::new().max_rect(slice), |ui| {
         ui.set_clip_rect(slice);
-        ui.put(
+        paint_text(
+            ui,
             glyph,
-            Label::new(attic_kit::symbol_job(
+            attic_kit::symbol_job(
                 attic_kit::Symbol::MusicNote,
                 note,
                 false,
                 colors.on_surface_variant,
-            ))
-            .selectable(false),
+            ),
+            Align2::CENTER_CENTER,
+            None,
         );
     });
     if let Some(texture) = covers.texture(key, full.width()) {
