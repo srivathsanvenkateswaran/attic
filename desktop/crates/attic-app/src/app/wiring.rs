@@ -68,7 +68,9 @@ pub fn pump(app: &mut AtticApp) {
                     app.actions.push(AppAction::OpenUrl(uri));
                 }
             }
-            PlayerEvent::Error(message) => app.router.snackbar(message),
+            PlayerEvent::Error(message) | PlayerEvent::Notice(message) => {
+                app.router.snackbar(message)
+            }
             _ => ctx.request_repaint(),
         }
     }

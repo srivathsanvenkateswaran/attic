@@ -282,15 +282,13 @@ pub enum PlayerCommand {
     /// Lays a collection out with radio's picks one in three.
     StartSmartShuffle {
         base_keys: Vec<String>,
-        pick_keys: Vec<String>,
         context_name: String,
         keep_current: bool,
     },
     StopSmartShuffle,
-    /// Opens a radio session and plays its first songs.
+    /// Opens a radio session and plays the song the feed chose. Radio fills the rest.
     StartRadio {
         seed: RadioSeed,
-        first_keys: Vec<String>,
     },
     StopRadio,
     SetSleepTimer(SleepChoice),
@@ -1196,7 +1194,6 @@ impl PlayerCore {
             }
             PlayerCommand::StartSmartShuffle {
                 base_keys,
-                pick_keys,
                 context_name,
                 keep_current,
             } => {
@@ -1204,11 +1201,36 @@ impl PlayerCore {
                     .into_iter()
                     .filter(|key| self.resolve(key).is_some())
                     .collect();
-                let picks: Vec<String> = pick_keys
+                if base.is_empty() {
+                    return;
+                }
+                // The feed blocks on the radio worker, so picks are asked for here, not in a frame.
+                let count = attic_core::smart_shuffle::pick_count(base.len());
+                let picks: Vec<String> = self
+                    .sources
+                    .radio
+                    .as_ref()
+                    .map(|feed| feed.smart_picks(base.clone(), count))
+                    .unwrap_or_default()
                     .into_iter()
                     .filter(|key| self.resolve(key).is_some())
                     .collect();
-                if base.is_empty() {
+                if picks.is_empty() {
+                    // Android says so and shuffles the collection without radio's picks.
+                    self.set_context(Some(context_name));
+                    self.queue.set_radio_seed(None);
+                    if keep_current {
+                        if self.queue.set_shuffle(true, &mut self.rng()).is_some() {
+                            self.load_current(port, 0, true);
+                        }
+                    } else {
+                        self.queue.order_new(base, 0, true, &mut self.rng());
+                        self.load_current(port, 0, true);
+                    }
+                    self.after_queue_change(port);
+                    self.emit(PlayerEvent::Notice(
+                        attic_core::strings::MESSAGE_SMART_SHUFFLE_NOTHING.to_owned(),
+                    ));
                     return;
                 }
                 let ordered = self

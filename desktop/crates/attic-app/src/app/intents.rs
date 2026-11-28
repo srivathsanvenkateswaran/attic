@@ -610,13 +610,15 @@ fn playlist(app: &mut AtticApp, events: Vec<crate::screens::collections::Playlis
                 if app.services.player.state().smart_shuffle_on {
                     act(app, AppAction::StopSmartShuffle);
                 } else {
+                    let keys = keys_of(&model.songs);
+                    let context = model.header.title.clone();
+                    let keep_current = smart_shuffle_keep_current(app, &keys, &context);
                     act(
                         app,
                         AppAction::SmartShuffle {
-                            base_keys: keys_of(&model.songs),
-                            pick_keys: app.services.player.state().smart_picks.clone(),
-                            context_name: model.header.title.clone(),
-                            keep_current: false,
+                            base_keys: keys,
+                            context_name: context,
+                            keep_current,
                         },
                     );
                 }
@@ -800,13 +802,15 @@ fn liked(app: &mut AtticApp, events: Vec<crate::screens::collections::LikedInten
                 if app.services.player.state().smart_shuffle_on {
                     act(app, AppAction::StopSmartShuffle);
                 } else {
+                    let keys = keys_of(&model.songs);
+                    let context = model.header.title.clone();
+                    let keep_current = smart_shuffle_keep_current(app, &keys, &context);
                     act(
                         app,
                         AppAction::SmartShuffle {
-                            base_keys: keys_of(&model.songs),
-                            pick_keys: app.services.player.state().smart_picks.clone(),
-                            context_name: model.header.title.clone(),
-                            keep_current: false,
+                            base_keys: keys,
+                            context_name: context,
+                            keep_current,
                         },
                     );
                 }

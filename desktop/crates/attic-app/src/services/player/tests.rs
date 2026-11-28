@@ -105,7 +105,9 @@ fn volume_commands(commands: &[EngineCommand]) -> Vec<f32> {
 #[derive(Default)]
 struct FakeFeed {
     pool: Vec<String>,
+    picks: Vec<String>,
     started: Mutex<Vec<RadioSeed>>,
+    asked_for_picks: Mutex<Vec<(Vec<String>, usize)>>,
     heard: Mutex<Vec<String>>,
     dropped: Mutex<Vec<String>>,
     cross: Vec<String>,
@@ -119,12 +121,28 @@ impl FakeFeed {
             ..Self::default()
         })
     }
+
+    fn with_picks(picks: &[&str]) -> Arc<Self> {
+        Arc::new(Self {
+            picks: picks.iter().map(|key| (*key).to_owned()).collect(),
+            ..Self::default()
+        })
+    }
 }
 
 impl RadioFeed for FakeFeed {
-    fn start(&self, seed: RadioSeed) -> Option<String> {
+    fn start(&self, seed: RadioSeed) -> Option<RadioStart> {
+        let seed_key = match &seed {
+            RadioSeed::Song { key, .. } => key.clone(),
+            RadioSeed::Genre { keys, .. } | RadioSeed::Mood { keys, .. } => {
+                keys.first().cloned().unwrap_or_default()
+            }
+        };
         self.started.lock().push(seed);
-        Some("Radio · Test".to_owned())
+        Some(RadioStart {
+            seed_key,
+            context: "Radio · Test".to_owned(),
+        })
     }
 
     fn next(&self, n: usize, exclude: &[String]) -> Vec<String> {
@@ -409,17 +427,22 @@ fn play_next_add_remove_move_and_clear_operate_on_one_list() {
 
 #[test]
 fn smart_shuffle_interleaves_picks_and_takes_them_out_again() {
-    let mut rig = rig();
+    let feed = FakeFeed::with_picks(&["p1", "p2", "p3"]);
+    let mut rig = rig_with_feed(Some(feed.clone()));
     let keys = ["a", "b", "c", "d", "e", "f", "p1", "p2", "p3"];
     rig.set_library(songs(&keys));
     rig.play(&keys[..6], 0);
 
     rig.send(PlayerCommand::StartSmartShuffle {
         base_keys: keys[..6].iter().map(|key| (*key).to_owned()).collect(),
-        pick_keys: keys[6..].iter().map(|key| (*key).to_owned()).collect(),
         context_name: "Playlist".to_owned(),
         keep_current: true,
     });
+    assert_eq!(
+        vec![(keys[..6].iter().map(|key| (*key).to_owned()).collect(), 3)],
+        *feed.asked_for_picks.lock(),
+        "the player asks the feed, not the UI, for picks"
+    );
     let state = rig.state();
     assert_eq!(state.keys[0], "a");
     assert_eq!(state.context_name.as_deref(), Some("Playlist"));

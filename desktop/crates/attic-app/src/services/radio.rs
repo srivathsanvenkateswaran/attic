@@ -1361,6 +1361,22 @@ mod tests {
     }
 
     #[test]
+    fn the_snapshot_publishes_the_seed_without_a_worker_wait() {
+        let keys = ["seed", "other"];
+        let radio = controller(
+            store_with_songs(&keys, &[unit(vec![1.0, 0.0]), unit(vec![0.0, 1.0])]),
+            library(&keys, None),
+            |_| Vec::new(),
+        );
+        let context = radio.begin("seed".to_owned(), None, None, None, Vec::new());
+        assert_eq!(Some((context, "seed".to_owned())), radio.snapshot().seed);
+        radio.stop(None);
+        // `stop` is a non-blocking send; a later reply means the worker has applied it.
+        let _ = radio.is_active(None);
+        assert_eq!(None, radio.snapshot().seed);
+    }
+
+    #[test]
     fn song_radio_picks_similar_songs_and_honours_skips() {
         let keys = ["seed", "near", "far", "third", "fourth"];
         let vectors = [
