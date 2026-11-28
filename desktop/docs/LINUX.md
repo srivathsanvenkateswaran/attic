@@ -34,16 +34,16 @@ Ubuntu 24.04:
 ```sh
 sudo apt update
 sudo apt install build-essential cmake pkg-config clang \
-  libasound2-dev libpipewire-0.3-dev libwayland-dev libgtk-3-dev
+  libasound2-dev libpipewire-0.3-dev libwayland-dev
 ```
 
-`libgtk-3-dev` is in the CI apt list; no crate links GTK today. The Wayland headers serve winit and `rfd`, ALSA serves cpal's fallback, and PipeWire plus clang serve cpal's PipeWire bindings. No appindicator development package is needed.
+The Wayland headers serve winit and `rfd`, ALSA serves cpal's fallback, and PipeWire plus clang serve cpal's PipeWire bindings. No GTK 3 or appindicator development package is needed: `rfd` uses the XDG portal and the tray uses KSNI over D-Bus.
 
 Fedora 40:
 
 ```sh
 sudo dnf install gcc gcc-c++ cmake pkgconf-pkg-config clang \
-  alsa-lib-devel pipewire-devel wayland-devel gtk3-devel
+  alsa-lib-devel pipewire-devel wayland-devel
 ```
 
 ## Runtime packages
@@ -53,7 +53,7 @@ Ubuntu 24.04:
 ```sh
 sudo apt install libasound2t64 libx11-6 libxcursor1 libxi6 libxrandr2 \
   libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 \
-  libdbus-1-3 libvulkan1 fontconfig pipewire zenity \
+  libvulkan1 fontconfig pipewire zenity \
   xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-gnome
 ```
 
@@ -61,7 +61,7 @@ Fedora 40:
 
 ```sh
 sudo dnf install alsa-lib libX11 libXcursor libXi libXrandr libxkbcommon \
-  libxkbcommon-x11 wayland-libs-client dbus-libs vulkan-loader fontconfig \
+  libxkbcommon-x11 wayland-libs-client vulkan-loader fontconfig \
   pipewire zenity \
   xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-gnome
 ```
@@ -127,7 +127,7 @@ license-file = ["../../../LICENSE", "4"]
 extended-description = "Attic plays the music files on your computer: no account, no streaming, no ads."
 section = "sound"
 priority = "optional"
-depends = "$auto, libgtk-3-0t64, libayatana-appindicator3-1, libasound2t64, libdbus-1-3, xdg-desktop-portal, zenity"
+depends = "$auto, libasound2, libpipewire-0.3-0, xdg-desktop-portal, zenity"
 recommends = "fonts-noto-core, fonts-noto-cjk, fonts-noto-color-emoji"
 assets = [
   ["../../target/release/attic", "usr/bin/attic", "755"],
@@ -146,7 +146,7 @@ assets = [
 
 `desktop/scripts/bundle-linux.sh` renders `desktop/packaging/linux/debian-control` into `desktop/dist/debian/control`, replacing `@MAINTAINER@` with the value of `ATTIC_DEB_MAINTAINER`. Without that variable the script uses `git config user.name` and `git config user.email`; when neither gives a value it stops with an error. Use the same value for the `maintainer` field above if you build with `cargo deb`. CI builds an AppImage and does not build a `.deb`.
 
-The asset paths are relative to `desktop/crates/attic-app` and assume Cargo's normal workspace target folder, `desktop/target`. Run `cargo deb -p attic-app` from `desktop/` on the Linux machine. The `depends` and `recommends` lines use Ubuntu 24.04 package names; `desktop/packaging/linux/debian-control` carries the same values for a traditional Debian build. Change the names for Fedora or another distribution.
+The asset paths are relative to `desktop/crates/attic-app` and assume Cargo's normal workspace target folder, `desktop/target`. Run `cargo deb -p attic-app` from `desktop/` on the Linux machine. The binary links ALSA and, with the `pipewire` feature, PipeWire. winit loads Wayland and X11 at run time, so those stay out of `depends`. The `depends` and `recommends` lines use Debian package names; Ubuntu 24.04 ships t64 variants. `desktop/packaging/linux/debian-control` carries the same values. Change the names for Fedora or another distribution.
 
 ## What has not been verified here
 
