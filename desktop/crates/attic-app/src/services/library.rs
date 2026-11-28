@@ -976,21 +976,31 @@ mod tests {
     }
 
     /// Wait for a scan's finished event, skipping the startup scan when it finishes first.
-    /// `ScanFinished` is published after the library and status, so the state is ready to assert
-    /// as soon as this returns, however long the scan took.
-    fn wait_for_scan(rx: &Receiver<LibraryEvent>, mut accept: impl FnMut(usize, usize) -> bool) {
+    /// Returns the status of that scan, carried by its last `ScanProgress`. A request made while a
+    /// scan runs starts one more scan after it, so the live status can already be `done = false`
+    /// when the event is read.
+    fn wait_for_scan(
+        rx: &Receiver<LibraryEvent>,
+        mut accept: impl FnMut(usize, usize) -> bool,
+    ) -> ScanStatus {
+        let mut status = ScanStatus::default();
         loop {
             let event = wait_event(rx, |event| {
                 matches!(
                     event,
-                    LibraryEvent::ScanFinished { .. } | LibraryEvent::ScanFailed(_)
+                    LibraryEvent::ScanProgress(_)
+                        | LibraryEvent::ScanFinished { .. }
+                        | LibraryEvent::ScanFailed(_)
                 )
             });
             match event {
-                LibraryEvent::ScanFinished { added, removed } if accept(added, removed) => return,
+                LibraryEvent::ScanProgress(progress) => status = progress,
+                LibraryEvent::ScanFinished { added, removed } if accept(added, removed) => {
+                    return status;
+                }
                 LibraryEvent::ScanFinished { .. } => continue,
                 LibraryEvent::ScanFailed(reason) => panic!("the scan failed: {reason}"),
-                _ => unreachable!("wait_event only returns a scan result"),
+                _ => unreachable!("wait_event only returns scan events"),
             }
         }
     }
@@ -1004,7 +1014,7 @@ mod tests {
         copy_dir(&fixtures("Music/Artist/Album"), &music.join("Artist/Album"));
 
         service.add_folder(&music).expect("the folder is added");
-        wait_for_scan(&events, |added, _| added == 6);
+        let status = wait_for_scan(&events, |added, _| added == 6);
 
         let library = service.library();
         assert_eq!(library.tracks.len(), 6);
@@ -1014,7 +1024,7 @@ mod tests {
             service.replay_gain()["Music/Artist/Album/01 Sine.mp3"].track_gain_db,
             Some(-6.48)
         );
-        assert!(service.scan_status().done);
+        assert!(status.done);
     }
 
     #[test]
@@ -1092,6 +1102,23 @@ mod tests {
         drop(probe_tx);
         assert!(probe_rx.try_recv().is_err());
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_rescan_requested_during_a_scan_runs_after_it() {
+        let root = TestDir::new();
+        let service = test_service(&root);
+        let events = service.subscribe();
+
+        service.rescan();
+        wait_event(&events, |event| matches!(event, LibraryEvent::ScanStarted));
+        service.rescan();
+
+        let first = wait_for_scan(&events, |_, _| true);
+        assert!(first.done);
+        wait_event(&events, |event| matches!(event, LibraryEvent::ScanStarted));
+        let second = wait_for_scan(&events, |_, _| true);
+        assert!(second.done);
     }
 
     #[test]
