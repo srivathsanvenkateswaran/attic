@@ -197,6 +197,25 @@ impl Canvas {
         self.galley(ui, rect.min, job, color);
     }
 
+    /// Text starting at the rect's edge, centred vertically.
+    fn text_vcenter(
+        self,
+        ui: &mut Ui,
+        rect: Rect,
+        style: TypeStyle,
+        text: &str,
+        color: Color32,
+        lines: usize,
+    ) {
+        if rect.width() <= 0.0 {
+            return;
+        }
+        let job = self.job(style, text, color, rect.width(), lines);
+        let galley = ui.painter().layout_job(job);
+        let at = pos2(rect.min.x, rect.center().y - galley.rect.height() * 0.5);
+        ui.painter().galley(at, galley, color);
+    }
+
     /// Text centred in the rect.
     fn text_center(
         self,
@@ -431,7 +450,7 @@ fn footer(ui: &mut Ui, c: Canvas, period: &str, ink: Ink) {
     );
     let name_x = mark.max.x + c.pt(8.0);
     let name_w = pill.min.x - c.pt(8.0) - name_x;
-    c.text_center(
+    c.text_vcenter(
         ui,
         Rect::from_min_size(pos2(name_x, c.origin.y + c.pt(y)), vec2(name_w, c.pt(28.0))),
         card_style(16.0, 20.0, 700, 100, 100, 0.0),
