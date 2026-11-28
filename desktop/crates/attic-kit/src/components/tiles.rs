@@ -22,6 +22,9 @@ use crate::shapes::{self, CornerRadii};
 use crate::typography::{TypeStyle, font_name_for};
 use crate::{Symbol, TextStyle};
 
+/// egui treats `usize::MAX` as "do not wrap"; one less wraps with no practical line limit.
+const WRAP_ALL_LINES: usize = usize::MAX - 1;
+
 /// The options of [`tile`], porting `Tile`'s named parameters.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileOpts {
@@ -552,6 +555,27 @@ fn paint_text(
     ui.painter().galley(pos2(rect.min.x, top), galley, color);
 }
 
+/// Paint kit text centred in an exact rect. `LayoutJob::halign` only applies to a `Label`, so a
+/// galley painted directly needs its x set from the laid-out width.
+fn paint_text_centered(
+    ui: &Ui,
+    style: TextStyle,
+    text: &str,
+    color: Color32,
+    rect: Rect,
+    max_lines: usize,
+) {
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let job = foundation::text_job(style, text, color, rect.width(), max_lines, Align::Center);
+    let galley = ui.painter().layout_job(job);
+    // egui places a centred job's glyphs around x = 0, so the paint position is the target centre.
+    let x = rect.center().x;
+    let y = rect.center().y - galley.rect.height() * 0.5;
+    ui.painter().galley(pos2(x, y), galley, color);
+}
+
 /// Draw an art closure at an exact rect without moving the caller's cursor.
 fn place_art(ui: &mut Ui, rect: Rect, art: impl FnOnce(&mut Ui, f32)) {
     let _ = ui.place(rect, |ui: &mut Ui| {
@@ -1054,16 +1078,15 @@ pub fn favourites_pill(
         pos2(rect.min.x + 4.0, rect.max.y - 16.0 - 40.0),
         pos2(rect.max.x - 4.0, rect.max.y - 16.0),
     );
-    paint_text(
+    paint_text_centered(
         ui,
         TextStyle::FavouritesCount,
         count,
         scheme.on_tertiary_container,
         Rect::from_min_size(text_rect.min, vec2(text_rect.width(), 24.0)),
-        Align::Center,
         1,
     );
-    paint_text(
+    paint_text_centered(
         ui,
         TextStyle::LabelSmall,
         unit,
@@ -1072,7 +1095,6 @@ pub fn favourites_pill(
             pos2(text_rect.min.x, text_rect.min.y + 24.0),
             vec2(text_rect.width(), 16.0),
         ),
-        Align::Center,
         1,
     );
     foundation::tooltip(&response, description, None);
@@ -1229,13 +1251,7 @@ pub fn hero_carousel(
     caption: impl FnOnce(&mut Ui, usize),
 ) -> Option<usize> {
     let ctx = ui.ctx().clone();
-    let leading_width = if leading.is_some() { 64.0 + 8.0 } else { 0.0 };
-    let width = (ui.available_width() - leading_width).max(1.0);
     let height = opts.height.max(1.0);
-    let arrangement = hero_arrangement(width, opts.preferred_item_width, count);
-    let (large, n_l, medium, n_m, small, n_s) = arrangement;
-    let pitch = large + 8.0;
-    let s_max = (count as f32 * large + count.saturating_sub(1) as f32 * 8.0 - width).max(0.0);
     let mut state = ctx
         .data(|data| data.get_temp::<HeroState>(hero_state_id(id)))
         .unwrap_or(HeroState {
@@ -1251,6 +1267,13 @@ pub fn hero_carousel(
     let total_height = height + 10.0 + 40.0;
     let mut clicked = None;
     let draw_carousel = |ui: &mut Ui| {
+        // Inside the leading column's row this is the carousel's own width, with the 64 point pill
+        // and its 8 point gap already taken out by the layout.
+        let width = ui.available_width().max(1.0);
+        let arrangement = hero_arrangement(width, opts.preferred_item_width, count);
+        let (large, n_l, medium, n_m, small, n_s) = arrangement;
+        let pitch = large + 8.0;
+        let s_max = (count as f32 * large + count.saturating_sub(1) as f32 * 8.0 - width).max(0.0);
         ui.allocate_ui_with_layout(
             vec2(width, total_height),
             Layout::top_down(Align::LEFT),
@@ -1490,26 +1513,18 @@ pub fn instant_mixes<T>(
     let cell = instant_mix_cell(ui.available_width());
     let response = ui.allocate_response(Vec2::ZERO, Sense::hover());
     ui.vertical(|ui| {
-        for (row_index, row) in items.chunks(INSTANT_MIX_COLUMNS).enumerate() {
-            ui.horizontal(|ui| {
-                for column in 0..INSTANT_MIX_COLUMNS {
-                    if column > 0 {
-                        ui.add_space(space::CHIP_GAP);
-                    }
-                    ui.allocate_ui_with_layout(
+        for row in items.chunks(INSTANT_MIX_COLUMNS) {
+            // `columns` takes its gaps from the kit's item spacing, so the three cells and their two
+            // gaps add up to the width we were given. egui's `horizontal` would add a second gap.
+            ui.columns(INSTANT_MIX_COLUMNS, |columns| {
+                for (column, item) in columns.iter_mut().zip(row) {
+                    let _ = column.allocate_ui_with_layout(
                         vec2(cell, 56.0),
                         Layout::left_to_right(Align::Center),
-                        |ui| {
-                            if let Some(item) = row.get(column) {
-                                pill(ui, item);
-                            }
-                        },
+                        |ui| pill(ui, item),
                     );
                 }
             });
-            if row_index + 1 < instant_mix_rows(items.len()) {
-                ui.add_space(space::CHIP_GAP);
-            }
         }
     });
     response
@@ -1537,7 +1552,7 @@ pub fn recap_card(
     let text_width = (card_rect.width() - 24.0 - 20.0 - 16.0 - 72.0).max(1.0);
     let title_size = foundation::measure_text(ui, TextStyle::RecapCardTitle, title, text_width, 2);
     let body_size =
-        foundation::measure_text(ui, TextStyle::BodyMedium, body, text_width, usize::MAX);
+        foundation::measure_text(ui, TextStyle::BodyMedium, body, text_width, WRAP_ALL_LINES);
     let card_height = 20.0 + title_size.y.max(28.0) + 6.0 + body_size.y + 20.0;
     let card_rect = Rect::from_min_size(card_rect.min, vec2(card_rect.width(), card_height));
     let response = ui.allocate_response(
@@ -1580,7 +1595,7 @@ pub fn recap_card(
             vec2(text_rect.width(), body_size.y),
         ),
         Align::LEFT,
-        usize::MAX,
+        WRAP_ALL_LINES,
     );
     let art_rect = Rect::from_center_size(
         pos2(card_rect.max.x - 20.0 - 36.0, card_rect.center().y),
@@ -1774,9 +1789,20 @@ pub fn browse_tile(
         let art_size = if large { 64.0 } else { 56.0 };
         let end_padding = if large { 12.0 } else { 8.0 };
         let text_width = (width - 16.0 - end_padding - 8.0 - art_size).max(1.0);
+        let title_size = if large {
+            Vec2::ZERO
+        } else {
+            foundation::measure_text(ui, TextStyle::BrowseTitle, title, text_width, 2)
+        };
+        let text_height = if large {
+            24.0 + 2.0 + 16.0
+        } else {
+            title_size.y
+        };
+        let text_top = rect.center().y - text_height * 0.5;
         let text_rect = Rect::from_min_max(
-            pos2(rect.min.x + 16.0, rect.min.y),
-            pos2(rect.min.x + 16.0 + text_width, rect.max.y),
+            pos2(rect.min.x + 16.0, text_top),
+            pos2(rect.min.x + 16.0 + text_width, text_top + text_height),
         );
         let mut cut = false;
         if let Some(subtitle) = subtitle {
@@ -2017,6 +2043,19 @@ mod tests {
         assert_eq!(instant_mix_rows(0), 0);
         let cell = instant_mix_cell(640.0);
         assert!((cell - 208.0).abs() < 0.01, "{cell}");
+        for available in [960.0, 1280.0, 1600.0] {
+            let cell = instant_mix_cell(available);
+            let total = INSTANT_MIX_COLUMNS as f32 * cell
+                + (INSTANT_MIX_COLUMNS as f32 - 1.0) * space::CHIP_GAP;
+            assert!(
+                (total - available).abs() < 0.001,
+                "three cells and two gaps at {available}: {total}"
+            );
+            assert!(
+                total <= available + 0.001,
+                "columns stay inside {available}"
+            );
+        }
     }
 
     #[test]
@@ -2063,9 +2102,17 @@ mod tests {
     fn carousel_masks_have_large_slots_at_the_start() {
         let arrangement = hero_arrangement(1088.0, 260.0, 5);
         let masks = hero_masks(1088.0, 200.0, 5, 0.0, arrangement);
-        assert!(masks.len() >= 4, "{:?}", masks);
-        assert!((masks[0].rect.width() - 254.0).abs() < 0.01);
-        assert!((masks[0].rect.min.x).abs() < 0.01);
+        assert_eq!(masks.len(), 5, "{:?}", masks);
+        for (index, mask) in masks.iter().enumerate() {
+            assert_eq!(mask.index, index);
+            if index < 4 {
+                assert!((mask.rect.width() - 254.0).abs() < 0.01, "{mask:?}");
+                assert!((mask.rect.min.x - index as f32 * 262.0).abs() < 0.01);
+            } else {
+                assert!((mask.rect.width() - 40.0).abs() < 0.01, "{mask:?}");
+                assert!((mask.rect.max.x - 1088.0).abs() < 0.01);
+            }
+        }
         assert_eq!(masks[0].radius, 28.0);
         assert!(masks.iter().all(|m| m.rect.max.x <= 1088.0 + 0.01));
         let last = hero_masks(1088.0, 200.0, 5, 1000.0, arrangement);
@@ -2163,6 +2210,48 @@ mod tests {
         });
         assert!(clicked);
         assert_eq!(bounds.size(), vec2(64.0, 248.0));
+    }
+
+    #[test]
+    fn favourites_pill_centres_its_label_inside_the_pill() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let draw = |ui: &mut Ui, count: &str| {
+            ui.allocate_ui_with_layout(vec2(64.0, 248.0), Layout::top_down(Align::LEFT), |ui| {
+                favourites_pill(ui, count, "songs", "Favourites", 248.0);
+            });
+        };
+        let painted = painted_text(&ctx, vec2(200.0, 300.0), |ui| draw(ui, "42"));
+        let count = painted
+            .iter()
+            .find(|(_, text, _)| text == "42")
+            .expect("the count is painted");
+        let unit = painted
+            .iter()
+            .find(|(_, text, _)| text == "songs")
+            .expect("the unit is painted");
+        assert!(
+            (count.0.center().x - 32.0).abs() <= 1.0,
+            "count at {:?}",
+            count.0
+        );
+        assert!(
+            (unit.0.center().x - 32.0).abs() <= 1.0,
+            "unit at {:?}",
+            unit.0
+        );
+        for (rect, _, _) in &painted {
+            assert!(rect.min.x >= 3.0 && rect.max.x <= 61.0, "text at {rect:?}");
+        }
+
+        let painted = painted_text(&ctx, vec2(200.0, 300.0), |ui| draw(ui, "1,234,567"));
+        assert!(
+            painted.iter().any(|(_, _, elided)| *elided),
+            "a count wider than the pill is elided"
+        );
+        for (rect, _, _) in &painted {
+            assert!(rect.min.x >= 3.0 && rect.max.x <= 61.0, "text at {rect:?}");
+        }
     }
 
     #[test]
@@ -2266,6 +2355,42 @@ mod tests {
     }
 
     #[test]
+    fn recap_card_wraps_the_body_and_grows_with_it() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let body = "18,420 minutes. See your top songs and cards to share.";
+        let mut card = Rect::NOTHING;
+        let painted = painted_text(&ctx, vec2(600.0, 300.0), |ui| {
+            ui.allocate_ui_with_layout(vec2(408.0, 300.0), Layout::top_down(Align::LEFT), |ui| {
+                card = recap_card(ui, "Your 2026 so far", body, |ui, size| {
+                    ui.allocate_space(vec2(size, size));
+                })
+                .rect;
+            });
+        });
+        let wrapped = painted
+            .iter()
+            .find(|(_, text, _)| text.contains("18,420 minutes"))
+            .expect("the body is painted");
+        assert!(
+            wrapped.0.height() > 20.0,
+            "the body takes more than one line: {:?}",
+            wrapped.0
+        );
+        assert!(
+            card.height() >= 20.0 + 28.0 + 6.0 + wrapped.0.height() + 20.0 - 1.0,
+            "the card grows to the wrapped body: {:?}",
+            card
+        );
+        assert!(
+            wrapped.0.min.x >= card.min.x + 24.0 - 1.0
+                && wrapped.0.max.x <= card.max.x - 20.0 - 16.0 - 72.0 + 1.0,
+            "the body stays clear of the art: {:?}",
+            wrapped.0
+        );
+    }
+
+    #[test]
     fn spotlight_renders_and_clicks_the_head() {
         let ctx = egui::Context::default();
         let texture = gradient_texture(&ctx);
@@ -2347,6 +2472,66 @@ mod tests {
     }
 
     #[test]
+    fn browse_tile_centres_the_text_block_against_its_art() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let painted = painted_text(&ctx, vec2(400.0, 100.0), |ui| {
+            ui.allocate_ui_with_layout(vec2(182.67, 100.0), Layout::top_down(Align::LEFT), |ui| {
+                browse_tile(ui, "Bollywood", Some("12 songs"), None, |ui, size| {
+                    ui.allocate_space(vec2(size, size));
+                });
+            });
+        });
+        let title = painted
+            .iter()
+            .find(|(_, text, _)| text == "Bollywood")
+            .expect("the title is painted");
+        let count = painted
+            .iter()
+            .find(|(_, text, _)| text == "12 songs")
+            .expect("the count is painted");
+        let block_center = (title.0.min.y + count.0.max.y) * 0.5;
+        assert!(
+            (block_center - 44.0).abs() <= 2.0,
+            "text at {block_center}, art centred at 44"
+        );
+
+        let painted = painted_text(&ctx, vec2(400.0, 100.0), |ui| {
+            ui.allocate_ui_with_layout(vec2(182.67, 100.0), Layout::top_down(Align::LEFT), |ui| {
+                browse_tile(
+                    ui,
+                    "A very long name for a playlist",
+                    None,
+                    None,
+                    |ui, size| {
+                        ui.allocate_space(vec2(size, size));
+                    },
+                );
+            });
+        });
+        assert!(
+            painted
+                .iter()
+                .any(|(_, text, _)| text.contains("A very long")),
+            "the long title is painted"
+        );
+        let top = painted
+            .iter()
+            .map(|(rect, _, _)| rect.min.y)
+            .fold(f32::INFINITY, f32::min);
+        let bottom = painted
+            .iter()
+            .map(|(rect, _, _)| rect.max.y)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            ((top + bottom) * 0.5 - 36.0).abs() <= 2.0,
+            "text block at {}..{}, art centred at 36",
+            top,
+            bottom
+        );
+    }
+
+    #[test]
     fn stat_tile_and_caption_render() {
         let ctx = egui::Context::default();
         frame(&ctx, egui::RawInput::default(), |ui| {
@@ -2371,5 +2556,29 @@ mod tests {
             });
         });
         assert_eq!(count, 9);
+    }
+
+    #[test]
+    fn instant_mixes_keep_three_columns_inside_the_content_width() {
+        let ctx = egui::Context::default();
+        let mut rects = Vec::new();
+        frame(&ctx, egui::RawInput::default(), |ui| {
+            ui.allocate_ui_with_layout(vec2(640.0, 300.0), Layout::top_down(Align::LEFT), |ui| {
+                instant_mixes(ui, &[0, 1, 2], 1, |ui, _| {
+                    rects.push(instant_mix_pill(ui, "Porch Light", None, false, true).rect);
+                });
+            });
+        });
+        assert_eq!(rects.len(), 3);
+        for pair in rects.windows(2) {
+            let gap = pair[1].min.x - pair[0].max.x;
+            assert!((gap - space::CHIP_GAP).abs() < 0.5, "gap {gap}");
+        }
+        assert!(
+            (rects[2].max.x - 640.0).abs() < 0.5,
+            "the last column ends at {:?}",
+            rects[2]
+        );
+        assert!((rects[0].width() - instant_mix_cell(640.0)).abs() < 0.5);
     }
 }
