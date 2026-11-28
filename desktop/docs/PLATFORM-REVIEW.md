@@ -31,7 +31,7 @@ Windows and Linux round, which starts when macOS is done.
 | W5 | The app menu from the rail's mark should be drawn with the kit's menu: muda's popup needs a GTK window on Linux | Windows, Linux | open |
 | W6 | The output stream asks for a fixed 256-frame buffer with no fallback; WASAPI shared mode can refuse it and ALSA tends to drop out at 5 ms | Windows, Linux | fixing (audio task) |
 | W7 | Unplugging headphones kept playing on the speakers; Android pauses | all | fixing (audio task) |
-| W8 | Files opened from other apps never reached the app | all | fixing (`attic_platform::open_files`) |
+| W8 | Files opened from other apps never reached the app | all | receiver merged (`attic_platform::open_files`); wiring and a bundle check with `open -a` are in the integration task |
 
 ## To review in the Windows and Linux round
 
