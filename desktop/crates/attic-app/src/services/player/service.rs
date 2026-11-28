@@ -16,6 +16,9 @@ use attic_audio::{
     levelling::{LevelTrack, LevellingEffect, album_run_follows},
     transitions::{self, TransitionMode as AudioTransitionMode},
 };
+#[cfg(target_os = "windows")]
+use std::sync::OnceLock;
+
 use attic_core::{
     listen_tracker::{Listen, ListenTracker, REMOVED, SKIPPED},
     models::{Library, Track},
@@ -462,15 +465,23 @@ impl Player {
         let duration =
             (snapshot.duration_ms > 0).then(|| Duration::from_millis(snapshot.duration_ms as u64));
         let cover = track.as_ref().and_then(|track| (self.sources.cover)(track));
+        let fields = now_playing_fields(
+            &title,
+            artist.as_deref(),
+            album.as_deref(),
+            cover.as_deref(),
+            placeholder_cover(),
+            cfg!(target_os = "windows"),
+        );
 
         let mut pump = self.pump.lock();
         if pump.key != snapshot.current_key || pump.duration_ms != snapshot.duration_ms {
             let metadata = TrackMetadata {
-                title: Some(&title),
-                artist: artist.as_deref(),
-                album: album.as_deref(),
+                title: Some(fields.title),
+                artist: fields.artist,
+                album: fields.album,
                 duration,
-                cover: cover.as_deref(),
+                cover: fields.cover,
             };
             if let Err(err) = controls.set_metadata(metadata) {
                 warn!("cannot publish Now Playing metadata: {err}");
@@ -500,6 +511,69 @@ impl Player {
             pump.seek_generation = snapshot.seek_generation;
         }
     }
+}
+
+/// The fields sent to the system Now Playing panel. On Windows all of them are sent: souvlaki only
+/// overwrites fields that are `Some`, so leaving one out keeps the previous song's value in the
+/// flyout.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct NowPlayingFields<'a> {
+    pub(super) title: &'a str,
+    pub(super) artist: Option<&'a str>,
+    pub(super) album: Option<&'a str>,
+    pub(super) cover: Option<&'a Path>,
+}
+
+/// Chooses the metadata fields for one song. The `windows` flag carries the decision as data so it
+/// can be checked on every development machine.
+pub(super) fn now_playing_fields<'a>(
+    title: &'a str,
+    artist: Option<&'a str>,
+    album: Option<&'a str>,
+    cover: Option<&'a Path>,
+    placeholder: Option<&'a Path>,
+    windows: bool,
+) -> NowPlayingFields<'a> {
+    let artist = artist.filter(|value| !value.is_empty());
+    let album = album.filter(|value| !value.is_empty());
+    if windows {
+        NowPlayingFields {
+            title,
+            artist: Some(artist.unwrap_or("")),
+            album: Some(album.unwrap_or("")),
+            cover: cover.or(placeholder),
+        }
+    } else {
+        NowPlayingFields {
+            title,
+            artist,
+            album,
+            cover,
+        }
+    }
+}
+
+/// The app icon, written once into the cache folder so souvlaki can pass it to SMTC as a file URL.
+#[cfg(target_os = "windows")]
+fn placeholder_cover() -> Option<&'static Path> {
+    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let dir = attic_platform::paths::cache_dir().ok()?;
+        std::fs::create_dir_all(&dir).ok()?;
+        let path = dir.join("attic-media-cover.png");
+        std::fs::write(
+            &path,
+            include_bytes!("../../../../../packaging/macos/Attic1024.png"),
+        )
+        .ok()?;
+        Some(path)
+    })
+    .as_deref()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn placeholder_cover() -> Option<&'static Path> {
+    None
 }
 
 fn direction_ms(direction: SeekDirection) -> i64 {
