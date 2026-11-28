@@ -411,7 +411,7 @@ pub fn build(
     layout: WindowLayout,
     panel: NowPlayingPanel,
 ) -> NowPlayingModel {
-    let lyrics_model = lyrics::build(player, lyrics);
+    let lyrics_model = lyrics::build(player, library, lyrics);
     let track = player
         .current_key
         .as_deref()

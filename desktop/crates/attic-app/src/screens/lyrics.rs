@@ -6,14 +6,17 @@
 
 use attic_core::strings;
 use attic_kit::{
-    ButtonOpts, ButtonVariant, CornerRadii, EmptyPicture, IconButtonOpts, LayerShape, LyricState,
-    Symbol, TextStyle, button, empty_state, icon_button, lyric_line, measure_text, scheme,
-    selectable_text, set_spring, shortcut, spring, state_layer, text_colored, with_scheme,
+    ButtonOpts, ButtonVariant, CornerRadii, CoverShape, EmptyPicture, IconButtonOpts, LayerShape,
+    SeekBar, Symbol, TextStyle, TransportLabels, button, cover, empty_state, icon_button,
+    measure_text, scheme, seek_bar, seek_times, selectable_text, set_spring, shortcut, spring,
+    state_layer, text_colored, text_max_lines, transport,
 };
-use egui::{Align, Color32, Id, Layout, Mesh, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{
+    Align, Color32, CornerRadius, Id, Layout, Mesh, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2,
+};
 
 use crate::{
-    model::lyrics::{LyricLineState, LyricLineView, LyricsBody, LyricsModel},
+    model::lyrics::{LyricLineState, LyricLineView, LyricsBody, LyricsModel, LyricsTrack},
     screens::Covers,
 };
 
@@ -52,6 +55,12 @@ pub enum LyricsIntent {
     Seek(i64),
     /// Read the song's own files, then look up the words.
     Download,
+    /// Play or pause the song.
+    PlayPause,
+    /// Skip to the next song.
+    Next,
+    /// Go back to the previous song.
+    Previous,
     /// Close the overlay.
     Close,
     /// Open the full-window overlay from Now Playing's panel.
@@ -62,28 +71,50 @@ pub enum LyricsIntent {
 pub fn show(
     ui: &mut Ui,
     model: &LyricsModel,
-    _covers: &dyn Covers,
+    covers: &dyn Covers,
     state: &mut LyricsViewState,
 ) -> Vec<LyricsIntent> {
     let mut intents = Vec::new();
     let colors = scheme(ui);
     let scroll_id = ui.scope_id().with("lyrics_scroll");
+    let frame = ui.available_rect_before_wrap();
+    let beside = state.layout == LyricsLayout::FullWindow && frame.width() > frame.height();
 
-    if state.layout == LyricsLayout::FullWindow {
-        ui.add_space(attic_kit::space::TITLE_STRIP);
-        top_bar(ui, &mut intents);
+    let area = if beside {
+        let card = Rect::from_min_max(
+            pos2(
+                attic_kit::space::PAGE_MARGIN,
+                attic_kit::space::TITLE_STRIP + 8.0,
+            ),
+            pos2(attic_kit::space::PAGE_MARGIN + 328.0, frame.max.y - 8.0),
+        );
+        if let Some(track) = &model.track {
+            start_card(ui, covers, card, track, &mut intents);
+        }
+        Rect::from_min_max(pos2(card.max.x + 8.0, card.min.y), frame.max)
     } else {
-        side_controls(ui, &mut intents);
-    }
-
-    let area = ui.available_rect_before_wrap();
+        if state.layout == LyricsLayout::FullWindow {
+            ui.add_space(attic_kit::space::TITLE_STRIP);
+            top_bar(ui, &mut intents);
+        } else {
+            side_controls(ui, &mut intents);
+        }
+        ui.available_rect_before_wrap()
+    };
     if area.width() <= 0.0 || area.height() <= 0.0 {
         return intents;
     }
-    let body_width = (area.width() - 48.0).clamp(1.0, 640.0);
-    let text_width = (body_width - 48.0).max(1.0);
-    let left = area.min.x + (area.width() - body_width) * 0.5 + 24.0;
-    let body_rect = Rect::from_min_size(pos2(left, area.min.y), vec2(text_width, area.height()));
+    let column_width = if beside {
+        area.width().min(688.0)
+    } else {
+        (area.width() - 48.0).clamp(1.0, 640.0)
+    };
+    let column_left = area.min.x + (area.width() - column_width) * 0.5;
+    let text_left = column_left + 24.0;
+    let text_width = (column_width - 48.0).min(if beside { 640.0 } else { f32::MAX });
+    let text_width = text_width.max(1.0);
+    let body_rect =
+        Rect::from_min_size(pos2(text_left, area.min.y), vec2(text_width, area.height()));
 
     match &model.body {
         LyricsBody::Synced { lines, active } => {
@@ -214,6 +245,121 @@ fn top_bar(ui: &mut Ui, intents: &mut Vec<LyricsIntent>) {
     ui.add_space(8.0);
 }
 
+/// The 360 start pane's card: close, cover, title, seek bar and transport.
+fn start_card(
+    ui: &mut Ui,
+    covers: &dyn Covers,
+    card: Rect,
+    track: &LyricsTrack,
+    intents: &mut Vec<LyricsIntent>,
+) {
+    let colors = scheme(ui);
+    ui.painter().rect_filled(
+        card,
+        CornerRadius::same(attic_kit::shapes::EXTRA_LARGE as u8),
+        colors.surface_container,
+    );
+    let inner = Rect::from_min_max(card.min + vec2(16.0, 16.0), card.max - vec2(16.0, 16.0));
+    let mut card_ui = ui.new_child(
+        UiBuilder::new()
+            .max_rect(inner)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    card_ui.spacing_mut().item_spacing = Vec2::ZERO;
+
+    let close_rect = Rect::from_min_size(inner.min, vec2(48.0, 48.0));
+    let mut close_ui = ui.new_child(
+        UiBuilder::new()
+            .max_rect(close_rect)
+            .layout(Layout::top_down(Align::Center)),
+    );
+    let description = format!("{} {}", strings::LYRICS_CLOSE_CD, shortcut("Escape"));
+    if icon_button(
+        &mut close_ui,
+        Symbol::KeyboardArrowDown,
+        &description,
+        IconButtonOpts::default(),
+    )
+    .clicked()
+    {
+        intents.push(LyricsIntent::Close);
+    }
+    card_ui.advance_cursor_after_rect(close_rect);
+    card_ui.add_space(4.0);
+
+    // The title strip, the card's padding and everything below the cover add up to 359 points.
+    let side = (card.height() - 359.0)
+        .clamp(96.0, 296.0)
+        .min(inner.width());
+    card_ui.add_space(((inner.width() - side) * 0.5).max(0.0));
+    let art = covers.texture(&track.cover, side);
+    let cover_top = card_ui.cursor().min.y;
+    cover(&mut card_ui, art, Some(side), CoverShape::BySize);
+    // The kit's no-art glyph places a label inside the cover; put() leaves the cursor at the
+    // glyph's bottom. The card's next part starts at the cover's bottom.
+    card_ui.advance_cursor_after_rect(Rect::from_min_size(
+        pos2(inner.min.x, cover_top),
+        vec2(inner.width(), side),
+    ));
+    card_ui.add_space(16.0);
+    text_max_lines(
+        &mut card_ui,
+        TextStyle::TitleLargeEmphasized,
+        track.title.clone(),
+        colors.on_surface,
+        1,
+    );
+    text_max_lines(
+        &mut card_ui,
+        TextStyle::BodyLarge,
+        track.artist.clone(),
+        colors.on_surface_variant,
+        1,
+    );
+    card_ui.add_space(8.0);
+
+    let progress = if track.duration_ms > 0 {
+        track.position_ms as f32 / track.duration_ms as f32
+    } else {
+        0.0
+    };
+    let label = strings::fmt(strings::NOW_PLAYING_SEEK_CD, &[&track.title]);
+    let seek = seek_bar(
+        &mut card_ui,
+        SeekBar {
+            progress,
+            playing: track.playing,
+            duration_ms: track.duration_ms,
+            mark: None,
+            label: &label,
+        },
+    );
+    if let Some(fraction) = seek.seek {
+        let ms = (fraction * track.duration_ms.max(0) as f32).round() as i64;
+        intents.push(LyricsIntent::Seek(ms));
+    }
+    seek_times(&mut card_ui, &track.elapsed, &track.total);
+    card_ui.add_space(16.0);
+
+    let labels = TransportLabels {
+        previous: strings::PREVIOUS,
+        next: strings::NEXT,
+        play: strings::PLAY,
+        pause: strings::PAUSE,
+    };
+    let pressed = transport(&mut card_ui, track.playing, &labels);
+    if pressed.previous {
+        intents.push(LyricsIntent::Previous);
+    }
+    if pressed.play_pause {
+        intents.push(LyricsIntent::PlayPause);
+    }
+    if pressed.next {
+        intents.push(LyricsIntent::Next);
+    }
+    ui.advance_cursor_after_rect(card);
+}
+
 /// Now Playing's panel has no bar; the full-window button sits at its end.
 fn side_controls(ui: &mut Ui, intents: &mut Vec<LyricsIntent>) {
     let full = ui.available_rect_before_wrap();
@@ -336,39 +482,13 @@ fn scroll_lines(
     }
     state.requested = offset;
     state.viewport = output.inner_rect.height();
-
-    let area = output.inner_rect;
-    let track = Rect::from_min_max(
-        pos2(area.max.x - 10.0, area.min.y + 2.0),
-        pos2(area.max.x - 2.0, area.max.y - 2.0),
-    );
-    let content = output.content_size.y.max(1.0);
-    if content > area.height() + 1.0 {
-        let thumb = attic_kit::scrollbar_thumb(track, area.height(), content, offset, 32.0);
-        attic_kit::paint_scrollbar(
-            &ui.painter_at(area),
-            thumb,
-            alpha(scheme(ui).on_surface, 0.5),
-            1.0,
-        );
-    }
-}
-
-fn alpha(color: Color32, fraction: f32) -> Color32 {
-    let [r, g, b, a] = color.to_srgba_unmultiplied();
-    Color32::from_rgba_unmultiplied(
-        r,
-        g,
-        b,
-        (f32::from(a) * fraction.clamp(0.0, 1.0)).round() as u8,
-    )
 }
 
 fn line_height(ui: &Ui, line: &LyricLineView, current: bool, width: f32) -> f32 {
     let style = if current {
-        TextStyle::LyricLarge
+        TextStyle::LyricCurrent
     } else {
-        TextStyle::TitleLargeEmphasized
+        TextStyle::LyricLine
     };
     measure_text(ui, style, &line.display, width, MAX_LINES).y + if current { 20.0 } else { 14.0 }
 }
@@ -391,15 +511,11 @@ fn synced_line(ui: &mut Ui, line: &LyricLineView, current: bool, width: f32) -> 
     );
     attic_kit::focus_ring_if_focused(ui, &response, grown, corners, false);
 
-    let mapped = match line.state {
-        LyricLineState::Sung => LyricState::Upcoming,
-        LyricLineState::Current => LyricState::Current,
-        LyricLineState::Upcoming => LyricState::Sung,
+    let (style, color) = match (current, line.state) {
+        (true, _) => (TextStyle::LyricCurrent, colors.primary),
+        (false, LyricLineState::Sung) => (TextStyle::LyricLine, colors.outline),
+        (false, _) => (TextStyle::LyricLine, colors.on_surface_variant),
     };
-    let mut line_colors = colors;
-    if current {
-        line_colors.on_surface = colors.primary;
-    }
     let mut child = ui.new_child(
         UiBuilder::new()
             .max_rect(rect)
@@ -409,9 +525,7 @@ fn synced_line(ui: &mut Ui, line: &LyricLineView, current: bool, width: f32) -> 
     if current {
         child.add_space(4.0);
     }
-    with_scheme(&mut child, &line_colors, |child| {
-        lyric_line(child, &line.display, mapped, current, Some(MAX_LINES));
-    });
+    text_max_lines(&mut child, style, line.display.clone(), color, MAX_LINES);
     response
 }
 
@@ -526,8 +640,9 @@ mod tests {
 
     use super::*;
     use crate::{
-        model::lyrics::{DownloadAction, LyricLineView, LyricsBody},
+        model::lyrics::{DownloadAction, LyricLineView, LyricsBody, LyricsTrack},
         screens::{NoCovers, shots::shoot},
+        services::library::CoverKey,
     };
 
     struct Rig {
@@ -539,35 +654,97 @@ mod tests {
         LyricLineView {
             time_ms,
             text: text.to_owned(),
-            display: text.to_owned(),
+            display: if text.trim().is_empty() {
+                strings::LYRIC_BLANK_LINE.to_owned()
+            } else {
+                text.to_owned()
+            },
             state,
+        }
+    }
+
+    fn track() -> LyricsTrack {
+        LyricsTrack {
+            key: "night_bus".to_owned(),
+            title: "Lights Over the Water".to_owned(),
+            artist: "Mira Okafal".to_owned(),
+            cover: CoverKey::Track("night_bus".to_owned()),
+            seed: CoverKey::Track("night_bus".to_owned()),
+            position_ms: 78_000,
+            duration_ms: 232_000,
+            elapsed: "1:18".to_owned(),
+            total: "3:52".to_owned(),
+            playing: true,
         }
     }
 
     fn synced() -> LyricsModel {
         LyricsModel {
+            track: Some(track()),
             track_key: Some("night_bus".to_owned()),
             body: LyricsBody::Synced {
                 lines: vec![
                     line(
                         1_000,
-                        "I left the porch light on for you",
+                        "the stairs still creak the way you climbed them",
                         LyricLineState::Sung,
                     ),
                     line(
                         5_000,
-                        "the moths are writing letters on the glass",
-                        LyricLineState::Current,
+                        "I kept the window open in the rain",
+                        LyricLineState::Sung,
                     ),
                     line(
                         9_000,
-                        "every bus that turns the corner",
+                        "in case the night forgot to bring you",
+                        LyricLineState::Sung,
+                    ),
+                    line(13_000, "", LyricLineState::Sung),
+                    line(
+                        17_000,
+                        "paper lanterns over the water",
+                        LyricLineState::Sung,
+                    ),
+                    line(
+                        21_000,
+                        "carry what we couldn't say",
+                        LyricLineState::Current,
+                    ),
+                    line(
+                        25_000,
+                        "let them drift until the morning",
+                        LyricLineState::Upcoming,
+                    ),
+                    line(
+                        29_000,
+                        "let them burn the long way",
+                        LyricLineState::Upcoming,
+                    ),
+                    line(33_000, "", LyricLineState::Upcoming),
+                    line(
+                        37_000,
+                        "I counted boats along the harbour",
+                        LyricLineState::Upcoming,
+                    ),
+                    line(
+                        41_000,
+                        "named the lights that didn't move",
+                        LyricLineState::Upcoming,
+                    ),
+                    line(
+                        45_000,
+                        "one for every year you've been gone",
+                        LyricLineState::Upcoming,
+                    ),
+                    line(
+                        49_000,
+                        "one for the way back home to you",
                         LyricLineState::Upcoming,
                     ),
                 ],
-                active: 1,
+                active: 5,
             },
-            active_line: 1,
+            active_line: 5,
             checked: true,
             downloading: false,
             has_lyrics: true,
@@ -681,14 +858,41 @@ mod tests {
     }
 
     #[test]
+    fn the_start_card_sends_transport_and_seek_intents() {
+        let model = synced();
+        let mut harness = new_harness(&model, LyricsLayout::FullWindow, (1280.0, 800.0));
+        settle(&mut harness);
+        click_at(&harness, pos2(188.0, 591.0));
+        settle(&mut harness);
+        assert!(harness.state().intents.contains(&LyricsIntent::PlayPause));
+        click_at(&harness, pos2(298.0, 591.0));
+        settle(&mut harness);
+        assert!(harness.state().intents.contains(&LyricsIntent::Next));
+        click_at(&harness, pos2(64.0, 591.0));
+        settle(&mut harness);
+        assert!(harness.state().intents.contains(&LyricsIntent::Previous));
+        click_at(&harness, pos2(150.0, 498.0));
+        settle(&mut harness);
+        assert!(
+            harness
+                .state()
+                .intents
+                .iter()
+                .any(|intent| matches!(intent, LyricsIntent::Seek(_))),
+            "intents: {:?}",
+            harness.state().intents
+        );
+    }
+
+    #[test]
     fn empty_state_downloads_and_buttons_close_and_expand() {
         let model = empty(strings::DESKTOP_LYRICS_NOT_DOWNLOADED, false);
         let mut harness = new_harness(&model, LyricsLayout::FullWindow, (1280.0, 800.0));
         settle(&mut harness);
-        click_at(&harness, pos2(24.0, 60.0));
+        click_at(&harness, pos2(64.0, 76.0));
         settle(&mut harness);
         assert!(harness.state().intents.contains(&LyricsIntent::Close));
-        click_at(&harness, pos2(640.0, 432.0));
+        click_at(&harness, pos2(832.0, 344.0));
         settle(&mut harness);
         assert!(harness.state().intents.contains(&LyricsIntent::Download));
 
@@ -735,6 +939,13 @@ mod tests {
             1280.0,
             800.0,
             true,
+            LyricsLayout::FullWindow,
+        );
+        shoot_lyrics(
+            "lyrics-overlay-960",
+            960.0,
+            640.0,
+            false,
             LyricsLayout::FullWindow,
         );
         shoot_lyrics("lyrics-pane", 584.0, 800.0, false, LyricsLayout::SidePane);

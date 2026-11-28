@@ -21,6 +21,16 @@ use crate::{
     screens::Covers,
 };
 
+/// A trailing icon's box in a song row.
+const ICON_SLOT: f32 = 48.0;
+/// The radio mark's glyph, drawn without an icon box.
+const RADIO_MARK: f32 = 20.0;
+
+/// Push the trailing controls to the row's end without changing their order.
+fn align_trailing(ui: &mut Ui, width: f32) {
+    ui.add_space((ui.available_width() - width).max(0.0));
+}
+
 /// Where the list is drawn: the overlay's centred column or Now Playing's end half.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum QueueLayout {
@@ -118,6 +128,10 @@ pub fn show(
                 RowLead::Cover(art),
                 opts,
                 |trailing| {
+                    // The kit packs trailing controls next to the text; the frame puts them at
+                    // the row's end. Every icon slot is one 48 point box.
+                    let slots = 1 + usize::from(current.smart_pick);
+                    align_trailing(trailing, slots as f32 * ICON_SLOT);
                     if current.smart_pick {
                         row_smart_pick_mark(trailing);
                     }
@@ -165,6 +179,18 @@ pub fn show(
                         ..SongRowOpts::default()
                     },
                     |trailing| {
+                        let slots = 2
+                            + usize::from(row.smart_pick)
+                            + usize::from(row.from_radio && !row.smart_pick);
+                        align_trailing(
+                            trailing,
+                            slots as f32 * ICON_SLOT
+                                - if row.from_radio && !row.smart_pick {
+                                    ICON_SLOT - RADIO_MARK
+                                } else {
+                                    0.0
+                                },
+                        );
                         if row.smart_pick {
                             row_smart_pick_mark(trailing);
                         }
@@ -262,21 +288,26 @@ fn bar(ui: &mut Ui, model: &QueueModel, intents: &mut Vec<QueueIntent>) {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             text(ui, TextStyle::TitleLargeEmphasized, strings::QUEUE_TITLE);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
-                if let Some(glyph) = context_symbol(model.context.kind) {
-                    symbol(ui, glyph, 16.0, false, colors.primary);
-                }
-                text_colored(
-                    ui,
-                    TextStyle::LabelMedium,
-                    model.context.label.clone(),
-                    colors.on_surface_variant,
-                );
-            });
+            let context_row =
+                Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 20.0));
+            let mut context = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(context_row)
+                    .layout(Layout::left_to_right(Align::Center)),
+            );
+            context.spacing_mut().item_spacing = vec2(6.0, 0.0);
+            if let Some(glyph) = context_symbol(model.context.kind) {
+                symbol(&mut context, glyph, 16.0, false, colors.primary);
+            }
+            text_colored(
+                &mut context,
+                TextStyle::LabelMedium,
+                model.context.label.clone(),
+                colors.on_surface_variant,
+            );
+            ui.advance_cursor_after_rect(context_row);
         });
     });
-    ui.add_space(8.0);
 }
 
 /// "Up next, N songs" with Clear at the end of the same 48-tall row.
@@ -525,6 +556,23 @@ mod tests {
     }
 
     #[test]
+    fn the_first_row_sits_just_below_the_up_next_heading() {
+        let model = model();
+        let mut harness = new_harness(&model, QueueLayout::FullWindow, (1280.0, 800.0));
+        settle(&mut harness);
+        let first_row = harness
+            .get_all_by_label("Porch Light")
+            .last()
+            .expect("row")
+            .rect();
+        assert!(
+            (254.0..=262.0).contains(&first_row.min.y),
+            "first up-next row title at {:?}, expected just under the 48-point heading",
+            first_row
+        );
+    }
+
+    #[test]
     fn clicking_a_row_plays_it() {
         let model = model();
         let mut harness = new_harness(&model, QueueLayout::FullWindow, (1280.0, 800.0));
@@ -569,9 +617,9 @@ mod tests {
         let model = model();
         let mut harness = new_harness(&model, QueueLayout::FullWindow, (1280.0, 800.0));
         settle(&mut harness);
-        click_at(&harness, pos2(951.0, 261.0));
+        click_at(&harness, pos2(945.0, 226.0));
         settle(&mut harness);
-        click_at(&harness, pos2(312.0, 60.0));
+        click_at(&harness, pos2(304.0, 60.0));
         settle(&mut harness);
         let intents = &harness.state().intents;
         assert!(intents.contains(&QueueIntent::Clear));
@@ -605,7 +653,7 @@ mod tests {
             harness
                 .state()
                 .intents
-                .contains(&QueueIntent::Move { from: 2, to: 3 }),
+                .contains(&QueueIntent::Move { from: 1, to: 3 }),
             "intents: {:?}",
             harness.state().intents
         );
@@ -642,6 +690,13 @@ mod tests {
             1280.0,
             800.0,
             true,
+            QueueLayout::FullWindow,
+        );
+        shoot_queue(
+            "queue-overlay-960",
+            960.0,
+            640.0,
+            false,
             QueueLayout::FullWindow,
         );
         shoot_queue("queue-pane", 440.0, 708.0, false, QueueLayout::SidePane);
