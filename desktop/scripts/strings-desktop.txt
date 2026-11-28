@@ -98,6 +98,10 @@ desktop_share_copy_image = Copy image
 desktop_share_save_image = Save as…
 desktop_message_file_copied = File copied
 desktop_message_image_copied = Image copied
+desktop_message_lyrics_saved = Saved lyrics for %1$s
+desktop_message_save_file_failed = Couldn't save the file
+desktop_removed_from_playlist = Removed from playlist
+undo = Undo
 
 # Playback
 desktop_volume_cd = Volume, %1$d%%
@@ -131,6 +135,7 @@ desktop_folder_remove_title = Remove %1$s from your library?
 desktop_folder_remove_body = This takes %1$s out of your library. The files stay on this computer, and their favourites, playlists and history come back if you add the folder again.
 desktop_folder_remove_confirm = Remove folder
 desktop_show_in_file_manager = Show in file manager
+desktop_show_in_file_manager_failed = Couldn't open the file manager
 desktop_folder_added = Added %1$s
 desktop_folders_added.one = Added %1$s folder
 desktop_folders_added.other = Added %1$s folders

@@ -87,16 +87,13 @@ pub fn pump(app: &mut AtticApp) {
     for event in events {
         match event {
             LyricsEvent::Download { track_key, result } => {
-                let message = match result {
-                    DownloadResult::Found => format!("Saved lyrics for {track_key}"),
-                    DownloadResult::NotFound => {
-                        attic_core::strings::MESSAGE_NO_LYRICS_FOUND.replace("%1$s", &track_key)
-                    }
-                    DownloadResult::Offline => {
-                        attic_core::strings::MESSAGE_LYRICS_OFFLINE.to_owned()
-                    }
-                };
-                app.router.snackbar(message);
+                let title = app
+                    .services
+                    .library
+                    .library()
+                    .track(&track_key)
+                    .map_or_else(|| track_key.clone(), |track| track.title.clone());
+                app.router.snackbar(lyrics_snackbar(&title, result));
                 ctx.request_repaint();
             }
             LyricsEvent::Bulk(_) | LyricsEvent::Snapshot(_) => ctx.request_repaint(),
@@ -118,6 +115,19 @@ pub fn pump(app: &mut AtticApp) {
 
     poll_native_dialogs(app);
     handle_dropped_files(app);
+}
+
+/// The snackbar for one download, naming the song as Android's messages do.
+fn lyrics_snackbar(title: &str, result: DownloadResult) -> String {
+    match result {
+        DownloadResult::Found => {
+            attic_core::strings::fmt(attic_core::strings::DESKTOP_MESSAGE_LYRICS_SAVED, &[&title])
+        }
+        DownloadResult::NotFound => {
+            attic_core::strings::fmt(attic_core::strings::MESSAGE_NO_LYRICS_FOUND, &[&title])
+        }
+        DownloadResult::Offline => attic_core::strings::MESSAGE_LYRICS_OFFLINE.to_owned(),
+    }
 }
 
 fn fill_key(key: &mut String, value: Option<&String>) {
@@ -393,4 +403,27 @@ pub fn drain_actions(app: &mut AtticApp) {
         app.dispatch(action);
     }
     app.menu_seen.clear();
+}
+
+#[cfg(test)]
+mod tests {
+    use attic_core::strings;
+
+    use super::{DownloadResult, lyrics_snackbar};
+
+    #[test]
+    fn lyrics_messages_name_the_song_and_use_the_shared_strings() {
+        assert_eq!(
+            "Saved lyrics for Iravu Rail",
+            lyrics_snackbar("Iravu Rail", DownloadResult::Found)
+        );
+        assert_eq!(
+            strings::fmt(strings::MESSAGE_NO_LYRICS_FOUND, &[&"Iravu Rail"]),
+            lyrics_snackbar("Iravu Rail", DownloadResult::NotFound)
+        );
+        assert_eq!(
+            strings::MESSAGE_LYRICS_OFFLINE,
+            lyrics_snackbar("Iravu Rail", DownloadResult::Offline)
+        );
+    }
 }
