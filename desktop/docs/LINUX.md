@@ -106,8 +106,8 @@ The script builds `attic-app`, fills `desktop/dist/Attic.AppDir` with `usr/bin/a
 
 ```toml
 [package.metadata.deb]
-maintainer = "Srivathsan V <srivathsan.v@silq.net>"
-copyright = "2026 Srivathsan V"
+maintainer = "@MAINTAINER@"
+copyright = "2026 Attic contributors"
 license-file = ["../../../LICENSE", "4"]
 extended-description = "Attic plays the music files on your computer: no account, no streaming, no ads."
 section = "sound"
@@ -128,6 +128,8 @@ assets = [
   ["../../../app/src/main/assets/moods", "usr/share/attic/assets/moods", "644"],
 ]
 ```
+
+`desktop/scripts/bundle-linux.sh` renders `desktop/packaging/linux/debian-control` into `desktop/dist/debian/control`, replacing `@MAINTAINER@` with the value of `ATTIC_DEB_MAINTAINER`. Without that variable the script uses `git config user.name` and `git config user.email`; when neither gives a value it stops with an error. Use the same value for the `maintainer` field above if you build with `cargo deb`. CI builds an AppImage and does not build a `.deb`.
 
 The asset paths are relative to `desktop/crates/attic-app` and assume Cargo's normal workspace target folder, `desktop/target`. Run `cargo deb -p attic-app` from `desktop/` on the Linux machine. The `depends` and `recommends` lines use Ubuntu 24.04 package names; `desktop/packaging/linux/debian-control` carries the same values for a traditional Debian build. Change the names for Fedora or another distribution.
 
