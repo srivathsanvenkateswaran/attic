@@ -1774,9 +1774,20 @@ pub fn browse_tile(
         let art_size = if large { 64.0 } else { 56.0 };
         let end_padding = if large { 12.0 } else { 8.0 };
         let text_width = (width - 16.0 - end_padding - 8.0 - art_size).max(1.0);
+        let title_size = if large {
+            Vec2::ZERO
+        } else {
+            foundation::measure_text(ui, TextStyle::BrowseTitle, title, text_width, 2)
+        };
+        let text_height = if large {
+            24.0 + 2.0 + 16.0
+        } else {
+            title_size.y
+        };
+        let text_top = rect.center().y - text_height * 0.5;
         let text_rect = Rect::from_min_max(
-            pos2(rect.min.x + 16.0, rect.min.y),
-            pos2(rect.min.x + 16.0 + text_width, rect.max.y),
+            pos2(rect.min.x + 16.0, text_top),
+            pos2(rect.min.x + 16.0 + text_width, text_top + text_height),
         );
         let mut cut = false;
         if let Some(subtitle) = subtitle {
@@ -2344,6 +2355,66 @@ mod tests {
         assert_eq!(art[0].size(), Vec2::splat(64.0));
         assert!((art[0].max.x - (182.67 - 12.0)).abs() <= 0.1);
         assert!((art[0].center().y - 44.0).abs() <= 0.1);
+    }
+
+    #[test]
+    fn browse_tile_centres_the_text_block_against_its_art() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let painted = painted_text(&ctx, vec2(400.0, 100.0), |ui| {
+            ui.allocate_ui_with_layout(vec2(182.67, 100.0), Layout::top_down(Align::LEFT), |ui| {
+                browse_tile(ui, "Bollywood", Some("12 songs"), None, |ui, size| {
+                    ui.allocate_space(vec2(size, size));
+                });
+            });
+        });
+        let title = painted
+            .iter()
+            .find(|(_, text, _)| text == "Bollywood")
+            .expect("the title is painted");
+        let count = painted
+            .iter()
+            .find(|(_, text, _)| text == "12 songs")
+            .expect("the count is painted");
+        let block_center = (title.0.min.y + count.0.max.y) * 0.5;
+        assert!(
+            (block_center - 44.0).abs() <= 2.0,
+            "text at {block_center}, art centred at 44"
+        );
+
+        let painted = painted_text(&ctx, vec2(400.0, 100.0), |ui| {
+            ui.allocate_ui_with_layout(vec2(182.67, 100.0), Layout::top_down(Align::LEFT), |ui| {
+                browse_tile(
+                    ui,
+                    "A very long name for a playlist",
+                    None,
+                    None,
+                    |ui, size| {
+                        ui.allocate_space(vec2(size, size));
+                    },
+                );
+            });
+        });
+        assert!(
+            painted
+                .iter()
+                .any(|(_, text, _)| text.contains("A very long")),
+            "the long title is painted"
+        );
+        let top = painted
+            .iter()
+            .map(|(rect, _, _)| rect.min.y)
+            .fold(f32::INFINITY, f32::min);
+        let bottom = painted
+            .iter()
+            .map(|(rect, _, _)| rect.max.y)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            ((top + bottom) * 0.5 - 36.0).abs() <= 2.0,
+            "text block at {}..{}, art centred at 36",
+            top,
+            bottom
+        );
     }
 
     #[test]
