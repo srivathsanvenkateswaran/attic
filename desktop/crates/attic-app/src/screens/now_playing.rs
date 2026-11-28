@@ -1298,6 +1298,7 @@ mod tests {
 
     fn lyrics_model() -> LyricsModel {
         LyricsModel {
+            track: None,
             track_key: Some("song-1".into()),
             body: LyricsBody::Synced {
                 lines: vec![
