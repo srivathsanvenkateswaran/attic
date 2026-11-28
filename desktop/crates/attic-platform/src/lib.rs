@@ -6,6 +6,7 @@
 pub mod dialogs;
 pub mod media_controls;
 pub mod menus;
+pub mod open_files;
 pub mod paths;
 pub mod power;
 pub mod thread_priority;
