@@ -25,7 +25,6 @@ Windows and Linux round, which starts when macOS is done.
 | # | Finding | Systems | State |
 |---|---|---|---|
 | W1 | Fallback fonts for Tamil, Devanagari, CJK, symbols and emoji were loaded only from macOS paths (`attic-kit/src/theme.rs`) | Windows, Linux | Windows now loads Nirmala UI, Yu Gothic/Meiryo, Microsoft YaHei, Malgun Gothic and the Segoe UI symbol and emoji faces from `%WINDIR%\Fonts`, skipping missing files. Linux needs no fixed table: eframe 0.37 has `system_fonts` in its default features and the workspace does not disable defaults, so its `SystemFontProvider` asks fontconfig for missing scripts. Install the Noto packages in `docs/LINUX.md`. Needs a machine to confirm the faces cover every title. |
-
 | W2 | The folder-permission message has only macOS wording (`desktop_empty_folder_denied_body_macos`) | Windows, Linux | open |
 | W3 | "Show in folder" needs a per-system command: `open -R`, `explorer /select,`, the FileManager1 D-Bus call or `xdg-open` on the parent | all | implemented in `attic_platform::reveal`, reached through `AppAction::RevealInFolder`; needs a real machine on each system |
 | W4 | The tray icon on Linux needs `gtk::init` and a GTK main loop on its own thread; winit runs none | Linux | `attic_platform::linux_tray::ensure_gtk_loop` starts a GTK loop on a thread from `Tray::new`; GTK objects are still created on the main thread, so this needs a real Linux desktop to confirm |
@@ -75,3 +74,7 @@ verify a locally built library.
 Listening tests (gapless joins, crossfades, the equaliser), media keys and the system media panel,
 the tray or AppIndicator, file associations and "Open with", the installers, HiDPI scaling, and
 analysis speed under each system's background priority.
+
+The first window size uses the monitor size from winit 0.30 minus 32 points of vertical reserve:
+that version has no `work_area()` API. Check on each system that the reserve matches the taskbar or
+dock, and that a window restored from a second monitor appears on a connected one.
