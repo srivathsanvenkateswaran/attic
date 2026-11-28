@@ -66,12 +66,6 @@ type DecodedCovers = RefCell<HashMap<(CoverKey, u32), Option<Arc<Cover>>>>;
 
 static PENDING: Mutex<Option<PendingShare>> = Mutex::new(None);
 
-/// Renders one card to PNG bytes. `covers` is the source for art and cover seeds.
-#[cfg(test)]
-pub fn render_card_png(card: &RecapCardData, covers: &dyn Covers) -> Result<Vec<u8>, ShareError> {
-    render_with(card, covers, None)
-}
-
 /// The full pass, with an optional slot the offscreen cover source can read the harness context
 /// from. Textures belong to the context that renders them; the main app's textures cannot be used
 /// in this second renderer.
@@ -305,15 +299,20 @@ fn now_secs() -> i64 {
 mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     use attic_store::Store;
+    use attic_store::settings::ThemeMode;
     use egui::Color32;
 
     use super::*;
+    use crate::app::{DebugLaunch, PlatformHandles, WindowState, wiring};
     use crate::covers::CoverTextures;
     use crate::model::recap::CardContent;
     use crate::screens::NoCovers;
     use crate::screens::recap::{card_seed, test_data};
+    use crate::services::Services;
 
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -405,5 +404,69 @@ mod tests {
             pixel.0,
             expected
         );
+    }
+
+    /// Save opens a native dialog, which cannot be scripted headlessly. This drives the render
+    /// and the write that follow a dialog selection, on an app launched against the fixtures.
+    #[test]
+    fn save_from_the_fixture_app_writes_a_share_image() {
+        let dir = tempfile::tempdir().expect("a temporary cache");
+        let store = Store::open(Path::new(":memory:")).expect("an in-memory store");
+        let services = Services::with_store_and_cache(store, dir.path().join("cache"))
+            .expect("services over the fixtures");
+        let music =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../attic-library/tests/fixtures/Music");
+        let args = [
+            "--attic-folder".to_owned(),
+            music.to_string_lossy().into_owned(),
+            "--attic-seed-listens".to_owned(),
+            "12".to_owned(),
+            "--attic-screen".to_owned(),
+            "story".to_owned(),
+        ];
+        let mut app = AtticApp::assemble(
+            services,
+            Context::default(),
+            DebugLaunch::parse(&args),
+            WindowState {
+                width: 1280,
+                height: 800,
+                position: None,
+                fullscreen: false,
+                maximized: false,
+            },
+            ThemeMode::Dark,
+            PlatformHandles {
+                menu: None,
+                tray: None,
+                media: None,
+            },
+        );
+        wiring::apply_debug_launch(&mut app);
+        let until = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < until
+            && (app.services.library.library().tracks.is_empty()
+                || app.services.recap.snapshot().recaps.is_empty())
+        {
+            wiring::pump(&mut app);
+            thread::sleep(Duration::from_millis(20));
+        }
+        wiring::pump(&mut app);
+        let card = current_card(&app).expect("a card from the seeded fixtures");
+        let context = Arc::new(Mutex::new(None));
+        let covers = OffscreenCovers::new(&app.services.library, &app.covers, context.clone());
+        let bytes = match render_with(&card, &covers, Some(context)) {
+            Ok(bytes) => bytes,
+            Err(ShareError::Render(message)) => {
+                eprintln!("no GPU for the share image save test here: {message}");
+                return;
+            }
+            Err(error) => panic!("unexpected share image error: {error}"),
+        };
+        let path = std::env::temp_dir().join("attic-recap-fixture.png");
+        fs::write(&path, &bytes).expect("the saved PNG");
+        let image = image::load_from_memory(&bytes).expect("a PNG");
+        assert_eq!((image.width(), image.height()), (1080, 1920));
+        eprintln!("saved the share image to {}", path.display());
     }
 }
