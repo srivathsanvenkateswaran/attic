@@ -1362,7 +1362,7 @@ fn backup(app: &mut AtticApp, events: Vec<BackupIntent>) {
                     apply_settings: true,
                 },
             ),
-            BackupIntent::Dismiss => act(app, AppAction::CloseDialog),
+            BackupIntent::Dismiss => act(app, AppAction::DismissBackup),
         }
     }
 }

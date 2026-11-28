@@ -6,6 +6,7 @@ use std::sync::Once;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use attic_core::records::{Liked, Lyrics};
 use attic_store::Store;
 use attic_store::settings::ThemeMode;
 use crossbeam_channel::unbounded;
@@ -13,6 +14,7 @@ use egui::{Event, Key, Modifiers, Pos2, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
+use crate::model::settings::backup::BackupStatus;
 use crate::route::{Dialog, Overlay, PopupMenu, Route, Tab};
 use crate::services::Services;
 use crate::services::player::PlayerCommand;
@@ -91,6 +93,18 @@ fn test_app() -> AtticApp {
     app
 }
 
+fn pump_until(app: &mut AtticApp, mut ready: impl FnMut(&AtticApp) -> bool) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < until {
+        super::wiring::pump(app);
+        if ready(app) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    panic!("the backup job did not finish in time");
+}
+
 fn harness(app: AtticApp) -> Harness<'static, AtticApp> {
     harness_sized(app, 1280.0, 800.0)
 }
@@ -146,6 +160,172 @@ fn press_key(h: &mut Harness<'_, AtticApp>, key: Key) {
 fn dispatch(h: &mut Harness<'_, AtticApp>, action: AppAction) {
     h.state_mut().actions.push(action);
     settle(h);
+}
+
+#[test]
+fn backup_status_reaches_the_settings_rows() {
+    let mut app = test_app();
+    app.backup_status = BackupStatus::Reading;
+    let rows = super::draw::test_backup_rows(&app);
+    assert!(!rows.enabled);
+    assert_eq!(None, rows.save_status);
+    assert_eq!(
+        Some(attic_core::strings::SETTINGS_BACKUP_RESTORING),
+        rows.restore_status
+    );
+}
+
+#[test]
+fn the_restore_question_carries_a_summary_from_our_own_file() {
+    use crate::services::backup::BackupSummary;
+
+    let source = test_app();
+    let key = source.services.library.library().tracks[0].key.clone();
+    source
+        .services
+        .store
+        .insert_liked(&[Liked {
+            track_key: key.clone(),
+            liked_at: 10,
+        }])
+        .unwrap();
+    source
+        .services
+        .store
+        .save_lyrics_many(&[Lyrics {
+            track_key: key,
+            synced: None,
+            plain: Some("words".to_owned()),
+            instrumental: false,
+            found: true,
+            fetched_at: 11,
+            source: "lrclib".to_owned(),
+        }])
+        .unwrap();
+    let dir = tempfile::tempdir().expect("a temporary backup folder");
+    let file = dir.path().join("backup.json");
+    source.services.backup.write_to(&file).unwrap();
+    let backup = source.services.backup.read_from(&file).unwrap();
+    let expected = BackupSummary::of(&backup);
+    assert!(expected.created_at > 0);
+    assert_eq!(1, expected.lyrics);
+
+    let mut app = test_app();
+    app.start_backup_read(file);
+    pump_until(&mut app, |app| {
+        matches!(app.router.dialog, Some(Dialog::RestoreConfirm { .. }))
+    });
+    assert_eq!(
+        Some(Dialog::RestoreConfirm { summary: expected }),
+        app.router.dialog
+    );
+}
+
+#[test]
+fn a_failed_save_reports_it_in_a_snackbar() {
+    let mut app = test_app();
+    let dir = tempfile::tempdir().expect("a temporary backup folder");
+    let file = dir.path().join("missing-folder/backup.json");
+    app.start_backup_save(file);
+    pump_until(&mut app, |app| app.backup_status == BackupStatus::Idle);
+    assert!(
+        app.router
+            .snackbars
+            .iter()
+            .any(|bar| bar.message == attic_core::strings::BACKUP_SAVE_FAILED),
+        "{:?}",
+        app.router.snackbars
+    );
+}
+
+#[test]
+fn the_full_flow_saves_and_restores_into_a_fresh_store() {
+    let mut source = test_app();
+    let key = source.services.library.library().tracks[0].key.clone();
+    source
+        .services
+        .store
+        .insert_liked(&[Liked {
+            track_key: key.clone(),
+            liked_at: 10,
+        }])
+        .unwrap();
+    source
+        .services
+        .store
+        .save_lyrics_many(&[Lyrics {
+            track_key: key,
+            synced: None,
+            plain: Some("words".to_owned()),
+            instrumental: false,
+            found: true,
+            fetched_at: 11,
+            source: "lrclib".to_owned(),
+        }])
+        .unwrap();
+    let dir = tempfile::tempdir().expect("a temporary backup folder");
+    let file = dir.path().join("backup.json");
+
+    source.start_backup_save(file.clone());
+    pump_until(&mut source, |app| app.backup_status == BackupStatus::Idle);
+    assert!(file.is_file());
+    assert!(
+        source
+            .router
+            .snackbars
+            .iter()
+            .any(|bar| bar.message == attic_core::strings::BACKUP_SAVED)
+    );
+
+    let mut fresh = test_app();
+    fresh.start_backup_read(file);
+    pump_until(&mut fresh, |app| {
+        matches!(app.router.dialog, Some(Dialog::RestoreConfirm { .. }))
+    });
+    assert!(matches!(
+        fresh.backup_status,
+        BackupStatus::Confirming { .. }
+    ));
+
+    fresh.dispatch(AppAction::ConfirmRestore {
+        apply_settings: true,
+    });
+    pump_until(&mut fresh, |app| {
+        matches!(app.router.dialog, Some(Dialog::RestoreResult { .. }))
+    });
+    assert!(matches!(
+        &fresh.backup_status,
+        BackupStatus::Restored { .. }
+    ));
+    let report = match &fresh.router.dialog {
+        Some(Dialog::RestoreResult { report }) => report,
+        _ => unreachable!("the pump opened the result dialog"),
+    };
+    assert_eq!(1, report.likes_added);
+    assert_eq!(1, report.lyrics_added);
+    assert_eq!(1, report.songs_matched);
+    assert_eq!(0, report.songs_missing);
+    assert_eq!(
+        vec![Liked {
+            track_key: source.services.library.library().tracks[0].key.clone(),
+            liked_at: 10,
+        }],
+        fresh.services.store.all_liked().unwrap()
+    );
+
+    let state = super::draw::test_backup_dialog(&fresh).expect("the result dialog model");
+    assert_eq!(
+        Some(crate::model::settings::backup::BackupDialog::Restored(
+            report.clone()
+        )),
+        state.dialog
+    );
+    let body = crate::model::settings::backup::restore_result_body(report);
+    assert!(body.starts_with("Added 1 favourite"), "{body}");
+    assert!(
+        body.contains("1 of 1 song in the backup is on this computer."),
+        "{body}"
+    );
 }
 
 #[test]

@@ -879,6 +879,9 @@ pub fn backup_progress(ui: &mut Ui, restoring: bool, _covers: &dyn Covers) -> Ve
 
 /// Draw the dialog the backup status asks for, if any.
 pub fn backup(ui: &mut Ui, state: &BackupUiState, covers: &dyn Covers) -> Vec<BackupIntent> {
+    if state.busy() {
+        return backup_progress(ui, state.restoring, covers);
+    }
     match &state.dialog {
         Some(BackupDialog::Confirm(summary)) => backup_confirm(ui, summary, covers),
         Some(BackupDialog::Restored(report)) => backup_result(ui, report, covers),
@@ -1153,6 +1156,25 @@ mod tests {
         draw(&context, RawInput::default(), |ui| {
             backup(ui, &state, &NoCovers)
         });
+    }
+
+    #[test]
+    fn a_running_job_keeps_its_progress_dialog_instead_of_the_question() {
+        let context = ctx();
+        let state = BackupUiState {
+            saving: false,
+            restoring: true,
+            confirm: Some(summary()),
+            restored: None,
+            problem: None,
+            dialog: Some(BackupDialog::Confirm(summary())),
+        };
+        assert!(
+            draw(&context, keys(&[Key::Escape]), |ui| backup(
+                ui, &state, &NoCovers
+            ))
+            .is_empty()
+        );
     }
 
     #[test]

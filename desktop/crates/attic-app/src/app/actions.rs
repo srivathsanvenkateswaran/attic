@@ -3,16 +3,21 @@
 //! A screen never calls a service. It pushes an `AppAction` into the per-frame queue it is given;
 //! the shell drains the queue after drawing and this module calls the real service methods.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::thread;
 
 use attic_audio::eq::{EqCurve, EqTarget};
-use attic_core::backup::Interests;
+use attic_core::backup::{Backup, Interests, RestoreReport};
 use attic_core::open_with::ExternalTrack;
 use attic_core::sleep_timer::SleepChoice;
 use attic_platform::dialogs::PendingDialog;
 use attic_store::settings::{ThemeMode, TransitionMode};
+use crossbeam_channel::Sender;
 
+use crate::model::settings::backup::{BackupStatus, BackupSummary, RestoreProblem};
 use crate::route::{Dialog, Overlay, PopupMenu, Route, Tab};
+use crate::services::backup::SongMatches;
 use crate::services::player::{PlayerCommand, RadioSeed, RepeatMode};
 
 use super::AtticApp;
@@ -145,6 +150,8 @@ pub enum AppAction {
     CloseTopmost,
     OpenDialog(Dialog),
     CloseDialog,
+    /// Close a backup dialog and return the status to idle. Ignored while work runs.
+    DismissBackup,
     OpenMenu(PopupMenu),
     CloseMenu,
     /// The restore dialog's confirm button.
@@ -458,11 +465,24 @@ impl AtticApp {
                 }
             }
             AppAction::CloseTopmost => {
-                self.router.close_topmost();
+                if self.router.menu.is_none()
+                    && self.router.dialog.as_ref().is_some_and(Dialog::is_backup)
+                {
+                    self.dismiss_backup();
+                } else {
+                    self.router.close_topmost();
+                }
             }
             AppAction::OpenDialog(Dialog::About) => super::about_window::open(self),
             AppAction::OpenDialog(dialog) => self.router.open_dialog(dialog),
-            AppAction::CloseDialog => self.router.close_dialog(),
+            AppAction::CloseDialog => {
+                if self.router.dialog.as_ref().is_some_and(Dialog::is_backup) {
+                    self.dismiss_backup();
+                } else {
+                    self.router.close_dialog();
+                }
+            }
+            AppAction::DismissBackup => self.dismiss_backup(),
             AppAction::OpenMenu(menu) => {
                 if let Some(anchor) = menu_anchor(&menu, &self.ctx) {
                     self.views.song_menu.anchor = anchor;
@@ -472,7 +492,7 @@ impl AtticApp {
             }
             AppAction::CloseMenu => self.router.close_menu(),
             AppAction::ConfirmRestore { apply_settings } => {
-                self.confirm_restore(apply_settings);
+                self.start_backup_restore(apply_settings);
             }
             AppAction::Snackbar(message) => self.router.snackbar(message),
 
@@ -568,12 +588,16 @@ impl AtticApp {
             }
             AppAction::RescanLibrary => self.services.library.rescan(),
             AppAction::BackUp => {
-                self.pending.backup = Some(attic_platform::dialogs::save_backup(
-                    attic_platform::dialogs::suggested_backup_name(),
-                ));
+                if self.backup_status == BackupStatus::Idle && self.pending.backup.is_none() {
+                    self.pending.backup = Some(attic_platform::dialogs::save_backup(
+                        attic_platform::dialogs::suggested_backup_name(),
+                    ));
+                }
             }
             AppAction::Restore => {
-                self.pending.restore = Some(attic_platform::dialogs::open_backup());
+                if self.backup_status == BackupStatus::Idle && self.pending.restore.is_none() {
+                    self.pending.restore = Some(attic_platform::dialogs::open_backup());
+                }
             }
 
             AppAction::DownloadLyrics => self.services.lyrics.download(),
@@ -667,35 +691,125 @@ impl AtticApp {
         let next = (self.ctx.zoom_factor() + delta).clamp(0.8, 2.0);
         self.ctx.set_zoom_factor(next);
     }
+}
 
-    fn confirm_restore(&mut self, apply_settings: bool) {
-        let Some(path) = self.restore_path.take() else {
-            self.router.close_dialog();
+/// Progress sent from a backup job to `wiring::pump`. The job owns the file work; the main thread
+/// only applies the status change and the message that goes with it.
+pub(crate) enum BackupEvent {
+    Saved {
+        ok: bool,
+    },
+    Ready {
+        /// Boxed to keep the small progress events cheap to move through the channel.
+        backup: Box<Backup>,
+        summary: BackupSummary,
+    },
+    ReadFailed(RestoreProblem),
+    Restored {
+        report: RestoreReport,
+    },
+    RestoreFailed(RestoreProblem),
+}
+
+/// Runs one backup job on its own thread and posts the result back. Every slow step uses this, so
+/// a 64 MB read never holds up a frame.
+pub(crate) fn spawn_backup_job(
+    tx: Sender<BackupEvent>,
+    job: impl FnOnce() -> BackupEvent + Send + 'static,
+) {
+    thread::spawn(move || {
+        if tx.send(job()).is_err() {
+            log::warn!("the app stopped before a backup job finished");
+        }
+    });
+}
+
+impl AtticApp {
+    /// Writes the chosen file off the UI thread. Only `Idle` starts a second job.
+    pub(super) fn start_backup_save(&mut self, path: PathBuf) {
+        let Some(next) = self.backup_status.clone().begin_save() else {
             return;
         };
-        let library = self.services.library.library();
-        match self.services.backup.restore_from(
-            &path,
-            &library.track_by_key.keys().cloned().collect(),
-            apply_settings,
-        ) {
-            Ok(report) => self.router.snackbar(
-                if report.likes_added > 0
-                    || report.playlists_added > 0
-                    || report.listens_added > 0
-                    || report.lyrics_added > 0
-                {
-                    attic_core::strings::RESTORE_DONE_TITLE
-                } else {
-                    attic_core::strings::DESKTOP_RESTORE_DONE_NOTHING
-                },
-            ),
+        self.backup_status = next;
+        self.router.open_dialog(Dialog::BackupProgress);
+        let service = self.services.backup.clone();
+        let tx = self.backup_tx.clone();
+        spawn_backup_job(tx, move || {
+            let ok = match service.write_to(&path) {
+                Ok(()) => true,
+                Err(error) => {
+                    log::warn!("cannot save a backup: {error}");
+                    false
+                }
+            };
+            BackupEvent::Saved { ok }
+        });
+    }
+
+    /// Reads the chosen file off the UI thread and prepares the question.
+    pub(super) fn start_backup_read(&mut self, path: PathBuf) {
+        let Some(next) = self.backup_status.clone().begin_read() else {
+            return;
+        };
+        self.backup_status = next;
+        self.router.open_dialog(Dialog::BackupProgress);
+        let service = self.services.backup.clone();
+        let tx = self.backup_tx.clone();
+        spawn_backup_job(tx, move || match service.read_from(&path) {
+            Ok(backup) => BackupEvent::Ready {
+                summary: BackupSummary::of(&backup),
+                backup: Box::new(backup),
+            },
             Err(error) => {
-                log::warn!("cannot restore a backup: {error}");
-                self.router
-                    .open_dialog(Dialog::RestoreProblem(error.problem()));
+                log::warn!("cannot read the backup: {error}");
+                BackupEvent::ReadFailed(error.problem())
             }
+        });
+    }
+
+    /// Closes the question, result or problem. A running job keeps its progress dialog.
+    pub(super) fn dismiss_backup(&mut self) {
+        let can_close = !self.backup_status.ui().busy();
+        if let Some(next) = self.backup_status.clone().dismiss() {
+            self.backup_status = next;
+            self.pending_backup = None;
         }
+        if can_close {
+            self.router.close_dialog();
+        }
+    }
+
+    /// Merges the file the person just confirmed. The library is captured before the job starts so
+    /// the worker never has to reach back into an app service.
+    pub(super) fn start_backup_restore(&mut self, apply_settings: bool) {
+        let Some(next) = self.backup_status.clone().begin_restore() else {
+            return;
+        };
+        let Some(backup) = self.pending_backup.take() else {
+            log::warn!("the backup to restore is gone");
+            self.backup_status = BackupStatus::Idle;
+            return;
+        };
+        self.backup_status = next;
+        self.router.open_dialog(Dialog::BackupProgress);
+        let service = self.services.backup.clone();
+        let library = self.services.library.library();
+        let tx = self.backup_tx.clone();
+        spawn_backup_job(tx, move || {
+            match service.restore_library(&backup, &library, apply_settings) {
+                Ok(mut report) => {
+                    let keys: BTreeSet<String> = library.track_by_key.keys().cloned().collect();
+                    let matches = SongMatches::of(&backup, &keys);
+                    report.songs_matched = i32::try_from(matches.matched.len()).unwrap_or(i32::MAX);
+                    report.songs_missing = i32::try_from(matches.missing.len()).unwrap_or(i32::MAX);
+                    BackupEvent::Restored { report }
+                }
+                Err(error) => {
+                    log::warn!("cannot restore a backup: {error}");
+                    BackupEvent::RestoreFailed(error.problem())
+                }
+            }
+        });
     }
 }
 
@@ -904,6 +1018,67 @@ mod tests {
         assert!(!app.dark);
         app.dispatch(AppAction::Snackbar("Saved".into()));
         assert_eq!(app.router.snackbars[0].message, "Saved");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_read_does_not_hold_up_a_frame() {
+        use std::process::Command;
+
+        use crate::model::settings::backup::BackupStatus;
+        use crate::services::backup::RestoreProblem;
+
+        let (mut app, root) = test_app();
+        // A pipe holds the read open until a writer finishes. The app starts the read and returns;
+        // the worker is still inside `read_from` while the next frame is drawn.
+        let file = root.path().join("slow.json");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&file)
+                .status()
+                .expect("mkfifo")
+                .success()
+        );
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            std::fs::write(file, b"not a backup").expect("write to the pipe");
+        });
+
+        let started = Instant::now();
+        app.start_backup_read(root.path().join("slow.json"));
+        assert!(
+            started.elapsed() < Duration::from_millis(150),
+            "starting a read took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(BackupStatus::Reading, app.backup_status);
+
+        let ctx = app.ctx.clone();
+        let frame = Instant::now();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::Vec2::new(1280.0, 800.0),
+                )),
+                ..egui::RawInput::default()
+            },
+            |ui| super::super::draw::ui(&mut app, ui),
+        );
+        output.textures_delta.clear();
+        assert!(
+            frame.elapsed() < Duration::from_millis(200),
+            "a frame took {:?} while a backup was being read",
+            frame.elapsed()
+        );
+        writer.join().expect("the writer finished");
+        assert!(wait_for(|| {
+            super::super::wiring::pump(&mut app);
+            app.backup_status
+                == BackupStatus::Failed {
+                    problem: RestoreProblem::NotABackup,
+                }
+        }));
     }
 
     #[test]

@@ -35,6 +35,8 @@ const DIALOG_GAP: f32 = 16.0;
 const BUTTON_GAP: f32 = 8.0;
 const BUTTON_HEIGHT: f32 = 40.0;
 const MAX_CONTENT: f32 = 96.0;
+/// A dialog's sentence wraps inside the surface instead of running past its edge.
+const DIALOG_BODY_MAX_LINES: usize = 8;
 const FIELD_HEIGHT: f32 = 56.0;
 const FIELD_TOP_SPACE: f32 = 8.0;
 const FIELD_TEXT_PAD: f32 = 16.0;
@@ -221,7 +223,16 @@ fn measures(ui: &Ui, opts: &DialogOpts<'_>, head: &DialogHead<'_>, width: f32) -
     };
     let body_h = opts
         .body
-        .map(|body| measure_text(ui, TextStyle::BodyMedium, body, inner, usize::MAX).y)
+        .map(|body| {
+            measure_text(
+                ui,
+                TextStyle::BodyMedium,
+                body,
+                inner,
+                DIALOG_BODY_MAX_LINES,
+            )
+            .y
+        })
         .unwrap_or(0.0);
     let requested = opts.content_height.unwrap_or(0.0).max(0.0);
     (head_h, body_h, requested)
@@ -436,7 +447,14 @@ pub fn dialog(
                     DialogHead::None => {}
                 }
                 if let Some(body) = opts.body {
-                    let h = (measure_text(ui, TextStyle::BodyMedium, body, inner, usize::MAX).y)
+                    let h = (measure_text(
+                        ui,
+                        TextStyle::BodyMedium,
+                        body,
+                        inner,
+                        DIALOG_BODY_MAX_LINES,
+                    )
+                    .y)
                         .min(body_h);
                     paint_text(
                         ui,
@@ -449,7 +467,7 @@ pub fn dialog(
                             body,
                             faded_colors.on_surface_variant,
                             inner,
-                            usize::MAX,
+                            DIALOG_BODY_MAX_LINES,
                             Align::LEFT,
                         ),
                         Align2::LEFT_TOP,
