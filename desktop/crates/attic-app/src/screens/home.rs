@@ -1708,6 +1708,259 @@ mod tests {
         );
     }
 
+    fn click_at(
+        ctx: &egui::Context,
+        model: &HomeModel,
+        size: Vec2,
+        point: Pos2,
+        button: egui::PointerButton,
+    ) -> Vec<Intent> {
+        let mut seen = Vec::new();
+        for events in [
+            vec![egui::Event::PointerMoved(point)],
+            vec![
+                egui::Event::PointerMoved(point),
+                egui::Event::PointerButton {
+                    pos: point,
+                    button,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            vec![
+                egui::Event::PointerMoved(point),
+                egui::Event::PointerButton {
+                    pos: point,
+                    button,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        ] {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    events,
+                    ..egui::RawInput::default()
+                },
+                |ui| {
+                    let area = Rect::from_min_max(
+                        pos2(attic_kit::space::RAIL, 100.0),
+                        pos2(size.x, size.y),
+                    );
+                    ui.scope_builder(
+                        UiBuilder::new()
+                            .max_rect(area)
+                            .layout(Layout::top_down(Align::LEFT)),
+                        |ui| seen = show(ui, model, &crate::screens::NoCovers),
+                    );
+                },
+            )
+            .drop_without_applying_deltas();
+        }
+        seen
+    }
+
+    fn bare_sections() -> HomeModel {
+        let mut model = full_model();
+        model.shortcuts.clear();
+        model.wrapped = None;
+        model.speed_dial.clear();
+        model.taste_mixes.clear();
+        model.moods.clear();
+        model.ask_for_moods = false;
+        model.recent_tracks.tracks.clear();
+        model.on_repeat.tracks.clear();
+        model.not_lately.tracks.clear();
+        model.newly_added.tracks.clear();
+        model.start_listening.tracks.clear();
+        model.folders.clear();
+        model.biggest_albums.clear();
+        model.biggest_artists.clear();
+        model.spotlight = None;
+        model.folder_problem = None;
+        model
+    }
+
+    #[test]
+    fn clicking_the_shortcuts_and_recap_card_reports_their_intents() {
+        let model = full_model();
+        let size = vec2(1280.0, 800.0);
+        let primary = egui::PointerButton::Primary;
+        assert_eq!(
+            click_at(&context(), &model, size, pos2(130.0, 180.0), primary),
+            vec![Intent::OpenFavourites]
+        );
+        assert_eq!(
+            click_at(&context(), &model, size, pos2(200.0, 180.0), primary),
+            vec![Intent::OpenAlbum {
+                key: "paper-lanterns".to_owned()
+            }]
+        );
+        assert_eq!(
+            click_at(&context(), &model, size, pos2(550.0, 180.0), primary),
+            vec![Intent::OpenPlaylist {
+                key: "Hindi Hits".to_owned()
+            }]
+        );
+        assert_eq!(
+            click_at(&context(), &model, size, pos2(130.0, 450.0), primary),
+            vec![Intent::OpenRecap]
+        );
+    }
+
+    #[test]
+    fn clicking_an_instant_mix_starts_radio_or_opens_its_menu() {
+        let model = full_model();
+        let size = vec2(1280.0, 800.0);
+        let point = pos2(620.0, 540.0);
+        assert_eq!(
+            click_at(
+                &context(),
+                &model,
+                size,
+                point,
+                egui::PointerButton::Primary
+            ),
+            vec![Intent::StartMix {
+                key: "mix-0".to_owned(),
+                context: "Radio · Porch Light".to_owned(),
+            }]
+        );
+        let menu = click_at(
+            &context(),
+            &model,
+            size,
+            point,
+            egui::PointerButton::Secondary,
+        );
+        assert!(
+            menu.iter().any(|intent| matches!(
+                intent,
+                Intent::ShowMenu { key, title, at }
+                    if key == "mix-0" && title == "Porch Light" && at.x.is_finite() && at.y.is_finite()
+            )),
+            "expected the mix menu intent, got {menu:?}"
+        );
+    }
+
+    #[test]
+    fn clicking_the_sections_and_mood_prompt_reports_their_intents() {
+        let model = full_model();
+        let size = vec2(1280.0, 2200.0);
+        let primary = egui::PointerButton::Primary;
+        let played = click_at(&context(), &model, size, pos2(130.0, 870.0), primary);
+        assert!(
+            played.iter().any(|intent| matches!(
+                intent,
+                Intent::Play { keys, index, context }
+                    if keys.len() == 4 && *index == 0 && context == "Mix: Mira Okafor and more"
+            )),
+            "expected the mix to play from its first song, got {played:?}"
+        );
+        assert_eq!(
+            click_at(&context(), &model, size, pos2(200.0, 1320.0), primary),
+            vec![Intent::OpenInterests]
+        );
+        assert_eq!(
+            click_at(&context(), &model, size, pos2(270.0, 1320.0), primary),
+            vec![Intent::DismissMoodPrompt]
+        );
+        assert_eq!(
+            click_at(&context(), &model, size, pos2(130.0, 1380.0), primary),
+            vec![Intent::OpenMood {
+                name: strings::MOOD_CHILL.to_owned()
+            }]
+        );
+        let menu = click_at(
+            &context(),
+            &model,
+            vec2(1280.0, 3200.0),
+            pos2(330.0, 2500.0),
+            primary,
+        );
+        assert!(
+            menu.iter().any(|intent| matches!(
+                intent,
+                Intent::ShowMenu { key, title, .. }
+                    if key == "paper-lanterns-Mira Okafor" && title == "Paper Lanterns"
+            )),
+            "expected the song row's menu intent, got {menu:?}"
+        );
+    }
+
+    #[test]
+    fn clicking_a_song_tile_plays_its_shelf() {
+        let mut model = bare_sections();
+        model.recent_tracks = full_model().recent_tracks;
+        let seen = click_at(
+            &context(),
+            &model,
+            vec2(1280.0, 800.0),
+            pos2(130.0, 260.0),
+            egui::PointerButton::Primary,
+        );
+        assert!(
+            seen.iter().any(|intent| matches!(
+                intent,
+                Intent::Play { context, index, .. }
+                    if context == strings::HOME_RECENTLY_PLAYED && *index == 0
+            )),
+            "expected the shelf to play from its first song, got {seen:?}"
+        );
+    }
+
+    #[test]
+    fn clicking_an_artist_tile_opens_the_artist() {
+        let mut model = bare_sections();
+        model.biggest_artists = full_model().biggest_artists;
+        assert_eq!(
+            click_at(
+                &context(),
+                &model,
+                vec2(1280.0, 800.0),
+                pos2(170.0, 260.0),
+                egui::PointerButton::Primary,
+            ),
+            vec![Intent::OpenArtist {
+                key: "mira".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn clicking_state_actions_reports_their_intents() {
+        let size = vec2(1280.0, 800.0);
+        let primary = egui::PointerButton::Primary;
+        let problem = problem_model();
+        assert!(
+            click_at(&context(), &problem, size, pos2(130.0, 270.0), primary)
+                .iter()
+                .any(|intent| matches!(
+                    intent,
+                    Intent::Retry { folder }
+                        if folder.as_deref() == Some(std::path::Path::new("/music/Hindi"))
+                ))
+        );
+        assert!(
+            click_at(&context(), &problem, size, pos2(270.0, 270.0), primary)
+                .contains(&Intent::OpenLibrarySettings)
+        );
+        assert!(
+            click_at(&context(), &problem, size, pos2(800.0, 159.0), primary)
+                .iter()
+                .any(|intent| matches!(
+                    intent,
+                    Intent::DismissFolderProblem { key } if key == "/music/Hindi"
+                ))
+        );
+        let empty = empty_model();
+        assert!(
+            click_at(&context(), &empty, size, pos2(480.0, 450.0), primary)
+                .contains(&Intent::AddFolder)
+        );
+    }
+
     #[test]
     fn screenshot_states() {
         let shots = [
