@@ -555,20 +555,39 @@ fn a_warm_start_feeds_services_without_a_scan_event() {
         "the debug album page lists its songs"
     );
 
-    let snapshot = app.services.recap.snapshot();
-    assert_eq!(12, snapshot.listen_count, "stored listens reach Recap");
-    let page = build_recap_page(
-        &snapshot,
-        &library,
-        &app.services.player.state(),
-        RecapPeriod::Year,
-        None,
-    );
+    // Recap rebuilds on its worker after the library arrives; wait for that rebuild rather than
+    // reading the snapshot once.
+    let until = Instant::now() + Duration::from_secs(10);
+    let page = loop {
+        super::wiring::pump(&mut app);
+        let snapshot = app.services.recap.snapshot();
+        let page = build_recap_page(
+            &snapshot,
+            &library,
+            &app.services.player.state(),
+            RecapPeriod::Year,
+            None,
+        );
+        if page.state == RecapLoadState::Loaded || Instant::now() >= until {
+            assert_eq!(12, snapshot.listen_count, "stored listens reach Recap");
+            break page;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
     assert_eq!(RecapLoadState::Loaded, page.state);
     assert!(!page.cards.is_empty(), "Recap has cards");
     assert_eq!(6, page.top_songs.len());
 
-    let feed = app.services.home.snapshot();
+    // The home feed also rebuilds on its worker; wait for it.
+    let until = Instant::now() + Duration::from_secs(10);
+    let feed = loop {
+        super::wiring::pump(&mut app);
+        let feed = app.services.home.snapshot();
+        if (feed.moods_built && feed.shelves.on_repeat.len() == 6) || Instant::now() >= until {
+            break feed;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
     assert!(feed.moods_built);
     assert_eq!(6, feed.shelves.on_repeat.len(), "Home built its shelves");
 
