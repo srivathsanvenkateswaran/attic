@@ -9,7 +9,7 @@
 //!   story, `firstrun`, `scanning`, `empty` and `drop` the window states, and `songmenu:KEY` the
 //!   song menu. Dialog names include `newplaylist`, `addtoplaylist`, `deleteplaylist`,
 //!   `addsongs:ID`, `language:KEY`, `share:KEY`, `sleeptimer`, `equaliserdialog`, `about` and
-//!   `restore`.
+//!   `restore`, `restored`.
 //! - `--attic-theme light|dark|system` override the stored theme for this run.
 //! - `--attic-size WxH` open the window at this size, clamped to the minimum.
 //! - `--attic-screenshot PATH` save one PNG of the loaded app to PATH, then close the window.
@@ -201,6 +201,17 @@ pub fn screen(name: &str) -> Option<LaunchScreen> {
                 lyrics: 7,
             },
         })),
+        "restored" => Some(LaunchScreen::Dialog(Dialog::RestoreResult {
+            report: attic_core::backup::RestoreReport {
+                likes_added: 3,
+                playlists_added: 1,
+                listens_added: 12,
+                lyrics_added: 4,
+                songs_matched: 7,
+                songs_missing: 1,
+                ..Default::default()
+            },
+        })),
         "songmenu" => Some(LaunchScreen::Menu(PopupMenu::Track {
             key: key.to_owned(),
         })),
@@ -382,6 +393,14 @@ mod tests {
             screen("nowplaying"),
             Some(LaunchScreen::Overlay(Overlay::NowPlaying))
         );
+        assert!(matches!(
+            screen("restore"),
+            Some(LaunchScreen::Dialog(Dialog::RestoreConfirm { .. }))
+        ));
+        assert!(matches!(
+            screen("restored"),
+            Some(LaunchScreen::Dialog(Dialog::RestoreResult { .. }))
+        ));
         assert_eq!(screen("elsewhere"), None);
     }
 }
