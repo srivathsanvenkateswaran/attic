@@ -22,7 +22,7 @@ use super::AtticApp;
 use super::actions::AppAction;
 use super::platform;
 
-fn id() -> Id {
+pub(crate) fn id() -> Id {
     Id::unique("attic.app_menu")
 }
 
