@@ -12,6 +12,7 @@ pub mod open_files;
 mod platform;
 mod repaint;
 mod screenshot;
+pub mod share_image;
 mod wiring;
 
 use std::path::PathBuf;
@@ -31,7 +32,9 @@ use parking_lot::Mutex;
 use self::screenshot::Screenshot;
 
 use crate::covers::CoverTextures;
+use crate::model::recap::StoryModel;
 use crate::route::Router;
+use crate::screens::recap::StoryViewState;
 use crate::services::Services;
 use crate::services::ServicesError;
 use crate::services::analysis::AnalysisSnapshot;
@@ -41,6 +44,9 @@ use crate::services::lyrics::LyricsEvent;
 
 pub use actions::AppAction;
 pub use debug_launch::DebugLaunch;
+/// Called by the Recap story's intent mapping once it lands.
+#[allow(unused_imports)]
+pub use share_image::{ShareKind, share_recap_card};
 /// Call from the rail's mark on Windows and Linux; see `platform::show_app_menu`.
 #[allow(unused_imports)]
 pub(crate) use platform::show_app_menu;
@@ -88,6 +94,9 @@ pub struct AtticApp {
     pub menu_seen: Vec<MenuAction>,
     /// True while the separate About window exists.
     pub about_window: bool,
+    /// The Recap story the shell draws; the share image reads its current card.
+    pub recap_story: Option<StoryModel>,
+    pub story_view: StoryViewState,
     pub recap_available: bool,
     pub played_from_launch: bool,
     /// True while a text field owns focus, so Space and Escape stay with the field.
@@ -218,6 +227,8 @@ impl AtticApp {
             volume_before_mute: None,
             menu_seen: Vec::new(),
             about_window: false,
+            recap_story: None,
+            story_view: StoryViewState::default(),
             recap_available: false,
             played_from_launch: false,
             text_field_focused: false,
@@ -279,6 +290,7 @@ impl eframe::App for AtticApp {
         }
         wiring::pump(self);
         open_files::pump(self);
+        share_image::pump(self);
         platform::pump_events(self);
         screenshot::collect(self, ctx);
         repaint::tick(self, ctx);

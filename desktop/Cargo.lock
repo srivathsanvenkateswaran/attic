@@ -540,6 +540,7 @@ name = "attic-app"
 version = "1.3.0"
 dependencies = [
  "anyhow",
+ "arboard",
  "attic-analysis",
  "attic-audio",
  "attic-core",

@@ -16,6 +16,8 @@ attic-platform.workspace = true
 attic-kit.workspace = true
 eframe.workspace = true
 egui.workspace = true
+egui_kittest.workspace = true
+arboard = "3.7"
 egui_extras.workspace = true
 muda.workspace = true
 tray-icon.workspace = true
@@ -36,7 +38,6 @@ jiff.workspace = true
 embed-resource = "3"
 
 [dev-dependencies]
-egui_kittest.workspace = true
 tempfile.workspace = true
 
 [[bin]]
