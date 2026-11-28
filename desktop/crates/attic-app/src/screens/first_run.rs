@@ -784,15 +784,7 @@ fn theme_step(ui: &mut Ui, model: &OnboardingState, intents: &mut Vec<FirstRunIn
 
 /// The theme picker, inset 16 from the column's sides as `connected_button_group` draws it.
 fn connected_group(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize> {
-    attic_kit::connected_button_group(
-        ui,
-        labels,
-        selected,
-        SegOpts {
-            label_width: 96,
-            ..SegOpts::default()
-        },
-    )
+    attic_kit::connected_button_group(ui, labels, selected, SegOpts::default())
 }
 
 fn library_step(ui: &mut Ui, model: &OnboardingState, intents: &mut Vec<FirstRunIntent>) {
@@ -1388,6 +1380,14 @@ mod tests {
                 Ok(path) => assert!(path.exists()),
                 Err(message) => eprintln!("no GPU for screenshots here: {message}"),
             }
+        }
+
+        let theme = onboarding(OnboardingStep::Theme, &no_folders, &scan);
+        match shoot("first-run-theme", 1280.0, 800.0, false, |ui| {
+            let _ = show(ui, &theme, &NoCovers);
+        }) {
+            Ok(path) => assert!(path.exists()),
+            Err(message) => eprintln!("no GPU for screenshots here: {message}"),
         }
 
         let progress = ScanProgress {

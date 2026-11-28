@@ -1372,6 +1372,9 @@ pub fn connected_button_group(
             Sense::CLICK
         };
         let response = ui.interact(rect, id.with("segment").with(i), sense);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), is_selected, *label)
+        });
         state_layer(ui, &response, LayerShape::Rect(rect, corners), content);
         if response.has_focus() {
             rings.push((rect, corners));
@@ -1380,12 +1383,21 @@ pub fn connected_button_group(
             clicked = Some(i);
         }
 
-        let label_w = opts.label_width as f32;
-        let content_w = if is_selected {
-            label_w + SEG_TICK + SEG_TICK_GAP
+        let style = if is_selected {
+            TextStyle::Button
         } else {
-            label_w
+            TextStyle::LabelLarge
         };
+        let extra = if is_selected {
+            SEG_TICK + SEG_TICK_GAP
+        } else {
+            0.0
+        };
+        let max_w = (opts.label_width as f32).min((rect.width() - extra).max(0.0));
+        let label_w = measure_text(ui, style, label, f32::INFINITY, 1)
+            .x
+            .min(max_w);
+        let content_w = extra + label_w;
         let mut cx = rect.center().x - content_w * 0.5;
         if is_selected {
             let mut tick_ui = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(
@@ -1395,16 +1407,10 @@ pub fn connected_button_group(
             symbol(&mut tick_ui, Symbol::Check, SEG_TICK, false, content);
             cx += SEG_TICK + SEG_TICK_GAP;
         }
-        let style = if is_selected {
-            TextStyle::Button
-        } else {
-            TextStyle::LabelLarge
-        };
-        let max_w = label_w.min(rect.width().max(0.0));
         paint_line(
             ui,
-            Rect::from_min_max(pos2(cx, rect.min.y), pos2(cx + max_w, rect.max.y)),
-            text_job(style, *label, content, max_w, 1, Align::LEFT),
+            Rect::from_min_max(pos2(cx, rect.min.y), pos2(cx + label_w, rect.max.y)),
+            text_job(style, *label, content, label_w, 1, Align::LEFT),
         );
     }
 
@@ -1549,6 +1555,7 @@ mod tests {
     use crate::color::Scheme;
     use crate::foundation::scheme_scope::set_app_scheme;
     use crate::theme;
+    use egui_kittest::kittest::Queryable;
     use std::cell::RefCell;
 
     fn context() -> egui::Context {
@@ -2002,6 +2009,55 @@ mod tests {
             connected_button_group(ui, &options, 0, SegOpts::default())
         });
         assert!(picked.expect("frame ran").is_some());
+    }
+
+    #[test]
+    fn connected_group_centres_each_label_in_its_segment() {
+        let options = ["Match system", "Dark", "Light"];
+        let galleys = text_galleys(&context(), vec2(560.0, 64.0), |ui| {
+            connected_button_group(ui, &options, 0, SegOpts::default());
+        });
+        let widths = segment_widths(560.0 - 2.0 * SECTION_SIDE_PAD, 3, &[1.15, 1.0, 1.0]);
+        let mut x = SECTION_SIDE_PAD;
+        for (i, label) in options.iter().enumerate() {
+            let galley = galleys
+                .iter()
+                .find(|(_, text)| text == label)
+                .unwrap_or_else(|| panic!("{label} was not painted"));
+            let extra = if i == 0 { SEG_TICK + SEG_TICK_GAP } else { 0.0 };
+            let centre = x + widths[i] * 0.5 + extra * 0.5;
+            assert!(
+                (galley.0.center().x - centre).abs() < 1.0,
+                "{label}: {:?} vs {centre}",
+                galley.0
+            );
+            x += widths[i] + space::SEGMENT_GAP;
+        }
+    }
+
+    #[test]
+    fn connected_group_segments_are_reachable_by_label() {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(560.0, 64.0))
+            .with_accessibility_check(false)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, picked: &mut Vec<usize>| {
+                    if let Some(index) = connected_button_group(
+                        ui,
+                        &["Match system", "Dark", "Light"],
+                        0,
+                        SegOpts::default(),
+                    ) {
+                        picked.push(index);
+                    }
+                },
+                Vec::new(),
+            );
+        harness.run_steps(10);
+        harness.get_by_label("Dark").click();
+        harness.run_steps(2);
+        assert_eq!(harness.state(), &vec![1]);
     }
 
     #[test]
