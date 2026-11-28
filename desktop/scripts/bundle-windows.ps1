@@ -30,16 +30,47 @@ New-Item -ItemType Directory -Path $licencesDir -Force | Out-Null
 
 Copy-Item -LiteralPath $exe -Destination (Join-Path $appDir 'attic.exe')
 
+# Returns the x64 CRT folder under a VC Redist MSVC version folder. Visual Studio names the folder
+# after the toolset it ships, so match the pattern instead of assuming a particular version.
+function Get-CrtDir {
+    param([Parameter(Mandatory)][string]$RedistDir)
+
+    $x64 = Join-Path $RedistDir 'x64'
+    $crt = if (Test-Path -LiteralPath $x64 -PathType Container) {
+        Get-ChildItem -LiteralPath $x64 -Directory -Filter 'Microsoft.VC*.CRT' |
+            Sort-Object Name -Descending |
+            Select-Object -First 1
+    }
+    if (-not $crt) {
+        throw "Visual C++ runtime folder not found under $x64 (expected Microsoft.VC*.CRT)"
+    }
+    return $crt.FullName
+}
+
 # The MSVC toolchain and the statically linked ONNX Runtime need the VC++ runtime beside the exe.
 # VCToolsRedistDir is set by a Visual Studio Developer PowerShell and by the Windows CI job.
+# Without it, use the version from the same Visual Studio installation vswhere finds.
 $redistDir = $env:VCToolsRedistDir
 if ([string]::IsNullOrWhiteSpace($redistDir)) {
-    throw 'VCToolsRedistDir is not set; run from a Visual Studio Developer PowerShell or set it to the VC Redist folder'
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+        throw "vswhere.exe not found: $vswhere"
+    }
+    $vs = & $vswhere -latest -products * -property installationPath
+    if ([string]::IsNullOrWhiteSpace($vs)) {
+        throw 'Visual Studio installation not found; set VCToolsRedistDir to the VC Redist MSVC version folder'
+    }
+    $versionFile = Join-Path $vs 'VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt'
+    if (-not (Test-Path -LiteralPath $versionFile -PathType Leaf)) {
+        throw "VC++ redist version file not found: $versionFile"
+    }
+    $version = (Get-Content -LiteralPath $versionFile -TotalCount 1).Trim()
+    if ([string]::IsNullOrWhiteSpace($version)) {
+        throw "no VC++ redist version in $versionFile"
+    }
+    $redistDir = Join-Path $vs "VC\Redist\MSVC\$version"
 }
-$crtDir = Join-Path $redistDir 'x64\Microsoft.VC143.CRT'
-if (-not (Test-Path -LiteralPath $crtDir -PathType Container)) {
-    throw "Visual C++ runtime folder not found: $crtDir"
-}
+$crtDir = Get-CrtDir -RedistDir $redistDir
 foreach ($name in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll')) {
     $dll = Join-Path $crtDir $name
     if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) {

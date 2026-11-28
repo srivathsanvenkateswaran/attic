@@ -87,21 +87,33 @@ jobs:
           cmake --version
 
       # bundle-windows.ps1 copies the MSVC runtime DLLs from VCToolsRedistDir. Plain PowerShell on
-      # the runner has no Visual Studio environment, so find the newest v14 redist folder here.
+      # the runner has no Visual Studio environment, so read the redist version Visual Studio uses
+      # and point the script at that version folder.
       - name: Find the Visual C++ redistributable folder
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+            throw "vswhere.exe not found: $vswhere"
+          }
           $vs = & $vswhere -latest -products * -property installationPath
-          if (-not $vs) { throw 'Visual Studio installation not found' }
-          $root = Join-Path $vs 'VC\Redist\MSVC'
-          $redist = Get-ChildItem -LiteralPath $root -Directory |
-            Where-Object { $_.Name -match '^v14\.' } |
-            Sort-Object Name -Descending |
-            Select-Object -First 1
-          if (-not $redist) { throw "no Visual C++ redistributable under $root" }
-          Add-Content $env:GITHUB_ENV "VCToolsRedistDir=$($redist.FullName)"
+          if ([string]::IsNullOrWhiteSpace($vs)) {
+            throw 'Visual Studio installation not found'
+          }
+          $versionFile = Join-Path $vs 'VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt'
+          if (-not (Test-Path -LiteralPath $versionFile -PathType Leaf)) {
+            throw "VC++ redist version file not found: $versionFile"
+          }
+          $version = (Get-Content -LiteralPath $versionFile -TotalCount 1).Trim()
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            throw "no VC++ redist version in $versionFile"
+          }
+          $redist = Join-Path $vs "VC\Redist\MSVC\$version"
+          if (-not (Test-Path -LiteralPath $redist -PathType Container)) {
+            throw "Visual C++ redistributable folder not found: $redist"
+          }
+          Add-Content $env:GITHUB_ENV "VCToolsRedistDir=$redist"
 
       # ort downloads prebuilt ONNX Runtime binaries because the download-binaries feature is on
       # in desktop/Cargo.toml. Do not set ORT_LIB_LOCATION: it would replace that default. Cache
@@ -154,12 +166,17 @@ jobs:
         shell: pwsh
         run: |
           $exe = Join-Path $env:ATTIC_TARGET 'release\attic.exe'
-          $dumpbin = Get-ChildItem -Path "${env:ProgramFiles}\Microsoft Visual Studio\2022" -Filter dumpbin.exe -Recurse -ErrorAction SilentlyContinue |
-            Where-Object FullName -match 'Hostx64\\x64' |
-            Select-Object -First 1 -ExpandProperty FullName
-          if (-not $dumpbin) { throw "dumpbin.exe not found under ${env:ProgramFiles}\Microsoft Visual Studio\2022" }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+            throw "vswhere.exe not found: $vswhere"
+          }
+          $dumpbin = & $vswhere -latest -products * -find '**\Hostx64\x64\dumpbin.exe' |
+            Select-Object -First 1
+          if ([string]::IsNullOrWhiteSpace($dumpbin)) {
+            throw 'dumpbin.exe not found through vswhere'
+          }
           Write-Host "Imports of $exe"
-          & $dumpbin /dependents $exe
+          & $dumpbin.Trim() /dependents $exe
 
       - name: Keep the bundle
         uses: actions/upload-artifact@v7
