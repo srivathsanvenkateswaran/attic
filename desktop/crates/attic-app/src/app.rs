@@ -3,12 +3,17 @@
 //! Screens draw from the state in `Router` and push `AppAction`s. `logic` pumps services on the
 //! main thread; `ui` draws the shell, handles the keyboard and drains the action queue.
 
+mod about_window;
 mod actions;
+mod app_menu;
 mod debug_launch;
 mod keys;
+mod mini_player_viewport;
+pub mod open_files;
 mod platform;
 mod repaint;
 mod screenshot;
+pub mod share_image;
 mod wiring;
 
 use std::path::PathBuf;
@@ -27,7 +32,10 @@ use parking_lot::Mutex;
 
 use self::screenshot::Screenshot;
 
+use crate::covers::CoverTextures;
+use crate::model::recap::StoryModel;
 use crate::route::Router;
+use crate::screens::recap::StoryViewState;
 use crate::services::Services;
 use crate::services::ServicesError;
 use crate::services::analysis::AnalysisSnapshot;
@@ -36,10 +44,13 @@ use crate::services::library::LibraryEvent;
 use crate::services::lyrics::LyricsEvent;
 
 pub use actions::AppAction;
-pub use debug_launch::DebugLaunch;
-/// Call from the rail's mark on Windows and Linux; see `platform::show_app_menu`.
+/// Call from the rail's mark on Windows and Linux; see `app_menu::show_app_menu`.
 #[allow(unused_imports)]
-pub(crate) use platform::show_app_menu;
+pub(crate) use app_menu::show_app_menu;
+pub use debug_launch::DebugLaunch;
+/// Called by the Recap story's intent mapping once it lands.
+#[allow(unused_imports)]
+pub use share_image::{ShareKind, share_recap_card};
 
 const WINDOW_POSITION_KEY: &str = "attic.window_position";
 const WINDOW_FULLSCREEN_KEY: &str = "attic.window_fullscreen";
@@ -65,6 +76,8 @@ pub struct WindowState {
 /// The app itself. Every field is private to the crate so screens get a narrow seam.
 pub struct AtticApp {
     pub services: Services,
+    /// Art and cover colours for screens and the mini player.
+    pub covers: CoverTextures,
     pub router: Router,
     pub ctx: egui::Context,
     pub actions: Vec<AppAction>,
@@ -80,6 +93,11 @@ pub struct AtticApp {
     pub search_focus: bool,
     pub volume_before_mute: Option<f32>,
     pub menu_seen: Vec<MenuAction>,
+    /// True while the separate About window exists.
+    pub about_window: bool,
+    /// The Recap story the shell draws; the share image reads its current card.
+    pub recap_story: Option<StoryModel>,
+    pub story_view: StoryViewState,
     pub recap_available: bool,
     pub played_from_launch: bool,
     /// True while a text field owns focus, so Space and Escape stay with the field.
@@ -185,8 +203,10 @@ impl AtticApp {
         let analysis_rx = services.analysis.subscribe();
         let lyrics_rx = services.lyrics.subscribe();
         let user_rx = services.user_data.subscribe_snapshots();
+        let covers = CoverTextures::new(ctx.clone(), services.library.clone());
         Self {
             services,
+            covers,
             router: Router::default(),
             actions: Vec::new(),
             menu,
@@ -207,6 +227,9 @@ impl AtticApp {
             search_focus: false,
             volume_before_mute: None,
             menu_seen: Vec::new(),
+            about_window: false,
+            recap_story: None,
+            story_view: StoryViewState::default(),
             recap_available: false,
             played_from_launch: false,
             text_field_focused: false,
@@ -262,10 +285,13 @@ fn apply_scheme(ctx: &egui::Context, dark: bool) {
 impl eframe::App for AtticApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.apply_current_theme();
+        self.covers.pump();
         if let Some(media) = &mut self.media {
             self.services.player.pump_media_controls(media);
         }
         wiring::pump(self);
+        open_files::pump(self);
+        share_image::pump(self);
         platform::pump_events(self);
         screenshot::collect(self, ctx);
         repaint::tick(self, ctx);
@@ -291,6 +317,8 @@ impl eframe::App for AtticApp {
 
         let songs = self.services.library.library().tracks.len();
         crate::shell::show(ui, &mut self.router, &mut self.actions, songs);
+        mini_player_viewport::show(self);
+        about_window::show(self);
         wiring::drain_actions(self);
         screenshot::tick(self);
     }

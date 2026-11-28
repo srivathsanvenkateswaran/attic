@@ -10,8 +10,9 @@
 //! sends a `kAEOpenDocuments` Apple Event, which winit's event loop ignores: winit owns the
 //! `NSApplicationDelegate`, so Attic cannot add its own `application:openFiles:` method there. A
 //! small Objective-C class registers with `NSAppleEventManager` as the handler for `aevt`/`odoc`
-//! before eframe starts. Apple Events sent while Attic is already running reach the same handler,
-//! and events sent with the first launch are queued until the event loop begins.
+//! before eframe starts, and again when AppKit finishes launching: winit's delegate would otherwise
+//! replace the first registration before a first-launch event is delivered. Apple Events sent while
+//! Attic is already running reach the same handler.
 //!
 //! On macOS the Apple Event path needs a real app bundle. To check it by hand, build the example,
 //! assemble a bundle from it with the document types in `packaging/macos/Info.plist.template`,
@@ -136,6 +137,18 @@ impl OpenFiles {
             *current = Some(Arc::from(waker));
         }
     }
+
+    /// Registers the macOS `kAEOpenDocuments` handler again once the event loop has started.
+    /// AppKit installs its own delegate during `finishLaunching`, which can replace a handler
+    /// registered in `main`. Other systems forward files on the command line and do nothing.
+    #[cfg(target_os = "macos")]
+    pub fn install_macos_handler(&self) {
+        macos::install(&self.sender, &self.waker);
+    }
+
+    /// See the macOS version of this method.
+    #[cfg(not(target_os = "macos"))]
+    pub fn install_macos_handler(&self) {}
 }
 
 fn start_with_args<I, S>(app_id: &str, args: I) -> Result<StartOutcome, OpenFilesError>
@@ -372,9 +385,10 @@ mod macos {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{AnyThread, DefinedClass, define_class, msg_send, sel};
-    use objc2_app_kit::NSApplication;
+    use objc2_app_kit::{NSApplication, NSApplicationWillFinishLaunchingNotification};
     use objc2_foundation::{
-        MainThreadMarker, NSAppleEventDescriptor, NSAppleEventManager, NSObject, NSObjectProtocol,
+        MainThreadMarker, NSAppleEventDescriptor, NSAppleEventManager, NSNotificationCenter,
+        NSObject, NSObjectProtocol,
     };
 
     use super::{OpenRequest, Waker, deliver};
@@ -410,7 +424,8 @@ mod macos {
             ) {
                 let mut paths = Vec::new();
                 if let Some(list) = event.paramDescriptorForKeyword(DIRECT_OBJECT) {
-                    for index in 0..list.numberOfItems() {
+                    // Apple Event lists are indexed from 1, not from 0.
+                    for index in 1..=list.numberOfItems() {
                         let Some(descriptor) = list.descriptorAtIndex(index) else {
                             continue;
                         };
@@ -425,6 +440,14 @@ mod macos {
                 }
                 let ivars = self.ivars();
                 deliver(&ivars.sender, &ivars.waker, paths);
+            }
+
+            // AppKit installs its own Open Documents handler while the application finishes
+            // launching. Re-register at that point, before queued events are delivered.
+            #[unsafe(method(registerForOpenDocumentsAgain))]
+            fn register_for_open_documents_again(&self) {
+                let ivars = self.ivars();
+                set_handler(&ivars.sender, &ivars.waker);
             }
         }
     );
@@ -444,6 +467,25 @@ mod macos {
         };
         // Create the process-wide NSApplication now; winit reuses it when eframe starts.
         let _app = NSApplication::sharedApplication(mtm);
+        set_handler(sender, waker);
+
+        let handler = OpenDocumentsHandler::new(sender.clone(), Arc::clone(waker));
+        // SAFETY: the observer is a real Objective-C object and the selector names the method
+        // defined above, which takes no arguments.
+        unsafe {
+            let observer: Retained<AnyObject> = Retained::cast_unchecked(handler);
+            NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                &observer,
+                sel!(registerForOpenDocumentsAgain),
+                Some(NSApplicationWillFinishLaunchingNotification),
+                None,
+            );
+            // Neither the notification centre nor the event manager retains its handler.
+            std::mem::forget(observer);
+        }
+    }
+
+    fn set_handler(sender: &Sender<OpenRequest>, waker: &Waker) {
         let handler = OpenDocumentsHandler::new(sender.clone(), Arc::clone(waker));
         let manager = NSAppleEventManager::sharedAppleEventManager();
         // SAFETY: the handler is a real Objective-C object and the selector names the method
@@ -458,7 +500,6 @@ mod macos {
                 CORE_EVENT_CLASS,
                 OPEN_DOCUMENTS,
             );
-            // NSAppleEventManager does not retain its handler. Keep it for the process lifetime.
             std::mem::forget(handler);
         }
     }

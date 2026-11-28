@@ -155,6 +155,8 @@ enum Change {
 impl Tray {
     /// Creates the status item and its fallback menu. See the type docs for thread requirements.
     pub fn new() -> Result<Self> {
+        #[cfg(target_os = "linux")]
+        crate::linux_tray::ensure_gtk_loop();
         let items = TrayItems {
             play_pause: MenuItem::with_id(ID_PLAY_PAUSE, strings::PLAY, false, None),
             next: MenuItem::with_id(ID_NEXT, strings::NEXT, false, None),

@@ -1201,6 +1201,71 @@ const ITEMS: &[ItemSpec] = &[
     },
 ];
 
+/// The current state an in-app menu needs to mirror the native menu bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppMenuState {
+    pub has_queue: bool,
+    pub playing: bool,
+    pub shuffle: bool,
+    pub repeat: RepeatMode,
+    pub liked: bool,
+    pub muted: bool,
+    pub recap_available: bool,
+    pub full_screen: bool,
+}
+
+/// One row of the menu the kit draws on Windows and Linux. It comes from the same [`ITEMS`]
+/// table as the native menu bar, including its separators and Repeat children.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppMenuRow {
+    pub section: &'static str,
+    pub label: &'static str,
+    pub shortcut: Option<&'static str>,
+    pub action: Option<MenuAction>,
+    pub enabled: bool,
+    pub checked: bool,
+    pub separator: bool,
+    /// The Repeat parent opens its children in place of a submenu in the kit's flat menu.
+    pub repeat_parent: bool,
+}
+
+/// Builds the flat menu rows from the item table. Call on Windows and Linux, where there is no
+/// native menu bar and the rail's mark opens this menu instead.
+pub fn menu_rows(state: AppMenuState) -> Vec<AppMenuRow> {
+    ITEMS
+        .iter()
+        .map(|spec| {
+            let checked = match spec.dynamic {
+                Dynamic::Shuffle => state.shuffle,
+                Dynamic::RepeatOff => state.repeat == RepeatMode::Off,
+                Dynamic::RepeatAll => state.repeat == RepeatMode::All,
+                Dynamic::RepeatOne => state.repeat == RepeatMode::One,
+                Dynamic::Like => state.liked,
+                _ => false,
+            };
+            let label = match spec.dynamic {
+                Dynamic::PlayPause => play_pause_text(state.playing),
+                Dynamic::Like if state.liked => strings::FAVOURITE_REMOVE,
+                Dynamic::Mute if state.muted => strings::DESKTOP_MENU_UNMUTE,
+                Dynamic::FullScreen if state.full_screen => strings::DESKTOP_MENU_EXIT_FULL_SCREEN,
+                _ => spec.label,
+            };
+            AppMenuRow {
+                section: spec.section.label(),
+                label,
+                shortcut: spec.hint.or(spec.shortcut),
+                action: spec.action,
+                enabled: spec
+                    .requirement
+                    .enabled(state.has_queue, state.recap_available),
+                checked,
+                separator: spec.kind == ItemKind::Separator,
+                repeat_parent: spec.kind == ItemKind::Submenu,
+            }
+        })
+        .collect()
+}
+
 enum BuiltItem {
     Normal(MenuItem),
     Check(CheckMenuItem),

@@ -540,6 +540,7 @@ name = "attic-app"
 version = "1.3.0"
 dependencies = [
  "anyhow",
+ "arboard",
  "attic-analysis",
  "attic-audio",
  "attic-core",
@@ -663,6 +664,7 @@ dependencies = [
  "eframe",
  "egui",
  "env_logger",
+ "gtk",
  "image",
  "interprocess",
  "libc",
@@ -680,6 +682,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tray-icon",
  "windows-sys 0.61.2",
+ "zbus",
 ]
 
 [[package]]

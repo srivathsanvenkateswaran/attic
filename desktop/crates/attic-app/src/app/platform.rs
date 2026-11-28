@@ -7,8 +7,6 @@
 use std::sync::Arc;
 use std::sync::Once;
 
-#[cfg(target_os = "windows")]
-use attic_platform::media_controls::window_hwnd;
 use attic_platform::menus::{MenuAction, RepeatMode as MenuRepeatMode};
 use attic_platform::tray::{TrayAction, TrayState, TrayTrack};
 use crossbeam_channel::Receiver;
@@ -16,8 +14,6 @@ use muda::MenuEvent;
 use parking_lot::Mutex;
 use tray_icon::TrayIconEvent;
 
-#[cfg(not(target_os = "macos"))]
-use crate::route::PopupMenu;
 use crate::route::{Dialog, Route};
 use crate::services::player::RepeatMode;
 
@@ -27,35 +23,24 @@ use super::actions::AppAction;
 static CONTEXTS: Mutex<Vec<egui::Context>> = Mutex::new(Vec::new());
 static MENU_EVENTS: Mutex<Vec<MenuEvent>> = Mutex::new(Vec::new());
 static TRAY_EVENTS: Mutex<Vec<TrayIconEvent>> = Mutex::new(Vec::new());
+/// The physical rect of the last status-item click, used to place the mini player underneath it.
+static TRAY_RECT: Mutex<Option<[f64; 4]>> = Mutex::new(None);
 static INSTALLED: Once = Once::new();
+
+/// The status item's rect converted to logical points. `None` until it has been clicked once.
+pub fn tray_rect(pixels_per_point: f32) -> Option<egui::Rect> {
+    let [x, y, width, height] = (*TRAY_RECT.lock())?;
+    let point = |value: f64| value as f32 / pixels_per_point.max(0.01);
+    Some(egui::Rect::from_min_size(
+        egui::pos2(point(x), point(y)),
+        egui::vec2(point(width), point(height)),
+    ))
+}
 
 fn wake_all() {
     for ctx in CONTEXTS.lock().iter() {
         ctx.request_repaint();
     }
-}
-
-/// Opens the application menu from the rail's mark on Windows and Linux.
-///
-/// The screen task calls this from the mark's click handler with eframe's `Frame` and the mark's
-/// position in logical points relative to the window. Windows shows the native menu at that point
-/// through `AppMenu::show_as_popup`; Linux has no muda popup on X11 or Wayland and opens the in-app
-/// rail menu instead. On macOS the menu is in the menu bar, so this does nothing.
-pub fn show_app_menu(app: &mut AtticApp, frame: &eframe::Frame, position: egui::Vec2) {
-    #[cfg(target_os = "macos")]
-    let _ = app;
-    #[cfg(target_os = "windows")]
-    if let (Some(menu), Some(hwnd)) = (&app.menu, window_hwnd(frame)) {
-        menu.show_as_popup(
-            hwnd,
-            muda::dpi::Position::new(position.x as f64, position.y as f64),
-        );
-        return;
-    }
-    #[cfg(not(target_os = "windows"))]
-    let _ = (frame, position);
-    #[cfg(not(target_os = "macos"))]
-    app.actions.push(AppAction::OpenMenu(PopupMenu::Rail));
 }
 
 /// Installs the one global menu and tray handler, and registers this app's context for wake-ups.
@@ -96,6 +81,14 @@ pub fn pump_events(app: &mut AtticApp) {
 
     let events: Vec<TrayIconEvent> = TRAY_EVENTS.lock().drain(..).collect();
     for event in events {
+        if let TrayIconEvent::Click { rect, .. } = &event {
+            *TRAY_RECT.lock() = Some([
+                rect.position.x,
+                rect.position.y,
+                rect.size.width as f64,
+                rect.size.height as f64,
+            ]);
+        }
         if let Some(tray) = &app.tray {
             tray.handle_icon_event(&event);
         }

@@ -124,6 +124,23 @@ pub fn open_backup() -> PendingDialog<PathBuf> {
     spawn_dialog(dialog.pick_file(), path_of)
 }
 
+/// Save an image, with the suggested file name and the caller's type filter.
+pub fn save_image(
+    suggested_name: impl Into<String>,
+    title: impl Into<String>,
+    filter: FileFilter,
+) -> PendingDialog<PathBuf> {
+    let mut dialog = AsyncFileDialog::new()
+        .set_title(title)
+        .set_file_name(suggested_name.into());
+    if let Some(dirs) = directories::UserDirs::new()
+        && let Some(pictures) = dirs.picture_dir()
+    {
+        dialog = dialog.set_directory(pictures);
+    }
+    spawn_dialog(apply_filters(dialog, &[filter]).save_file(), path_of)
+}
+
 /// Save a backup, with Android's file name as the suggestion.
 pub fn save_backup(suggested_name: impl Into<String>) -> PendingDialog<PathBuf> {
     let mut dialog = AsyncFileDialog::new()
