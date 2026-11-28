@@ -1,12 +1,16 @@
 //! The window shell: navigation rail, content area, player bar and overlays (desktop/DESIGN.md).
 //!
-//! This is a temporary placeholder so the app can be driven while the screen tasks land. They
-//! replace this file with the rail, player bar and overlays drawn from their view models.
+//! This is a temporary placeholder so the wired app can be driven and screens can be checked while
+//! their view models land. The screen tasks replace this file with the rail, player bar and
+//! overlays drawn from their models.
+
+use attic_kit::components::buttons::{ButtonOpts, button};
+use egui::Ui;
 
 use crate::app::AppAction;
 use crate::route::{Overlay, Router, Tab};
 
-pub fn show(ui: &mut egui::Ui, router: &mut Router, actions: &mut Vec<AppAction>) {
+pub fn show(ui: &mut Ui, router: &mut Router, actions: &mut Vec<AppAction>, songs: usize) {
     egui::CentralPanel::default().show(ui, |ui| {
         ui.horizontal(|ui| {
             for tab in Tab::ALL {
@@ -15,50 +19,51 @@ pub fn show(ui: &mut egui::Ui, router: &mut Router, actions: &mut Vec<AppAction>
                     Tab::Search => "Search",
                     Tab::Library => "Library",
                 };
-                if ui.button(label).clicked() {
+                if button(ui, label, ButtonOpts::default()).clicked() {
                     actions.push(AppAction::SelectTab(tab));
                 }
             }
         });
 
         ui.heading(format!("{:?}", router.current()));
+        ui.label(format!("{songs} songs in the library"));
         ui.label(format!(
             "tab {:?}, overlays {:?}",
             router.tab, router.overlays
         ));
 
         ui.horizontal(|ui| {
-            if ui.button("Play / pause").clicked() {
+            if button(ui, "Play / pause", ButtonOpts::default()).clicked() {
                 actions.push(AppAction::TogglePlayPause);
             }
-            if ui.button("Next").clicked() {
+            if button(ui, "Next", ButtonOpts::default()).clicked() {
                 actions.push(AppAction::Next);
             }
-            if ui.button("Previous").clicked() {
+            if button(ui, "Previous", ButtonOpts::default()).clicked() {
                 actions.push(AppAction::Previous);
             }
         });
         ui.horizontal(|ui| {
-            if ui.button("Now Playing").clicked() {
+            if button(ui, "Now Playing", ButtonOpts::default()).clicked() {
                 actions.push(AppAction::ToggleOverlay(Overlay::NowPlaying));
             }
-            if ui.button("Queue").clicked() {
+            if button(ui, "Queue", ButtonOpts::default()).clicked() {
                 actions.push(AppAction::ToggleOverlay(Overlay::Queue));
             }
-            if ui.button("Lyrics").clicked() {
+            if button(ui, "Lyrics", ButtonOpts::default()).clicked() {
                 actions.push(AppAction::ToggleOverlay(Overlay::Lyrics));
             }
         });
 
         if let Some(dialog) = &router.dialog {
             ui.label(format!("Dialog: {dialog:?}"));
-            if ui.button("Close dialog").clicked() {
+            if button(ui, "Close dialog", ButtonOpts::default()).clicked() {
                 actions.push(AppAction::CloseDialog);
             }
         }
         if let Some(menu) = &router.menu {
             ui.label(format!("Menu: {menu:?}"));
-            if ui.button("Close menu").clicked() {
+            if button(ui, "Close menu", ButtonOpts::default()).clicked() {
                 actions.push(AppAction::CloseMenu);
             }
         }

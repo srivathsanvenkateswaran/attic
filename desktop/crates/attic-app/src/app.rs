@@ -289,7 +289,8 @@ impl eframe::App for AtticApp {
             focus_index,
         );
 
-        crate::shell::show(ui, &mut self.router, &mut self.actions);
+        let songs = self.services.library.library().tracks.len();
+        crate::shell::show(ui, &mut self.router, &mut self.actions, songs);
         wiring::drain_actions(self);
         screenshot::tick(self);
     }

@@ -81,6 +81,8 @@ pub fn tick(app: &mut AtticApp) {
     };
     shot.frames = shot.frames.saturating_add(1);
     if shot.requested || !shot.ready(&app.services.library) {
+        // Keep the frame loop alive until the library and covers have settled.
+        ctx.request_repaint_after(Duration::from_millis(100));
         return;
     }
     shot.requested = true;
