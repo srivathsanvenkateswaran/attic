@@ -5,6 +5,7 @@
 
 mod about_window;
 mod actions;
+mod app_menu;
 mod debug_launch;
 mod keys;
 mod mini_player_viewport;
@@ -47,9 +48,9 @@ pub use debug_launch::DebugLaunch;
 /// Called by the Recap story's intent mapping once it lands.
 #[allow(unused_imports)]
 pub use share_image::{ShareKind, share_recap_card};
-/// Call from the rail's mark on Windows and Linux; see `platform::show_app_menu`.
+/// Call from the rail's mark on Windows and Linux; see `app_menu::show_app_menu`.
 #[allow(unused_imports)]
-pub(crate) use platform::show_app_menu;
+pub(crate) use app_menu::show_app_menu;
 
 const WINDOW_POSITION_KEY: &str = "attic.window_position";
 const WINDOW_FULLSCREEN_KEY: &str = "attic.window_fullscreen";

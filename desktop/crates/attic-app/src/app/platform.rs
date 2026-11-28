@@ -7,8 +7,6 @@
 use std::sync::Arc;
 use std::sync::Once;
 
-#[cfg(target_os = "windows")]
-use attic_platform::media_controls::window_hwnd;
 use attic_platform::menus::{MenuAction, RepeatMode as MenuRepeatMode};
 use attic_platform::tray::{TrayAction, TrayState, TrayTrack};
 use crossbeam_channel::Receiver;
@@ -16,8 +14,6 @@ use muda::MenuEvent;
 use parking_lot::Mutex;
 use tray_icon::TrayIconEvent;
 
-#[cfg(not(target_os = "macos"))]
-use crate::route::PopupMenu;
 use crate::route::{Dialog, Route};
 use crate::services::player::RepeatMode;
 
@@ -45,29 +41,6 @@ fn wake_all() {
     for ctx in CONTEXTS.lock().iter() {
         ctx.request_repaint();
     }
-}
-
-/// Opens the application menu from the rail's mark on Windows and Linux.
-///
-/// The screen task calls this from the mark's click handler with eframe's `Frame` and the mark's
-/// position in logical points relative to the window. Windows shows the native menu at that point
-/// through `AppMenu::show_as_popup`; Linux has no muda popup on X11 or Wayland and opens the in-app
-/// rail menu instead. On macOS the menu is in the menu bar, so this does nothing.
-pub fn show_app_menu(app: &mut AtticApp, frame: &eframe::Frame, position: egui::Vec2) {
-    #[cfg(target_os = "macos")]
-    let _ = app;
-    #[cfg(target_os = "windows")]
-    if let (Some(menu), Some(hwnd)) = (&app.menu, window_hwnd(frame)) {
-        menu.show_as_popup(
-            hwnd,
-            muda::dpi::Position::new(position.x as f64, position.y as f64),
-        );
-        return;
-    }
-    #[cfg(not(target_os = "windows"))]
-    let _ = (frame, position);
-    #[cfg(not(target_os = "macos"))]
-    app.actions.push(AppAction::OpenMenu(PopupMenu::Rail));
 }
 
 /// Installs the one global menu and tray handler, and registers this app's context for wake-ups.
