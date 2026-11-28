@@ -83,8 +83,15 @@ pub(crate) fn geometry(
     } else {
         controls.play_label
     };
-    let play_min = attic_kit::text_width(ui, TextStyle::PlayLabel, label) + 24.0 + 8.0 + 48.0;
-    let extra = 56.0 + 8.0 + 56.0 + if menu { 8.0 + 48.0 } else { 0.0 };
+    let play_min = attic_kit::text_width(ui, TextStyle::PlayLabel, label).max(
+        attic_kit::text_width(ui, TextStyle::PlayLabel, controls.pause_label),
+    ) + 24.0
+        + 8.0
+        + ACTION_BOX;
+    let gap = attic_kit::space::CHIP_GAP;
+    let round = 56.0;
+    // Play, the gap after it, both round buttons and their gaps, and the menu with its own gap.
+    let extra = round + gap + round + gap + if menu { gap + ACTION_BOX } else { 0.0 };
     let one_row = inside - extra >= play_min;
     let buttons_height = if one_row { 56.0 } else { 56.0 * 2.0 + 8.0 };
     let rest = 16.0 + texts + 16.0 + buttons_height;
@@ -136,16 +143,23 @@ pub(crate) fn geometry(
         buttons_y + 56.0 + 8.0
     };
     let small_x = if one_row {
-        play.right() + 8.0
+        play.right() + gap
     } else {
         card.left() + 16.0
     };
-    let shuffle = Rect::from_min_size(Pos2::new(small_x, small_y), Vec2::splat(56.0));
-    let add = Rect::from_min_size(Pos2::new(shuffle.right() + 8.0, small_y), Vec2::splat(56.0));
+    let shuffle = Rect::from_min_size(Pos2::new(small_x, small_y), Vec2::splat(round));
+    let add = Rect::from_min_size(
+        Pos2::new(shuffle.right() + gap, small_y),
+        Vec2::splat(round),
+    );
     let radio =
-        radio.then(|| Rect::from_min_size(Pos2::new(add.left(), add.top()), Vec2::splat(56.0)));
-    let menu = menu
-        .then(|| Rect::from_min_size(Pos2::new(add.right() + 8.0, small_y), Vec2::new(48.0, 56.0)));
+        radio.then(|| Rect::from_min_size(Pos2::new(add.left(), add.top()), Vec2::splat(round)));
+    let menu = menu.then(|| {
+        Rect::from_min_size(
+            Pos2::new(add.right() + gap, small_y),
+            Vec2::new(ACTION_BOX, round),
+        )
+    });
     Geometry {
         card,
         cover: Rect::from_min_size(
@@ -248,7 +262,7 @@ pub(crate) fn row_card(
                     .cover
                     .as_ref()
                     .and_then(|key| covers.texture(key, 28.0));
-                ui.horizontal(|ui| {
+                ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
                     attic_kit::artist_cover(ui, art, Some(28.0));
                     ui.add_space(8.0);
@@ -295,11 +309,14 @@ pub(crate) fn row_card(
     } else {
         controls.play_label
     };
-    let extra = 56.0
-        + 8.0
-        + 56.0
+    let gap = attic_kit::space::CHIP_GAP;
+    let round = 56.0;
+    let extra = round
+        + gap
+        + round
+        + gap
         + if menu_label.is_some() {
-            8.0 + 48.0
+            gap + ACTION_BOX
         } else {
             0.0
         };
@@ -328,10 +345,10 @@ pub(crate) fn row_card(
             )
         },
     );
-    let small_x = text_x + play_w + 8.0;
+    let small_x = text_x + play_w + gap;
     let shuffle = place(
         &mut child,
-        Rect::from_min_size(Pos2::new(small_x, buttons_y), Vec2::splat(56.0)),
+        Rect::from_min_size(Pos2::new(small_x, buttons_y), Vec2::splat(round)),
         |ui| {
             attic_kit::toggle_button(
                 ui,
@@ -347,7 +364,7 @@ pub(crate) fn row_card(
             )
         },
     );
-    let add_x = small_x + 56.0 + 8.0;
+    let add_x = small_x + round + gap;
     let add = if radio.is_none() {
         place(
             &mut child,
@@ -392,8 +409,8 @@ pub(crate) fn row_card(
         place(
             &mut child,
             Rect::from_min_size(
-                Pos2::new(add_x + 56.0 + 8.0, buttons_y),
-                Vec2::new(48.0, 56.0),
+                Pos2::new(add_x + round + gap, buttons_y),
+                Vec2::new(ACTION_BOX, round),
             ),
             |ui| {
                 attic_kit::icon_button(
