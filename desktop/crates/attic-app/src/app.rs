@@ -201,6 +201,9 @@ impl AtticApp {
             )));
 
         wiring::apply_debug_launch(&mut app);
+        if app.debug.mini_player {
+            app.router.mini_popover = true;
+        }
         wiring::pump(&mut app);
         Ok(app)
     }
