@@ -15,6 +15,7 @@ use egui_kittest::kittest::Queryable;
 use crate::route::{Dialog, Overlay, PopupMenu, Route, Tab};
 use crate::services::Services;
 use crate::services::player::PlayerCommand;
+use crate::services::user_data::SOURCE_IMPORTED;
 
 use super::actions::AppAction;
 use super::{AtticApp, PlatformHandles, WindowState};
@@ -539,6 +540,48 @@ fn about_opens_its_own_viewport() {
     app.dispatch(AppAction::OpenDialog(crate::route::Dialog::About));
     assert!(app.about_window);
     assert!(app.router.dialog.is_none());
+}
+
+#[test]
+fn the_language_labels_file_is_imported_at_startup() {
+    let _app = assembled_app();
+    let data = attic_platform::paths::data_dir().expect("data folder");
+    let file = data.join("language-labels.tsv");
+    let key = "Music/Artist/Album/01 Sine.mp3";
+    std::fs::write(&file, format!("{key}\tta\n")).expect("labels file");
+
+    let services = Services::new().expect("services");
+    let until = Instant::now() + Duration::from_secs(5);
+    while services.user_data.snapshot().language(key).is_none() && Instant::now() < until {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(Some("ta"), services.user_data.snapshot().language(key));
+    assert_eq!(
+        Some(SOURCE_IMPORTED),
+        services.user_data.snapshot().language_source(key)
+    );
+    std::fs::remove_file(&file).expect("remove labels file");
+}
+
+#[test]
+fn an_imported_language_is_not_shown_as_a_manual_correction() {
+    use attic_core::records::SongLanguage;
+
+    let app = test_app();
+    let track = app.services.library.library().tracks[0].clone();
+    app.services
+        .store
+        .save_language(&SongLanguage {
+            track_key: track.key.clone(),
+            language: "ta".to_owned(),
+            source: SOURCE_IMPORTED.to_owned(),
+        })
+        .expect("imported label");
+    app.services.user_data.refresh().expect("refresh");
+
+    let model = super::draw::test_language_dialog(&app, &track.key, Some("ta"))
+        .expect("language dialog model");
+    assert_eq!(crate::model::sheets::LanguageSource::Imported, model.source);
 }
 
 #[test]

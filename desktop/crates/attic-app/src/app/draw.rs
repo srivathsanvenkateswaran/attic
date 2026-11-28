@@ -542,11 +542,7 @@ fn build_dialog(
             DialogModel::Language(crate::model::sheets::build_language_picker(
                 current.as_deref(),
                 library.track(key).map(|track| track.title.as_str()),
-                if snaps.user.languages.contains_key(key) {
-                    crate::model::sheets::LanguageSource::Manual
-                } else {
-                    crate::model::sheets::LanguageSource::Guessed
-                },
+                crate::model::sheets::LanguageSource::of(snaps.user.language_source(key)),
             ))
         }
         Dialog::Share { key } => {
@@ -1065,6 +1061,24 @@ pub(crate) fn test_popup_models(app: &AtticApp) -> (bool, bool) {
             build_dialog(dialog, &snaps, &app.views, app.elapsed_ms()).is_some()
         });
     (menu, dialog)
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn test_language_dialog(
+    app: &AtticApp,
+    key: &str,
+    current: Option<&str>,
+) -> Option<crate::model::sheets::LanguagePickerModel> {
+    let snaps = Snapshots::new(app);
+    let dialog = Dialog::Language {
+        key: key.to_owned(),
+        current: current.map(str::to_owned),
+    };
+    match build_dialog(&dialog, &snaps, &app.views, app.elapsed_ms())? {
+        DialogModel::Language(model) => Some(model),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

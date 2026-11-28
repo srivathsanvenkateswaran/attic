@@ -82,7 +82,19 @@ impl Services {
         let cache = attic_platform::paths::cache_dir()?;
         attic_platform::paths::config_dir()?;
         let store = Store::open(&data.join("attic.db"))?;
-        Self::with_store_and_cache(store, cache)
+        let services = Self::with_store_and_cache(store, cache)?;
+        let done = services.user_data.import_languages_async(&data);
+        if let Err(error) = std::thread::Builder::new()
+            .name("attic-language-import".to_owned())
+            .spawn(move || match done.recv() {
+                Ok(Ok(count)) => log::info!("Imported {count} language labels"),
+                Ok(Err(error)) => log::warn!("cannot import language labels: {error}"),
+                Err(error) => log::warn!("no reply from the language import: {error}"),
+            })
+        {
+            log::warn!("cannot start the language import: {error}");
+        }
+        Ok(services)
     }
 
     /// Opens the services against an existing store, using the platform cache folder.

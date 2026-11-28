@@ -62,6 +62,8 @@ pub struct UserDataSnapshot {
     pub play_counts: HashMap<String, i32>,
     /// Stored language code per song, from a correction or an imported file.
     pub languages: HashMap<String, String>,
+    /// Where each stored code came from, as the picker's source label needs the distinction.
+    pub language_sources: HashMap<String, String>,
 }
 
 impl UserDataSnapshot {
@@ -83,6 +85,11 @@ impl UserDataSnapshot {
     /// The stored language code for a song, before any guess from the library.
     pub fn language(&self, key: &str) -> Option<&str> {
         self.languages.get(key).map(String::as_str)
+    }
+
+    /// The stored language's source id, or `None` when the song has no stored code.
+    pub fn language_source(&self, key: &str) -> Option<&str> {
+        self.language_sources.get(key).map(String::as_str)
     }
 }
 
@@ -422,10 +429,14 @@ fn read_snapshot(store: &Store) -> StoreResult<UserDataSnapshot> {
         .into_iter()
         .map(|row| (row.track_key, row.play_count))
         .collect();
-    let languages = store
-        .stored_languages()?
+    let rows = store.stored_languages()?;
+    let languages = rows
+        .iter()
+        .map(|row| (row.track_key.clone(), row.language.clone()))
+        .collect();
+    let language_sources = rows
         .into_iter()
-        .map(|row| (row.track_key, row.language))
+        .map(|row| (row.track_key, row.source))
         .collect();
     Ok(UserDataSnapshot {
         liked_keys,
@@ -433,6 +444,7 @@ fn read_snapshot(store: &Store) -> StoreResult<UserDataSnapshot> {
         playlists,
         play_counts,
         languages,
+        language_sources,
     })
 }
 

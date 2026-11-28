@@ -20,6 +20,10 @@ ATTIC_HOME=/tmp/attic-data open desktop/dist/Attic.app
 `ATTIC_ASSETS` points at a folder with the analysis models when running the binary outside the
 bundle; inside the bundle they are found in `Contents/Resources/assets`.
 
+Language labels can be supplied in `language-labels.tsv` in the data folder beside `attic.db`, one
+`path<TAB>language` pair per line. Android reads the same file name from its external files folder.
+The file is imported at launch; corrections made in the app are kept.
+
 ## Windows
 
 Build on Windows with the MSVC toolchain, Rust 1.90+ and PowerShell:
