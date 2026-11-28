@@ -76,10 +76,26 @@ struct Snapshots {
 impl Snapshots {
     fn new(app: &AtticApp) -> Self {
         let store = &app.services.store;
+        let library = app.services.library.library();
+        let mut player = app.services.player.state();
+        // A screenshot run can ask for a song even where this machine has no audio device, so the
+        // overlays have something to draw. Real playback still comes from the player service.
+        if player.current_key.is_none()
+            && let Some(index) = app.debug.play
+            && let Some(track) = library
+                .tracks
+                .get(index.min(library.tracks.len().saturating_sub(1)))
+        {
+            player.keys = vec![track.key.clone()];
+            player.current_index = Some(0);
+            player.current_key = Some(track.key.clone());
+            player.duration_ms = track.duration_ms;
+            player.position_ms = 0;
+        }
         Self {
-            library: app.services.library.library(),
+            library,
             user: app.services.user_data.snapshot(),
-            player: app.services.player.state(),
+            player,
             feed: app.services.home.snapshot(),
             lyrics: app.services.lyrics.snapshot(),
             analysis: app.services.analysis.snapshot(),
@@ -377,7 +393,7 @@ fn build_overlays(
                 views.now_playing_panel,
             )
         }),
-        queue: queue
+        queue: (queue || (now && !lyrics))
             .then(|| crate::model::queue::build(&snaps.player, &snaps.library, &snaps.user)),
         lyrics: lyrics
             .then(|| crate::model::lyrics::build(&snaps.player, &snaps.library, &snaps.lyrics)),
@@ -649,9 +665,10 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
             .default_size(viewport.size())
             .show(&ctx, move |ui| {
                 ui.painter()
-                    .rect_filled(ui.max_rect(), 0.0, attic_kit::scheme(ui).surface);
-                ui.add_space(attic_kit::space::TITLE_STRIP);
-                let intents = crate::screens::first_run::show(ui, &model, covers);
+                    .rect_filled(viewport, 0.0, attic_kit::scheme(ui).surface);
+                let mut child = ui.new_child(UiBuilder::new().max_rect(viewport));
+                child.add_space(attic_kit::space::TITLE_STRIP);
+                let intents = crate::screens::first_run::show(&mut child, &model, covers);
                 events_ref.borrow_mut().push(UiEvent::FirstRun(intents));
             });
     } else {
@@ -840,6 +857,17 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
                 }
             }),
             overlay: Box::new(move |ui: &mut Ui| {
+                if overlays.story.is_none() {
+                    let ground = Rect::from_min_max(
+                        egui::pos2(
+                            viewport.min.x,
+                            viewport.min.y + attic_kit::space::TITLE_STRIP,
+                        ),
+                        viewport.max,
+                    );
+                    ui.painter()
+                        .rect_filled(ground, 0.0, attic_kit::scheme(ui).surface);
+                }
                 if let Some(model) = overlays.now {
                     let queue = overlays.queue;
                     let lyrics = overlays.lyrics;
@@ -970,7 +998,9 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
                 .fixed_pos(at)
                 .default_size(size)
                 .show(&ctx, |ui| {
-                    let intents = crate::screens::mini_player::show(ui, &mini, covers);
+                    let mut child =
+                        ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(at, size)));
+                    let intents = crate::screens::mini_player::show(&mut child, &mini, covers);
                     events_ref.borrow_mut().push(UiEvent::MiniPlayer(intents));
                 });
         }
@@ -983,7 +1013,8 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
             .fixed_pos(viewport.min)
             .default_size(viewport.size())
             .show(&ctx, |ui| {
-                crate::screens::first_run::show_drop(ui, drop);
+                let mut child = ui.new_child(UiBuilder::new().max_rect(viewport));
+                crate::screens::first_run::show_drop(&mut child, drop);
             });
     }
 

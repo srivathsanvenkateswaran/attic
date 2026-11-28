@@ -81,6 +81,10 @@ pub struct UiState {
 
 impl Default for UiState {
     fn default() -> Self {
+        let mut queue_side = QueueViewState::default();
+        queue_side.layout = crate::screens::queue::QueueLayout::SidePane;
+        let mut lyrics_side = LyricsViewState::default();
+        lyrics_side.layout = crate::screens::lyrics::LyricsLayout::SidePane;
         Self {
             home_filter: HomeFilter::All,
             search: SearchViewState::default(),
@@ -89,9 +93,9 @@ impl Default for UiState {
             library_selection: None,
             now_playing: NowPlayingViewState::default(),
             queue_overlay: QueueViewState::default(),
-            queue_side: QueueViewState::default(),
+            queue_side,
             lyrics_overlay: LyricsViewState::default(),
-            lyrics_side: LyricsViewState::default(),
+            lyrics_side,
             now_playing_panel: crate::model::now_playing::NowPlayingPanel::default(),
             song_menu: SongMenuViewState::default(),
             song_menu_context: SongMenuContext::default(),
