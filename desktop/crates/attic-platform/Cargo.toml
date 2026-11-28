@@ -42,8 +42,10 @@ windows-sys = { version = "0.61", features = [
 # MPRIS over zbus: pure Rust, so no libdbus headers are needed to build the media controls.
 souvlaki = { workspace = true, features = ["use_zbus"] }
 zbus = "5"
-# The AppIndicator backend drives GTK on Linux. The tray needs an event loop alongside winit's.
-gtk = "0.19"
+# KSNI runs its D-Bus service on a worker thread; GTK and libappindicator are not needed.
+tray-icon = { workspace = true, features = ["ksni"] }
+arboard = { version = "3.7", features = ["wayland-data-control"] }
+dunce = "1"
 
 [dev-dependencies]
 eframe.workspace = true

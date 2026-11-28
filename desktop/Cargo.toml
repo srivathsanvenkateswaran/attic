@@ -52,8 +52,10 @@ egui_extras = { version = "0.37", features = ["image"] }
 # Linux selects use_zbus in attic-platform's target-specific dependency so MPRIS needs no libdbus.
 # The default use_dbus feature is off everywhere; souvlaki's macOS and Windows backends have no features.
 souvlaki = { version = "0.9", default-features = false }
-tray-icon = "0.27"
-muda = "0.22"
+# Linux selects ksni in attic-platform so the tray needs no GTK or libappindicator.
+# The default backend is enabled only where the app uses a native menu.
+tray-icon = { version = "0.27", default-features = false }
+muda = { version = "0.22", default-features = false }
 rfd = "0.18"
 tempfile = "3"
 
