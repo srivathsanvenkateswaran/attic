@@ -262,10 +262,13 @@ fn draw_wide(
             attic_kit::seek_times(ui, &elapsed_text(model, view), &model.length);
         },
     );
+    // The transport is centred on the player column, not on the window. At 1280 x 800 the column
+    // runs x 84..556, so its middle is 320, while the window's middle is 640.
+    let column_mid = (g.start_x + g.end_x) * 0.5;
     intents.extend(draw_transport(
         ui,
         model,
-        g.rect(g.half - 160.0, g.transport_y, 320.0, 80.0),
+        g.rect(column_mid - 160.0, g.transport_y, 320.0, 80.0),
     ));
     intents.extend(tools(
         ui,
@@ -1092,7 +1095,7 @@ fn draw_column(
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use attic_core::sleep_timer::SleepChoice;
     use attic_kit::Scheme;
@@ -1272,6 +1275,9 @@ mod tests {
             false,
         );
         let intents = RefCell::new(Vec::new());
+        // The harness gives the root Ui a small margin. Work in its coordinates so the clicks
+        // land on the same points DESIGN.md names for the real window.
+        let origin = Cell::new(Pos2::ZERO);
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(1280.0, 800.0))
             .with_accessibility_check(false)
@@ -1283,22 +1289,23 @@ mod tests {
                 }
             })
             .build_ui(|ui| {
+                origin.set(ui.max_rect().min);
                 let mut view = NowPlayingViewState::new(1.0, false);
                 let produced = show(ui, &m, &NoCovers, &mut view, |_| {});
                 intents.borrow_mut().extend(produced);
             });
         harness.run_steps(4);
 
-        click(&mut harness, pos2(320.0, 681.0));
-        eprintln!("DEBUG play click intents: {:?}", intents.borrow());
+        let at = |x, y| origin.get() + vec2(x, y);
+        click(&mut harness, at(320.0, 681.0));
         assert!(intents.borrow().contains(&Intent::TogglePlayPause));
         intents.borrow_mut().clear();
 
-        click(&mut harness, pos2(442.0, 681.0));
+        click(&mut harness, at(442.0, 681.0));
         assert!(intents.borrow().contains(&Intent::Next));
         intents.borrow_mut().clear();
 
-        click(&mut harness, pos2(300.0, 592.0));
+        click(&mut harness, at(300.0, 592.0));
         let seeks: Vec<i64> = intents
             .borrow()
             .iter()
@@ -1313,10 +1320,13 @@ mod tests {
             "one seek is expected: {:?}",
             intents.borrow()
         );
-        let expected = (attic_kit::seek_fraction_from_pointer(
-            300.0,
-            Rect::from_min_size(pos2(84.0, 570.0), vec2(472.0, 44.0)),
-        ) * 232_000.0) as i64;
+        let g = wide_geometry(&m);
+        let seek_rect = Rect::from_min_size(
+            origin.get() + vec2(g.start_x, g.seek_y),
+            vec2(g.end_x - g.start_x, 44.0),
+        );
+        let expected = (attic_kit::seek_fraction_from_pointer(at(300.0, 592.0).x, seek_rect)
+            * 232_000.0) as i64;
         assert_eq!(seeks[0], expected);
     }
 
