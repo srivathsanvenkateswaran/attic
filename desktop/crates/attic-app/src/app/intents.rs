@@ -329,9 +329,8 @@ fn home(app: &mut AtticApp, events: Vec<crate::screens::home::Intent>) {
             Intent::OpenMood { name } => act(app, AppAction::Navigate(Route::Mood(name))),
             Intent::OpenGenre { name } => act(app, AppAction::Navigate(Route::Genre(name))),
             Intent::OpenRecap => act(app, AppAction::OpenOverlay(Overlay::Recap)),
-            Intent::StartMix { key, context } => {
+            Intent::StartMix { key, .. } => {
                 start_radio(app, song_seed(app, &key), vec![key]);
-                let _ = context;
             }
             Intent::DismissMoodPrompt => {
                 if let Err(error) = app.services.store.dismiss_mood_prompt() {
@@ -1095,7 +1094,6 @@ fn empty(app: &mut AtticApp, events: Vec<EmptyIntent>) {
 
 fn song_menu(app: &mut AtticApp, events: Vec<SongMenuIntent>) {
     use crate::screens::song_menu::SongMenuIntent;
-    let context = app.views.song_menu_context.clone();
     let acted = !events.is_empty();
     for intent in events {
         match intent {
@@ -1150,7 +1148,6 @@ fn song_menu(app: &mut AtticApp, events: Vec<SongMenuIntent>) {
             SongMenuIntent::Share(key) => app.router.open_dialog(Dialog::Share { key }),
         }
     }
-    let _ = context;
     if acted {
         act(app, AppAction::CloseMenu);
     }
