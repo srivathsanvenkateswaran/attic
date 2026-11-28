@@ -96,10 +96,14 @@ fn centered_text(
     max_lines: usize,
 ) {
     let wrap = ui.available_width().min(296.0);
+    let inset = ((ui.available_width() - wrap) / 2.0).max(0.0);
     let job = attic_kit::text_job(style, text, color, wrap, max_lines, Align::Center);
     let height = ui.painter().layout_job(job.clone()).rect.height();
-    let (rect, _) = ui.allocate_exact_size(vec2(wrap, height), Sense::hover());
-    ui.put(rect, egui::Label::new(job).selectable(false));
+    ui.horizontal(|ui| {
+        ui.add_space(inset);
+        let (rect, _) = ui.allocate_exact_size(vec2(wrap, height), Sense::hover());
+        ui.put(rect, egui::Label::new(job).selectable(false));
+    });
 }
 
 /// A text link: `primary` and underlined on hover or focus, with a pointing-hand cursor.
