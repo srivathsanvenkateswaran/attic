@@ -478,18 +478,21 @@ fn intro(ui: &mut Ui, c: Canvas, s: &Scheme, data: &IntroCardData, period: &str)
         s.on_surface,
         3,
     );
+    let side = 148.0;
+    let gap = 8.0;
+    let bottom = CARD_H - 74.0;
+    // The second row of digits starts here. Give the body exactly the room above it, so the
+    // bottom line cannot run into the tiles at any card size.
+    let grid_top = bottom - 2.0 * side - gap;
     c.text(
         ui,
-        c.rect(24.0, 214.0, 312.0, 96.0),
+        c.rect(24.0, 214.0, 312.0, grid_top - 214.0),
         card_style(17.0, 24.0, 500, 100, 0, 0.0),
         &data.body,
         s.on_surface_variant,
         4,
     );
 
-    let side = 148.0;
-    let gap = 8.0;
-    let bottom = CARD_H - 74.0;
     for (index, ch) in data.word.chars().enumerate() {
         let row = index / 2;
         let column = index % 2;
