@@ -336,7 +336,10 @@ pub fn apply_debug_launch(app: &mut AtticApp) {
             super::debug_launch::LaunchScreen::Overlay(overlay) => app.router.open_overlay(overlay),
             super::debug_launch::LaunchScreen::Dialog(Dialog::About) => app.about_window = true,
             super::debug_launch::LaunchScreen::Dialog(dialog) => app.router.open_dialog(dialog),
-            super::debug_launch::LaunchScreen::Menu(menu) => app.router.open_menu(menu),
+            super::debug_launch::LaunchScreen::Menu(menu) => {
+                app.router.open_menu(menu);
+                app.views.pending_debug_menu = true;
+            }
             super::debug_launch::LaunchScreen::Window(window) => {
                 if window == super::debug_launch::WindowDebug::Drop {
                     app.views.drop = Some(crate::screens::first_run::DropOverlay {

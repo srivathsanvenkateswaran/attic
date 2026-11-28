@@ -364,6 +364,14 @@ fn debug_song_menu_and_share_resolve_their_keys_after_the_scan() {
             expected,
             "{name}"
         );
+        assert_eq!(
+            attic_kit::foundation::menu::is_menu_open(
+                &h.state().ctx,
+                crate::screens::song_menu::menu_id()
+            ),
+            expected.0,
+            "{name} kit menu"
+        );
     }
 }
 

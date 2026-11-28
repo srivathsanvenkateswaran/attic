@@ -77,6 +77,8 @@ pub struct UiState {
     pub drop: Option<DropOverlay>,
     /// A window state forced by `--attic-screen` for screenshots.
     pub debug_window: Option<WindowDebug>,
+    /// Open the launch flag's menu on the first frame, when the live egui context is known.
+    pub pending_debug_menu: bool,
 }
 
 impl Default for UiState {
@@ -119,6 +121,7 @@ impl Default for UiState {
             story: StoryViewState::default(),
             drop: None,
             debug_window: None,
+            pending_debug_menu: false,
         }
     }
 }

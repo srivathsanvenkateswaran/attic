@@ -591,6 +591,18 @@ fn build_track_menu(app: &AtticApp, snaps: &Snapshots, key: &str) -> Option<Trac
 pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
     app.covers.pump();
     let ctx = ui.ctx().clone();
+    if std::mem::take(&mut app.views.pending_debug_menu)
+        && matches!(
+            app.router.menu,
+            Some(PopupMenu::Track { .. })
+                | Some(PopupMenu::NowPlaying)
+                | Some(PopupMenu::QueueRow { .. })
+        )
+    {
+        let anchor = attic_kit::MenuAnchor::AtPointer(ctx.viewport_rect().center());
+        app.views.song_menu.anchor = anchor;
+        attic_kit::open_menu(&ctx, crate::screens::song_menu::menu_id(), anchor);
+    }
     let snaps = Snapshots::new(app);
     let viewport = ctx.viewport_rect();
 
