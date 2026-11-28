@@ -703,6 +703,15 @@ pub fn title_strip(ui: &mut Ui) -> Response {
     response
 }
 
+/// Whether any menu or pop-over is open. A host that handles Esc for its own layers should check
+/// this first, so Esc closes the topmost kit layer instead of the layer underneath it.
+pub fn any_open(ctx: &Context) -> bool {
+    current_overlay(ctx).is_some()
+        || ctx
+            .data(|data| data.get_temp::<OverlayState>(popover_id()))
+            .is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;

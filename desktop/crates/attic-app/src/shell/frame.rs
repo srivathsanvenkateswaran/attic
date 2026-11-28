@@ -19,7 +19,7 @@ use attic_kit::{
 };
 use egui::{Area, Context, Id, Order, Pos2, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 
-use crate::model::shell::{AnalysisGlyph, AnalysisIndicator, ShellModel};
+use crate::model::shell::{AnalysisCard, AnalysisGlyph, AnalysisIndicator, ShellModel};
 use crate::screens::Covers;
 use crate::services::library::CoverKey;
 
@@ -142,6 +142,9 @@ pub fn show(
 ) -> Vec<ShellIntent> {
     let ctx = ui.ctx().clone();
     let mut intents = Vec::new();
+    // Read before the kit layers run: a menu closes itself on Esc, but the layer under it must not
+    // see that same key press.
+    let kit_overlay_open = attic_kit::foundation::menu::any_open(&ctx);
     let window = ctx.viewport_rect();
     let strip = title_strip_height();
     let bar_height = if model.player_bar.visible {
@@ -189,7 +192,10 @@ pub fn show(
                 UiBuilder::new()
                     .scope_id(root_id().with("player_bar"))
                     .max_rect(bar),
-                |ui| draw_player_bar(ui, model, covers, &mut intents),
+                |ui| {
+                    ui.set_clip_rect(bar);
+                    draw_player_bar(ui, bar, model, covers, &mut intents);
+                },
             );
         }
 
@@ -208,7 +214,7 @@ pub fn show(
         }
     });
 
-    draw_analysis_popover(&ctx, model, &analysis_id, &mut intents);
+    draw_analysis_popover(ui, model, &analysis_id, &mut intents);
 
     if overlay_open {
         Area::new(root_id().with("overlay"))
@@ -282,7 +288,14 @@ pub fn show(
         .default_size(window.size())
         .show(&ctx, |ui| (slots.menu)(ui));
 
-    keyboard(&ctx, model, overlay_open, dialog_open, &mut intents);
+    keyboard(
+        &ctx,
+        model,
+        overlay_open,
+        dialog_open,
+        kit_overlay_open,
+        &mut intents,
+    );
     intents
 }
 
@@ -362,17 +375,108 @@ fn draw_analysis_indicator(ui: &mut Ui, indicator: &AnalysisIndicator, popover_i
     attic_kit::tooltip(&response, &text, None);
 }
 
-/// The pop-over is 320 wide and hugs its content. All four cards carry the privacy paragraph and
-/// three carry a button; 240 leaves room for a wrapped paragraph at 288 wide.
-const ANALYSIS_POPOVER_H: f32 = 240.0;
+const ANALYSIS_POPOVER_W: f32 = 320.0;
+const ANALYSIS_CONTENT_W: f32 = 288.0;
+const ANALYSIS_PADDING: f32 = 16.0;
 
-fn draw_analysis_popover(
-    ctx: &Context,
-    model: &ShellModel,
-    id: &Id,
+/// Measure one of the pop-over's labels at its actual wrap width and line limit.
+fn analysis_text_height(ui: &Ui, style: TextStyle, text: &str, max_lines: usize) -> f32 {
+    attic_kit::measure_text(ui, style, text, ANALYSIS_CONTENT_W, max_lines).y
+}
+
+/// The content height, before the pop-over's padding. Every gap is the one `draw_analysis_content`
+/// puts between its rows; egui adds eight points of item spacing after each widget.
+fn analysis_content_height(ui: &Ui, card: &AnalysisCard) -> f32 {
+    let mut height =
+        analysis_text_height(ui, TextStyle::TitleMediumEmphasized, &card.title, 4) + 8.0;
+    if let Some(count) = card.count.as_deref() {
+        height += 4.0 + analysis_text_height(ui, TextStyle::BodyMedium, count, 4) + 8.0;
+    }
+    if let Some(note) = card.note.as_deref() {
+        height += analysis_text_height(ui, TextStyle::BodyMedium, note, 4) + 8.0;
+    }
+    height += 14.0 + 10.0 + 8.0;
+    height += 14.0 + analysis_text_height(ui, TextStyle::BodySmall, card.body, 6) + 8.0;
+    if card.button.is_some() {
+        height += 16.0 + 40.0 + 8.0;
+    }
+    height
+}
+
+/// Draw the pop-over's rows into a ui whose width is `ANALYSIS_CONTENT_W`.
+/// Returns the button's rect, or `Rect::NOTHING` for the Done card.
+fn draw_analysis_content(
+    ui: &mut Ui,
+    card: &AnalysisCard,
+    state: &AnalysisIndicator,
     intents: &mut Vec<ShellIntent>,
-) {
-    if !attic_kit::is_popover_open(ctx, *id) {
+) -> Rect {
+    let colors = attic_kit::scheme(ui);
+    attic_kit::text_aligned(
+        ui,
+        TextStyle::TitleMediumEmphasized,
+        &card.title,
+        colors.on_surface,
+        egui::Align::LEFT,
+        4,
+    );
+    if let Some(count) = card.count.as_deref() {
+        ui.add_space(4.0);
+        attic_kit::text_aligned(
+            ui,
+            TextStyle::BodyMedium,
+            count,
+            colors.on_surface_variant,
+            egui::Align::LEFT,
+            4,
+        );
+    }
+    if let Some(note) = &card.note {
+        attic_kit::text_aligned(
+            ui,
+            TextStyle::BodyMedium,
+            note,
+            colors.on_surface_variant,
+            egui::Align::LEFT,
+            4,
+        );
+    }
+    ui.add_space(14.0);
+    let running = matches!(state, AnalysisIndicator::Running(_));
+    attic_kit::wavy_linear_progress(ui, card.fraction, running, None);
+    ui.add_space(14.0);
+    attic_kit::text_aligned(
+        ui,
+        TextStyle::BodySmall,
+        card.body,
+        colors.on_surface_variant,
+        egui::Align::LEFT,
+        6,
+    );
+    let Some(label) = card.button else {
+        return Rect::NOTHING;
+    };
+    ui.add_space(16.0);
+    let opts = ButtonOpts {
+        variant: ButtonVariant::Tonal,
+        size: ButtonSize::Small,
+        ..ButtonOpts::default()
+    };
+    let button = attic_kit::button(ui, label, opts);
+    if button.clicked() {
+        match state {
+            AnalysisIndicator::Running(_) => intents.push(ShellIntent::AnalysisPause),
+            AnalysisIndicator::Paused(_) => intents.push(ShellIntent::AnalysisResume),
+            AnalysisIndicator::Waiting(_) => intents.push(ShellIntent::AnalyseOnBattery),
+            AnalysisIndicator::Done(_) | AnalysisIndicator::Hidden => {}
+        }
+    }
+    button.rect
+}
+
+fn draw_analysis_popover(ui: &mut Ui, model: &ShellModel, id: &Id, intents: &mut Vec<ShellIntent>) {
+    let ctx = ui.ctx().clone();
+    if !attic_kit::is_popover_open(&ctx, *id) {
         return;
     }
     let (AnalysisIndicator::Running(card)
@@ -380,12 +484,13 @@ fn draw_analysis_popover(
     | AnalysisIndicator::Waiting(card)
     | AnalysisIndicator::Done(card)) = &model.analysis
     else {
-        attic_kit::close_popover(ctx);
+        attic_kit::close_popover(&ctx);
         return;
     };
     let window = ctx.viewport_rect();
-    let height = ANALYSIS_POPOVER_H;
-    let size = vec2(320.0, height);
+    let content_height = analysis_content_height(ui, card);
+    let height = (content_height + ANALYSIS_PADDING * 2.0).min(window.height() - 16.0);
+    let size = vec2(ANALYSIS_POPOVER_W, height);
     let rail_foot_y = window.max.y - 16.0 - 40.0;
     let pos = pos2(
         window.min.x + 16.0,
@@ -402,7 +507,7 @@ fn draw_analysis_popover(
         )
     });
     if input.0 || input.1.is_some_and(|point| !rect.contains(point)) {
-        attic_kit::close_popover(ctx);
+        attic_kit::close_popover(&ctx);
         return;
     }
     let state = model.analysis.clone();
@@ -411,85 +516,26 @@ fn draw_analysis_popover(
         .interactable(true)
         .fixed_pos(rect.min)
         .default_size(size)
-        .show(ctx, |ui| {
+        .show(&ctx, |ui| {
             let colors = attic_kit::scheme(ui);
             let corners = egui::CornerRadius::same(16);
             attic_kit::paint_elevation(ui.painter(), rect, corners, attic_kit::Elevation::Level2);
             ui.painter()
                 .rect_filled(rect, corners, colors.surface_container);
-            let content =
-                Rect::from_min_size(rect.min + vec2(16.0, 16.0), vec2(288.0, height - 32.0));
+            let content = Rect::from_min_size(
+                rect.min + vec2(ANALYSIS_PADDING, ANALYSIS_PADDING),
+                vec2(ANALYSIS_CONTENT_W, height - ANALYSIS_PADDING * 2.0),
+            );
             ui.scope_builder(UiBuilder::new().max_rect(content), |ui| {
-                ui.set_clip_rect(rect.shrink(8.0));
-                attic_kit::text_aligned(
-                    ui,
-                    TextStyle::TitleMediumEmphasized,
-                    &card.title,
-                    colors.on_surface,
-                    egui::Align::LEFT,
-                    4,
-                );
-                if let Some(count) = card.count.as_deref() {
-                    ui.add_space(4.0);
-                    attic_kit::text_aligned(
-                        ui,
-                        TextStyle::BodyMedium,
-                        count,
-                        colors.on_surface_variant,
-                        egui::Align::LEFT,
-                        4,
-                    );
-                }
-                if let Some(note) = &card.note {
-                    attic_kit::text_aligned(
-                        ui,
-                        TextStyle::BodyMedium,
-                        note,
-                        colors.on_surface_variant,
-                        egui::Align::LEFT,
-                        4,
-                    );
-                }
-                ui.add_space(14.0);
-                let running = matches!(state, AnalysisIndicator::Running(_));
-                attic_kit::wavy_linear_progress(ui, card.fraction, running, None);
-                ui.add_space(14.0);
-                attic_kit::text_aligned(
-                    ui,
-                    TextStyle::BodySmall,
-                    card.body,
-                    colors.on_surface_variant,
-                    egui::Align::LEFT,
-                    6,
-                );
-                if let Some(label) = card.button {
-                    ui.add_space(16.0);
-                    let opts = ButtonOpts {
-                        variant: ButtonVariant::Tonal,
-                        size: ButtonSize::Small,
-                        ..ButtonOpts::default()
-                    };
-                    if attic_kit::button(ui, label, opts).clicked() {
-                        match state {
-                            AnalysisIndicator::Running(_) => {
-                                intents.push(ShellIntent::AnalysisPause);
-                            }
-                            AnalysisIndicator::Paused(_) => {
-                                intents.push(ShellIntent::AnalysisResume);
-                            }
-                            AnalysisIndicator::Waiting(_) => {
-                                intents.push(ShellIntent::AnalyseOnBattery);
-                            }
-                            AnalysisIndicator::Done(_) | AnalysisIndicator::Hidden => {}
-                        }
-                    }
-                }
+                ui.set_clip_rect(rect);
+                draw_analysis_content(ui, card, &state, intents);
             });
         });
 }
 
 fn draw_player_bar(
     ui: &mut Ui,
+    bar_rect: Rect,
     model: &ShellModel,
     covers: &dyn Covers,
     intents: &mut Vec<ShellIntent>,
@@ -532,7 +578,7 @@ fn draw_player_bar(
             volume: model.volume.level,
             muted: model.volume.muted,
         };
-        attic_kit::player_bar(ui, ui.available_width(), track, &labels)
+        attic_kit::player_bar(ui, bar_rect.width(), track, &labels)
     };
     let response = match key.as_ref().and_then(|key| covers.seed(key)) {
         Some(seed) => attic_kit::from_art(ui, seed, make_bar),
@@ -578,10 +624,11 @@ fn keyboard(
     model: &ShellModel,
     overlay_open: bool,
     dialog_open: bool,
+    kit_overlay_open: bool,
     intents: &mut Vec<ShellIntent>,
 ) {
     let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
-    if escape {
+    if escape && !kit_overlay_open {
         if dialog_open {
             intents.push(ShellIntent::DismissDialog);
         } else if overlay_open {
@@ -671,6 +718,7 @@ mod tests {
         snackbar: bool,
         overlay_content: bool,
         analysis_popover: bool,
+        menu_open: bool,
     }
 
     fn raw(id: i64) -> RawTrack {
@@ -735,6 +783,10 @@ mod tests {
         })
     }
 
+    fn menu_id() -> Id {
+        root_id().with("test_menu")
+    }
+
     fn new_harness(model: ShellModel, flags: SlotFlags, size: (f32, f32)) -> Harness<'static, Rig> {
         let draw_model = model.clone();
         Harness::builder()
@@ -760,7 +812,19 @@ mod tests {
                         dialog: Box::new(|ui: &mut Ui| {
                             attic_kit::text(ui, attic_kit::TextStyle::BodyMedium, "Dialog");
                         }),
-                        menu: Box::new(|_: &mut Ui| {}),
+                        menu: Box::new(|ui: &mut Ui| {
+                            if rig.slots.menu_open {
+                                use attic_kit::foundation::menu::{MenuAnchor, MenuItem};
+                                attic_kit::menu(
+                                    ui,
+                                    menu_id(),
+                                    MenuAnchor::AtPointer(pos2(400.0, 300.0)),
+                                    |menu| {
+                                        menu.item(MenuItem::new("Item"));
+                                    },
+                                );
+                            }
+                        }),
                         snackbar: rig.slots.snackbar.then_some(ShellSnackbar {
                             text: "Saved",
                             action: Some("Undo"),
@@ -809,6 +873,7 @@ mod tests {
                 snackbar: true,
                 overlay_content: true,
                 analysis_popover: true,
+                menu_open: false,
             },
             (1280.0, 800.0),
         );
@@ -847,7 +912,7 @@ mod tests {
     }
 
     #[test]
-    fn volume_button_opens_the_popover_and_the_shortcut_changes_the_level() {
+    fn the_volume_popover_slider_can_be_dragged() {
         let mut harness = new_harness(model(), SlotFlags::default(), (1280.0, 800.0));
         settle(&mut harness);
         click_at(&harness, pos2(1240.0, 760.0));
@@ -857,27 +922,35 @@ mod tests {
             &harness.ctx,
             root_id().with("player_bar").with("volume_popover")
         ));
-        let command = egui::Modifiers {
-            command: true,
-            ..egui::Modifiers::NONE
-        };
-        harness.event_modifiers(
-            egui::Event::Key {
-                key: egui::Key::ArrowUp,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-            command,
-        );
+
+        // The pop-over spans y 552..712 and its slider maps y 584 to about 79%.
+        let from = pos2(1240.0, 600.0);
+        let to = pos2(1240.0, 584.0);
+        harness.hover_at(from);
+        harness.event(egui::Event::PointerButton {
+            pos: from,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run_steps(2);
+        harness.hover_at(to);
+        harness.run_steps(2);
+        harness.event(egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
         settle(&mut harness);
         assert!(
             harness
                 .state()
                 .intents
                 .iter()
-                .any(|intent| matches!(intent, ShellIntent::Volume(v) if *v > 0.68 && *v < 0.70))
+                .any(|intent| matches!(intent, ShellIntent::Volume(v) if *v > 0.78 && *v < 0.82)),
+            "intents: {:?}",
+            harness.state().intents
         );
     }
 
@@ -933,6 +1006,35 @@ mod tests {
     }
 
     #[test]
+    fn the_analysis_popover_button_fits_inside_the_surface() {
+        let ctx = Context::default();
+        attic_kit::theme::install(&ctx);
+        attic_kit::set_app_scheme(&ctx, &attic_kit::Scheme::app(false));
+        let model = model();
+        let AnalysisIndicator::Running(card) = &model.analysis else {
+            panic!("the test model has a running analysis");
+        };
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let height = analysis_content_height(ui, card) + ANALYSIS_PADDING * 2.0;
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(ANALYSIS_POPOVER_W, height));
+            let content = Rect::from_min_size(
+                rect.min + vec2(ANALYSIS_PADDING, ANALYSIS_PADDING),
+                vec2(ANALYSIS_CONTENT_W, height - ANALYSIS_PADDING * 2.0),
+            );
+            let button = ui
+                .scope_builder(UiBuilder::new().max_rect(content), |ui| {
+                    draw_analysis_content(ui, card, &model.analysis, &mut Vec::new())
+                })
+                .inner;
+            assert!(
+                rect.contains_rect(button),
+                "button {button:?} lies outside the pop-over {rect:?}"
+            );
+        });
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
     fn escape_and_shortcuts_push_intents_in_priority_order() {
         let mut harness = new_harness(
             model(),
@@ -976,6 +1078,48 @@ mod tests {
         );
         settle(&mut harness);
         assert!(harness.state().intents.contains(&ShellIntent::Next));
+    }
+
+    #[test]
+    fn escape_closes_a_menu_without_closing_the_overlay_under_it() {
+        let mut harness = new_harness(
+            model(),
+            SlotFlags {
+                overlay_open: true,
+                overlay_content: true,
+                menu_open: true,
+                ..SlotFlags::default()
+            },
+            (1280.0, 800.0),
+        );
+        settle(&mut harness);
+        attic_kit::open_menu(
+            &harness.ctx,
+            menu_id(),
+            attic_kit::foundation::menu::MenuAnchor::AtPointer(pos2(400.0, 300.0)),
+        );
+        settle(&mut harness);
+        assert!(attic_kit::foundation::menu::is_menu_open(
+            &harness.ctx,
+            menu_id()
+        ));
+        harness.event(egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        settle(&mut harness);
+        assert!(!attic_kit::foundation::menu::is_menu_open(
+            &harness.ctx,
+            menu_id()
+        ));
+        assert!(
+            !harness.state().intents.contains(&ShellIntent::CloseOverlay),
+            "intents: {:?}",
+            harness.state().intents
+        );
     }
 
     fn shoot_frame(name: &str, width: f32, height: f32, dark: bool, flags: SlotFlags) {

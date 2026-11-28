@@ -936,12 +936,13 @@ pub fn wavy_linear_progress(
     running: bool,
     seek: Option<SeekSpec<'_>>,
 ) -> Option<SeekResponse> {
-    let height = if seek.is_some() { 24.0 } else { 10.0 };
     let rect = ui
-        .allocate_response(vec2(ui.available_width(), height), Sense::hover())
+        .allocate_response(vec2(ui.available_width(), 10.0), Sense::hover())
         .rect;
-    let line = if seek.is_some() {
-        Rect::from_min_size(rect.min + vec2(0.0, 7.0), vec2(rect.width(), 10.0))
+    let line = rect;
+    // The seek hit area grows to 24 tall around the line, not below it.
+    let hit = if seek.is_some() {
+        rect.expand2(vec2(0.0, 7.0))
     } else {
         rect
     };
@@ -952,7 +953,7 @@ pub fn wavy_linear_progress(
     let mut result = None;
     if let Some(spec) = seek {
         let (response, seek_result) =
-            seek_interaction(ui, id, rect, p, spec.duration_ms, spec.label);
+            seek_interaction(ui, id, hit, p, spec.duration_ms, spec.label);
         let shown = seek_result.scrub.unwrap_or(p);
         result = Some(seek_result);
         let scrubbing = seek_result.scrub.is_some();
@@ -1003,18 +1004,18 @@ pub fn wavy_linear_progress(
         state_layer(
             ui,
             &response,
-            LayerShape::Rect(rect, CornerRadii::same(shapes::EXTRA_SMALL)),
+            LayerShape::Rect(hit, CornerRadii::same(shapes::EXTRA_SMALL)),
             colors.on_surface_variant,
         );
         focus_ring_if_focused(
             ui,
             &response,
-            rect,
+            hit,
             CornerRadii::same(shapes::EXTRA_SMALL),
             false,
         );
         if response.hovered() || scrubbing {
-            seek_tooltip(ui, id, rect, shown, spec.duration_ms);
+            seek_tooltip(ui, id, hit, shown, spec.duration_ms);
         }
     } else {
         let amplitude = wave_amplitude(ui, id.with("wave"), running);
@@ -1334,56 +1335,59 @@ pub fn volume_popover(
     let alpha = motion::animate_alpha(ui.ctx(), id.with("volume_alpha"), true);
     let slider_id = id.with("volume_slider");
     let slider_rect = Rect::from_min_size(rect.min, vec2(48.0, 112.0));
-    let slider = ui.interact(slider_rect, slider_id, Sense::click_and_drag());
-    let pointer = ui.input(|input| {
-        (
-            input.pointer.latest_pos(),
-            input.pointer.primary_down(),
-            input.pointer.primary_pressed(),
-            input.pointer.primary_released(),
-        )
-    });
-    let (position, down, pressed, released) = pointer;
-    let from_pointer = |point: Pos2| {
-        (1.0 - (point.y - rect.min.y - 12.0) / 96.0)
-            .clamp(0.0, 1.0)
-            .mul_add(100.0, 0.5)
-            .floor()
-            / 100.0
-    };
-    if ((pressed && position.is_some_and(|point| slider_rect.contains(point)))
-        || (down && slider.dragged()))
-        && let Some(point) = position
-    {
-        result.level = Some(from_pointer(point));
-    }
-    if released
-        && !down
-        && result.level.is_none()
-        && slider.clicked()
-        && let Some(point) = position
-    {
-        result.level = Some(from_pointer(point));
-    }
-    if slider.has_focus() {
-        let step = |key| ui.input(|input| input.key_pressed(key));
-        if step(egui::Key::ArrowUp) {
-            result.level = Some((shown + 0.05).min(1.0));
-        } else if step(egui::Key::ArrowDown) {
-            result.level = Some((shown - 0.05).max(0.0));
-        }
-    }
     let mute_rect = Rect::from_min_size(rect.min + vec2(4.0, 116.0), vec2(40.0, 40.0));
-    let mute = ui.interact(mute_rect, id.with("mute"), Sense::click());
-    if mute.clicked() {
-        result.toggle_mute = true;
-    }
     let mute_shortcut = shortcut("alt+↓");
     Area::new(id.with("volume_area"))
         .order(Order::Foreground)
-        .interactable(false)
+        .interactable(true)
         .fixed_pos(rect.min)
+        .default_size(size)
         .show(ui.ctx(), |ui| {
+            // The pop-over is painted above the bar, outside its clip rect. Its controls must be
+            // registered on the Area's own layer or the pointer never reaches them.
+            let slider = ui.interact(slider_rect, slider_id, Sense::click_and_drag());
+            let pointer = ui.input(|input| {
+                (
+                    input.pointer.latest_pos(),
+                    input.pointer.primary_down(),
+                    input.pointer.primary_pressed(),
+                    input.pointer.primary_released(),
+                )
+            });
+            let (position, down, pressed, released) = pointer;
+            let from_pointer = |point: Pos2| {
+                (1.0 - (point.y - rect.min.y - 12.0) / 96.0)
+                    .clamp(0.0, 1.0)
+                    .mul_add(100.0, 0.5)
+                    .floor()
+                    / 100.0
+            };
+            if ((pressed && position.is_some_and(|point| slider_rect.contains(point)))
+                || (down && slider.dragged()))
+                && let Some(point) = position
+            {
+                result.level = Some(from_pointer(point));
+            }
+            if released
+                && !down
+                && result.level.is_none()
+                && slider.clicked()
+                && let Some(point) = position
+            {
+                result.level = Some(from_pointer(point));
+            }
+            if slider.has_focus() {
+                let step = |key| ui.input(|input| input.key_pressed(key));
+                if step(egui::Key::ArrowUp) {
+                    result.level = Some((shown + 0.05).min(1.0));
+                } else if step(egui::Key::ArrowDown) {
+                    result.level = Some((shown - 0.05).max(0.0));
+                }
+            }
+            let mute = ui.interact(mute_rect, id.with("mute"), Sense::click());
+            if mute.clicked() {
+                result.toggle_mute = true;
+            }
             let background = tinted(colors.surface_container_high, alpha);
             let corners = egui::CornerRadius::same(24);
             crate::paint_elevation(ui.painter(), rect, corners, Elevation::Level2);
@@ -2143,6 +2147,45 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_seek_hit_area_stays_centred_on_the_progress_line() {
+        let ctx = egui::Context::default();
+        set_app_scheme(&ctx, &Scheme::app(false));
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0));
+        let line = Rect::from_min_size(pos2(100.0, 100.0), vec2(200.0, 10.0));
+        let spec = SeekSpec {
+            duration_ms: 200_000,
+            label: "Seek",
+        };
+        let draw = |ui: &mut Ui| {
+            ui.scope_builder(UiBuilder::new().max_rect(line), |ui| {
+                wavy_linear_progress(ui, 0.5, false, Some(spec))
+            })
+            .inner
+        };
+        // Nine points above the line is outside its ten-point visual but inside the 24-point hit area.
+        let at = pos2(200.0, 96.0);
+        frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![egui::Event::PointerMoved(at)],
+                ..Default::default()
+            },
+            |ui| {
+                let _ = draw(ui);
+            },
+        );
+        frame(&ctx, click_input(at, screen), |ui| {
+            assert_eq!(draw(ui).and_then(|response| response.scrub), Some(0.5));
+        });
+        let mut sought = None;
+        frame(&ctx, release_input(at, screen), |ui| {
+            sought = draw(ui).and_then(|response| response.seek);
+        });
+        assert_eq!(sought, Some(0.5));
     }
 
     #[test]
