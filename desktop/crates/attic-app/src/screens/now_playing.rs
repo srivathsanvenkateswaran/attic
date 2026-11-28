@@ -292,7 +292,15 @@ fn draw_wide(
         0
     };
     let picked = in_rect(ui, switch, |ui| {
-        attic_kit::connected_button_group(ui, &options, selected, SegOpts::default())
+        attic_kit::connected_button_group(
+            ui,
+            &options,
+            selected,
+            SegOpts {
+                max_width: Some(320.0),
+                ..SegOpts::default()
+            },
+        )
     });
     match picked {
         Some(0) => intents.push(Intent::OpenQueue),
@@ -648,24 +656,40 @@ fn title_block(
             1,
         );
     });
-    let artist = in_rect(
-        ui,
-        Rect::from_min_size(
-            pos2(g.origin.x + x, g.origin.y + g.artist_y),
-            vec2(width, 24.0),
-        ),
-        |ui| {
-            text_colored(
-                ui,
-                TextStyle::BodyLarge,
-                track.artist.clone(),
-                colors.on_surface_variant,
-            )
-        },
+    let artist_rect = Rect::from_min_size(
+        pos2(g.origin.x + x, g.origin.y + g.artist_y),
+        vec2(width, 24.0),
     );
+    let artist = ui.interact(
+        artist_rect,
+        ui.scope_id().with("artist_link"),
+        Sense::click(),
+    );
+    in_rect(ui, artist_rect, |ui| {
+        text_colored(
+            ui,
+            TextStyle::BodyLarge,
+            track.artist.clone(),
+            colors.on_surface_variant,
+        )
+    });
     if let (true, Some(key)) = (model.menu.go_to_artist, model.artist_link.as_deref()) {
         if artist.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            let underline = Rect::from_min_size(
+                artist_rect.min,
+                vec2(
+                    text_width(ui, TextStyle::BodyLarge, &track.artist).min(width),
+                    24.0,
+                ),
+            );
+            ui.painter().line_segment(
+                [
+                    pos2(underline.min.x, underline.max.y - 1.0),
+                    pos2(underline.max.x, underline.max.y - 1.0),
+                ],
+                egui::Stroke::new(1.0, colors.on_surface_variant),
+            );
         }
         if artist.clicked() {
             intents.push(Intent::GoToArtist(key.to_owned()));
@@ -1484,6 +1508,64 @@ mod tests {
         let expected = (attic_kit::seek_fraction_from_pointer(at(300.0, 592.0).x, seek_rect)
             * 232_000.0) as i64;
         assert_eq!(seeks[0], expected);
+    }
+
+    #[test]
+    fn the_other_controls_return_their_intents() {
+        let m = model(
+            WindowLayout::new(1280.0, 800.0),
+            NowPlayingPanel::UpNext,
+            true,
+            false,
+        );
+        let intents = RefCell::new(Vec::new());
+        let origin = Cell::new(Pos2::ZERO);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_accessibility_check(false)
+            .with_context_setup(attic_kit::theme::install)
+            .build_ui(|ui| {
+                origin.set(ui.max_rect().min);
+                let mut view = NowPlayingViewState::new(0.7, false);
+                intents
+                    .borrow_mut()
+                    .extend(show(ui, &m, &NoCovers, &mut view, |_| {}));
+            });
+        harness.run_steps(4);
+        let at = |x, y| origin.get() + vec2(x, y);
+
+        for (x, y) in [
+            (32.0, 60.0),   // close
+            (120.0, 761.0), // shuffle
+            (220.0, 761.0), // repeat
+            (320.0, 761.0), // heart
+            (420.0, 761.0), // up next
+            (520.0, 761.0), // volume (mute)
+            (896.0, 60.0),  // Lyrics in the switch
+            (608.0, 60.0),  // more options
+            (120.0, 550.0), // artist link
+            (520.0, 289.0), // the next cover's slice
+        ] {
+            click(&mut harness, at(x, y));
+        }
+        let got = intents.borrow();
+        for expected in [
+            Intent::Close,
+            Intent::ToggleShuffle,
+            Intent::CycleRepeat,
+            Intent::ToggleLike,
+            Intent::OpenQueue,
+            Intent::ToggleMute,
+            Intent::OpenLyrics,
+            Intent::SkipTo(1),
+            Intent::GoToArtist("artist-1".into()),
+        ] {
+            assert!(got.contains(&expected), "missing {expected:?} in {got:?}");
+        }
+        let menu = got
+            .iter()
+            .any(|intent| matches!(intent, Intent::OpenMenu(_)));
+        assert!(menu, "the menu button should produce an anchor: {got:?}");
     }
 
     #[test]
