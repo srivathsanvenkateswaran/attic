@@ -154,41 +154,6 @@ pub(crate) fn push_controls<T>(
     }
 }
 
-/// Open a page's menu on the frame after its button was clicked.
-///
-/// The kit's `menu` treats a click outside itself as dismissive. Opening during the click frame
-/// would let that same click close the menu at once, so the request is held until the next frame.
-#[derive(Clone, Default)]
-struct PendingMenu(Option<(egui::Id, egui::Rect)>);
-
-pub(crate) fn open_menu_later(ui: &mut egui::Ui, id: egui::Id, anchor: egui::Rect) {
-    ui.ctx().data_mut(|data| {
-        data.insert_temp(
-            egui::Id::NULL.with("collections::pending_menu"),
-            PendingMenu(Some((id, anchor))),
-        );
-    });
-    ui.ctx().request_repaint();
-}
-
-/// Take a pending menu request and open it. Returns true on the frame it was opened.
-pub(crate) fn take_menu_request(ctx: &egui::Context) -> bool {
-    let pending: PendingMenu = ctx
-        .data_mut(|data| data.remove_temp(egui::Id::NULL.with("collections::pending_menu")))
-        .unwrap_or_default();
-    match pending.0 {
-        Some((id, anchor)) => {
-            attic_kit::open_menu(
-                ctx,
-                id,
-                attic_kit::MenuAnchor::Under(anchor, egui::Align::Max),
-            );
-            true
-        }
-        None => false,
-    }
-}
-
 /// Put a collection's end pane into one scrolling column with the kit's overlay bar.
 pub(crate) fn list_scroll<T>(
     ui: &mut egui::Ui,
