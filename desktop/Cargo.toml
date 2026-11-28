@@ -13,7 +13,8 @@ attic-core = { path = "crates/attic-core" }
 attic-store = { path = "crates/attic-store" }
 attic-library = { path = "crates/attic-library" }
 attic-lyrics = { path = "crates/attic-lyrics" }
-attic-audio = { path = "crates/attic-audio" }
+# attic-app turns the pipewire feature on by default; leave it off here so the app can opt out.
+attic-audio = { path = "crates/attic-audio", default-features = false }
 attic-opus = { path = "crates/attic-opus" }
 attic-analysis = { path = "crates/attic-analysis" }
 attic-radio = { path = "crates/attic-radio" }

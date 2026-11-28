@@ -1,7 +1,6 @@
 //! The application menu bar: AppKit's global menu on macOS. Windows and Linux have no menu bar;
-//! the app puts the same commands in the rail's menu instead. On Windows that mark opens this menu
-//! as a popup against the main window with `AppMenu::show_as_popup`. Every row comes from the
-//! [`ITEMS`] table, so the layout can be changed in one place.
+//! the app puts the same commands in the rail's menu instead. Every row comes from the [`ITEMS`]
+//! table, so the layout can be changed in one place.
 //!
 //! The table holds the menus in `DESIGN.md`: the seven top-level sections, the separators, the
 //! Playback › Repeat submenu and the shortcuts from Input › Keyboard. Labels come from
