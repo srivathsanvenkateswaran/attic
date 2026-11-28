@@ -390,6 +390,137 @@ mod tests {
     }
 
     #[test]
+    fn each_period_builds_cards_from_seeded_listens() {
+        use crate::model::recap::{RecapCard, build_recap_data};
+
+        let zone = TimeZone::UTC;
+        let now = local_ms(&zone, 2026, 11, 25, 12, 0);
+        let store = attic_store::open(Path::new(":memory:")).unwrap();
+        let artists: Vec<Artist> = ["a1", "a2", "a3"]
+            .iter()
+            .map(|key| Artist {
+                key: (*key).to_owned(),
+                name: (*key).to_owned(),
+                tracks: Vec::new(),
+                albums: Vec::new(),
+            })
+            .collect();
+        let song = |key: &str, folder: &str, artist: &str| {
+            let mut track = track(key, folder);
+            track.artist_keys = vec![artist.to_owned()];
+            track
+        };
+        let tracks = vec![
+            song("week-one", "English", "a1"),
+            song("week-two", "Tamil", "a2"),
+            song("week-three", "Hindi", "a3"),
+            song("month-one", "English", "a1"),
+            song("year-one", "Tamil", "a2"),
+            song("old-one", "English", "a3"),
+        ];
+        let lib = Arc::new(Library::new(
+            tracks.clone(),
+            Vec::<Album>::new(),
+            artists.clone(),
+            Vec::<FolderPlaylist>::new(),
+        ));
+        let library_for_cards = Arc::new(Library::new(
+            tracks,
+            Vec::<Album>::new(),
+            artists.clone(),
+            Vec::<FolderPlaylist>::new(),
+        ));
+        // Three qualifying listens inside the week, plus one in each earlier period. Each key
+        // gets its own artist, so Top artists also has enough data. Thirty seconds is Android's
+        // minimum play; the outcome is deliberately "skipped".
+        for (key, at) in [
+            ("week-one", local_ms(&zone, 2026, 11, 23, 9, 0)),
+            ("week-two", local_ms(&zone, 2026, 11, 23, 12, 0)),
+            ("week-three", local_ms(&zone, 2026, 11, 24, 20, 0)),
+            ("month-one", local_ms(&zone, 2026, 11, 5, 10, 0)),
+            ("year-one", local_ms(&zone, 2026, 6, 3, 10, 0)),
+            ("old-one", local_ms(&zone, 2025, 12, 3, 10, 0)),
+        ] {
+            store
+                .insert_event(&ListeningEvent {
+                    id: 0,
+                    track_key: key.to_owned(),
+                    started_at: at,
+                    listened_ms: 30_000,
+                    duration_ms: 240_000,
+                    outcome: "skipped".to_owned(),
+                    context_name: None,
+                    radio_cross: false,
+                })
+                .unwrap();
+        }
+
+        let repo = RecapRepository::with_zone(
+            store,
+            Arc::new(move || Arc::clone(&lib)),
+            Arc::new(move || now),
+            zone,
+        );
+        let all_cards = vec![
+            RecapCard::Intro,
+            RecapCard::Minutes,
+            RecapCard::TopSong,
+            RecapCard::TopSongs,
+            RecapCard::TopArtist,
+            RecapCard::TopArtists,
+            RecapCard::Languages,
+            RecapCard::Clock,
+            RecapCard::Highlights,
+            RecapCard::Summary,
+        ];
+        for period in [
+            RecapPeriod::Week,
+            RecapPeriod::Month,
+            RecapPeriod::Year,
+            RecapPeriod::AllTime,
+        ] {
+            let recap = repo.recap(period);
+            assert!(!recap.is_empty(), "{period:?} has no plays");
+            let data = build_recap_data(
+                &recap,
+                period,
+                &library_for_cards,
+                jiff::civil::date(2026, 11, 25),
+                None,
+            );
+            assert_eq!(all_cards, RecapCard::available(&data), "{period:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_listen_refreshes_the_snapshot() {
+        let zone = TimeZone::UTC;
+        let now = local_ms(&zone, 2026, 11, 25, 12, 0);
+        let store = attic_store::open(Path::new(":memory:")).unwrap();
+        let lib = Arc::new(Library::new(
+            vec![track("one", "English")],
+            Vec::<Album>::new(),
+            Vec::<Artist>::new(),
+            Vec::<FolderPlaylist>::new(),
+        ));
+        let repo = RecapRepository::with_zone(
+            store.clone(),
+            Arc::new(move || Arc::clone(&lib)),
+            Arc::new(move || now),
+            zone,
+        );
+        assert_eq!(0, repo.snapshot().listen_count);
+        listen(&store, "one", now - 3_600_000);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while repo.snapshot().listen_count == 0 && std::time::Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert_eq!(1, repo.snapshot().listen_count);
+        assert_eq!(1, repo.snapshot().recaps[2].1.plays);
+    }
+
+    #[test]
     fn hours_and_period_starts_follow_the_zone() {
         let zone = TimeZone::get("Asia/Kolkata").unwrap();
         // Half past midnight in Kolkata on 2 November is 19:00 UTC the day before. 2 November

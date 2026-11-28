@@ -101,6 +101,8 @@ pub struct AtticApp {
     pub story_view: StoryViewState,
     pub recap_available: bool,
     pub played_from_launch: bool,
+    /// True after `--attic-seed-listens` has written its events for this launch.
+    pub seeded_listens: bool,
     /// True while a text field owns focus, so Space and Escape stay with the field.
     pub text_field_focused: bool,
     /// Set by `--attic-screenshot`; drives one capture and then closes the window.
@@ -241,6 +243,7 @@ impl AtticApp {
             story_view: StoryViewState::default(),
             recap_available: false,
             played_from_launch: false,
+            seeded_listens: false,
             text_field_focused: false,
             screenshot: None,
             pending_drops: Arc::new(Mutex::new(Vec::new())),

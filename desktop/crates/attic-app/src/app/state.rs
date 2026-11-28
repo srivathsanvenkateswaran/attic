@@ -114,11 +114,21 @@ impl Default for UiState {
             playlist_views: HashMap::new(),
             playlist_states: HashMap::new(),
             liked_overflow: false,
-            recap_period: RecapPeriod::Month,
+            recap_period: RecapPeriod::Year,
             story_index: 0,
             story: StoryViewState::default(),
             drop: None,
             debug_window: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_recap_opens_on_this_year() {
+        assert_eq!(RecapPeriod::Year, UiState::default().recap_period);
     }
 }

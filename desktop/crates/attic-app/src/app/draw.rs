@@ -682,6 +682,8 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
             _ => None,
         };
         let overlays = build_overlays(&app.router, &snaps, &app.views, viewport.size());
+        // The share action reads the story that is on screen, not a fresh Year recap.
+        app.recap_story = overlays.story.clone();
         let overlay_scrim = overlays.story.is_some();
         let dialog = app
             .router
