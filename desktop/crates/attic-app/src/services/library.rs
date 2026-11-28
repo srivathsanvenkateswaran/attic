@@ -144,8 +144,8 @@ struct ScanContext {
     replay_gain: Mutex<Arc<GainMap>>,
     cache_dir: PathBuf,
     subscribers: Arc<Mutex<Vec<Sender<LibraryEvent>>>>,
-    /// Set once a complete library has been published. Subscribers that join after that get one
-    /// `ScanFinished` replay, so a warm start does not lose the only event feeding the services.
+    /// Set once a complete library with songs has been published. Subscribers that join after that
+    /// get one `ScanFinished` replay, so a warm start does not lose the only event feeding services.
     ready: AtomicBool,
     rescan_tx: Sender<()>,
     rescan_rx: Receiver<()>,
@@ -326,8 +326,8 @@ impl LibraryService {
     }
 
     /// A channel that receives every event. Screens drain it each frame. A subscriber that joins
-    /// after a published library gets that one finish event replayed immediately; the scan that
-    /// loaded the cache may have finished before the app had a channel to listen on.
+    /// after a published library with songs gets that one finish event replayed immediately; the
+    /// scan that loaded the cache may have finished before the app had a channel to listen on.
     pub fn subscribe(&self) -> Receiver<LibraryEvent> {
         let (tx, rx) = unbounded();
         self.0.scan.subscribers.lock().push(tx.clone());
@@ -756,6 +756,7 @@ fn run_scan(ctx: &ScanContext) {
     }
     drop(folders);
 
+    let has_songs = !library.tracks.is_empty();
     *ctx.library.lock() = library;
     *ctx.replay_gain.lock() = Arc::new(result.replay_gain);
     status.phase = ScanPhase::Done;
@@ -769,8 +770,9 @@ fn run_scan(ctx: &ScanContext) {
     #[cfg(test)]
     let _ = ctx.scan_events.send(ScanEvent::Finished { added, removed });
     // Set before emitting: a subscriber that joins after this point replays the event itself,
-    // while one that joined earlier is still in the list and receives the real emission.
-    ctx.ready.store(true, Ordering::SeqCst);
+    // while one that joined earlier is still in the list and receives the real emission. An empty
+    // scan has nothing to hand over and must not replay over a launch that is still adding folders.
+    ctx.ready.store(has_songs, Ordering::SeqCst);
     emit(&ctx.subscribers, LibraryEvent::ScanFinished);
     emit(&ctx.subscribers, LibraryEvent::FoldersChanged);
 }
@@ -1033,7 +1035,13 @@ mod tests {
         let root = TestDir::new();
         let service = test_service(&root);
         let first = service.subscribe();
-        wait_event(&first, |event| matches!(event, LibraryEvent::ScanFinished));
+        let music = root.path().join("Music");
+        copy_dir(&fixtures("Music/Artist/Album"), &music.join("Artist/Album"));
+        service.add_folder(&music).expect("the folder is added");
+        wait_event(&first, |event| {
+            matches!(event, LibraryEvent::ScanFinished) && service.library().tracks.len() == 6
+        });
+        thread::sleep(Duration::from_millis(50));
 
         let late = service.subscribe();
         assert!(matches!(late.try_recv(), Ok(LibraryEvent::ScanFinished)));
