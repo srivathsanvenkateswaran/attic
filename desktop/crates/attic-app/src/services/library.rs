@@ -138,6 +138,9 @@ struct ScanContext {
     rescan_tx: Sender<()>,
     rescan_rx: Receiver<()>,
     watcher: Mutex<Option<FolderWatcher>>,
+    /// Tests that drive scans by hand turn this off, so file events cannot start a second scan
+    /// behind the test's back after it has already seen the result it waited for.
+    watch: bool,
     stop: AtomicBool,
 }
 
@@ -240,6 +243,14 @@ impl LibraryService {
         store: Store,
         cache_dir: impl Into<PathBuf>,
     ) -> Result<Self, LibraryError> {
+        Self::with_cache_and_watcher(store, cache_dir, true)
+    }
+
+    fn with_cache_and_watcher(
+        store: Store,
+        cache_dir: impl Into<PathBuf>,
+        watch: bool,
+    ) -> Result<Self, LibraryError> {
         let cache_dir = cache_dir.into();
         let subscribers = Arc::new(Mutex::new(Vec::<Sender<LibraryEvent>>::new()));
         let (rescan_tx, rescan_rx) = unbounded();
@@ -255,6 +266,7 @@ impl LibraryService {
             rescan_tx,
             rescan_rx,
             watcher: Mutex::new(None),
+            watch,
             stop: AtomicBool::new(false),
         });
         let cover = Arc::new(CoverContext {
@@ -539,6 +551,9 @@ fn load_folders(store: &Store) -> Result<Folders, LibraryError> {
 }
 
 fn restart_watcher(ctx: &ScanContext, roots: &Roots) {
+    if !ctx.watch {
+        return;
+    }
     let watcher = FolderWatcher::start(roots, ctx.rescan_tx.clone());
     match watcher {
         Ok(watcher) => *ctx.watcher.lock() = Some(watcher),
@@ -915,7 +930,8 @@ mod tests {
 
     fn test_service(root: &TestDir) -> LibraryService {
         let store = Store::open(&root.path().join("attic.sqlite")).expect("a store");
-        LibraryService::with_cache_dir(store, root.path().join("cache")).expect("a service")
+        LibraryService::with_cache_and_watcher(store, root.path().join("cache"), false)
+            .expect("a service")
     }
 
     /// Drains events until a snapshot says the work is done, so tests do not rely on a delay.

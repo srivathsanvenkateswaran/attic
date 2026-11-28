@@ -262,10 +262,11 @@ pub(crate) fn song_list<T>(
         if let Some(footer) = footer {
             ui.add_space(14.0);
             ui.horizontal(|ui| {
-                ui.add_space(16.0);
+                // One inset lines up with the group cells, the other indents the summary from them.
+                ui.add_space(2.0 * attic_kit::space::COMPONENT_MARGIN);
                 attic_kit::text_colored(
                     ui,
-                    attic_kit::TextStyle::BodyMediumEmphasized,
+                    attic_kit::TextStyle::LabelLarge,
                     footer,
                     attic_kit::scheme(ui).on_surface_variant,
                 );
