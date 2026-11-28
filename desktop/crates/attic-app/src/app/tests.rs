@@ -479,7 +479,7 @@ fn a_warm_start_feeds_services_without_a_scan_event() {
     {
         let store = Store::open(&db).expect("the first store");
         store
-            .set_music_folders(&[music.clone()])
+            .set_music_folders(std::slice::from_ref(&music))
             .expect("save the music folder");
         let first =
             Services::with_store_and_cache(store.clone(), cache.clone()).expect("first services");
