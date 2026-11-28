@@ -18,7 +18,7 @@ use crate::Symbol;
 use crate::color::Scheme;
 use crate::foundation::motion::{DEFAULT_EFFECTS, FAST_EFFECTS, FAST_SPATIAL, WAVE_PERIOD_MS};
 use crate::foundation::state::LayoutBox;
-use crate::foundation::text::{TextStyle, measure_text, text, text_colored, text_job, text_width};
+use crate::foundation::text::{TextStyle, measure_text, text_colored, text_job, text_width};
 use crate::foundation::{
     Elevation, ScrollOpts, ScrollOutput, elevation_shadows, focus_ring_if_focused, scheme,
     scroll_area, state_layer, tooltip,
@@ -383,7 +383,9 @@ fn standard_icon(
     );
     focus_ring_if_focused(ui, &response, visual, corners, false);
     let glyph_rect = Rect::from_center_size(visual.center(), Vec2::splat(size));
-    ui.put(
+    put_in_box(
+        ui,
+        boxed.outer,
         glyph_rect,
         egui::Label::new(symbol_job(glyph, size, filled, tint)).selectable(false),
     );
@@ -430,7 +432,9 @@ fn cover_picture(ui: &mut Ui, art: Option<TextureId>, size: f32, cookie: bool) -
                 Color32::WHITE,
             );
         } else {
-            ui.put(
+            put_in_box(
+                ui,
+                rect,
                 Rect::from_center_size(rect.center(), Vec2::splat(size * 0.5)),
                 egui::Label::new(symbol_job(
                     Symbol::MusicNote,
@@ -857,6 +861,52 @@ fn paint_row_background(ui: &Ui, rect: Rect, corners: CornerRadii, fill: Color32
     }
 }
 
+/// Place a glyph inside an already allocated box without rewinding the row's cursor.
+///
+/// `Ui::put` advances the parent cursor to the placed rect's end. A row control's hit box is wider
+/// than its glyph, so advance the rest of the box after placing the glyph. Without this the next
+/// control overlaps the one before it.
+fn put_in_box(ui: &mut Ui, box_rect: Rect, glyph_rect: Rect, widget: impl egui::Widget) {
+    ui.put(glyph_rect, widget);
+    ui.add_space((box_rect.max.x - ui.cursor().min.x).max(0.0));
+}
+
+/// Measure an end-aligned row slot without showing it, so the text column can take the rest.
+///
+/// Like the app bars' `measure_actions`, this lays the slot out twice: once invisibly to find
+/// its width, then in place. Callers pass closures over `&mut` state, so the slot is `FnMut`.
+pub(crate) fn measure_trailing(ui: &mut Ui, rect: Rect, add: &mut impl FnMut(&mut Ui)) -> f32 {
+    let mut measure = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::left_to_right(Align::Center))
+            .invisible()
+            .sizing_pass(),
+    );
+    measure.spacing_mut().item_spacing = Vec2::ZERO;
+    add(&mut measure);
+    measure.min_rect().width().min(rect.width())
+}
+
+/// The part of a row's content that the trailing slot occupies, hugging `content.max.x`.
+pub(crate) fn trailing_rect(content: Rect, width: f32) -> Rect {
+    let left = (content.max.x - width).max(content.min.x);
+    Rect::from_min_max(pos2(left, content.min.y), content.max)
+}
+
+/// Lay a measured trailing slot out from the row's end edge, keeping the caller's item order.
+pub(crate) fn place_trailing(ui: &mut Ui, rect: Rect, add: &mut impl FnMut(&mut Ui)) {
+    ui.scope_builder(
+        UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            add(ui);
+        },
+    );
+}
+
 /// A song row. Ports `SongRow`.
 ///
 /// The layout is 12, lead, 12, title over subtitle, 12, trailing, 4; the row is at least 64 tall
@@ -870,7 +920,7 @@ pub fn song_row(
     subtitle: &str,
     lead: RowLead,
     opts: SongRowOpts,
-    trailing: impl FnOnce(&mut Ui),
+    mut trailing: impl FnMut(&mut Ui),
 ) -> RowResponse {
     let (rect, response, cell_corners) = row_frame(ui, SONG_ROW_HEIGHT, opts.clickable);
     let lift = crate::foundation::spring(
@@ -917,6 +967,10 @@ pub fn song_row(
         pos2(rect.min.x + ROW_START, rect.min.y + ROW_VERTICAL),
         pos2(rect.max.x - ROW_END, rect.max.y - ROW_VERTICAL),
     );
+    let trailing_w = measure_trailing(ui, content, &mut trailing);
+    let end_slot = trailing_rect(content, trailing_w);
+    let lead_gap = if lead == RowLead::None { 0.0 } else { ROW_GAP };
+    let text_column = (end_slot.min.x - content.min.x - lead.width() - lead_gap - ROW_GAP).max(0.0);
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(content)
@@ -927,55 +981,78 @@ pub fn song_row(
             if lead != RowLead::None {
                 ui.add_space(ROW_GAP);
             }
-            let text_column = ui.available_width().max(0.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
-                let style = if opts.current {
-                    TextStyle::RowTitleCurrent
-                } else {
-                    TextStyle::RowTitle
-                };
-                let ink = if opts.current {
-                    colors.on_secondary_container
-                } else {
-                    colors.on_surface
-                };
-                if subtitle.is_empty() {
-                    let height = measure_text(ui, style, title, text_column, 1).y;
-                    ui.add_space((content.height() - height) * 0.5);
-                    ui.add(
-                        egui::Label::new(text_job(style, title, ink, text_column, 1, Align::LEFT))
+            ui.allocate_ui_with_layout(
+                vec2(text_column, content.height()),
+                Layout::top_down(Align::LEFT),
+                |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    let style = if opts.current {
+                        TextStyle::RowTitleCurrent
+                    } else {
+                        TextStyle::RowTitle
+                    };
+                    let ink = if opts.current {
+                        colors.on_secondary_container
+                    } else {
+                        colors.on_surface
+                    };
+                    if subtitle.is_empty() {
+                        let height = measure_text(ui, style, title, text_column, 1).y;
+                        ui.add_space((content.height() - height) * 0.5);
+                        ui.add(
+                            egui::Label::new(text_job(
+                                style,
+                                title,
+                                ink,
+                                text_column,
+                                1,
+                                Align::LEFT,
+                            ))
                             .selectable(false),
-                    );
-                } else {
-                    ui.add(
-                        egui::Label::new(text_job(style, title, ink, text_column, 1, Align::LEFT))
+                        );
+                    } else {
+                        ui.add(
+                            egui::Label::new(text_job(
+                                style,
+                                title,
+                                ink,
+                                text_column,
+                                1,
+                                Align::LEFT,
+                            ))
                             .selectable(false),
-                    );
-                    ui.add(
-                        egui::Label::new(text_job(
-                            TextStyle::BodyMedium,
-                            subtitle,
-                            if opts.current {
-                                colors.on_secondary_container
-                            } else {
-                                colors.on_surface_variant
-                            },
-                            text_column,
-                            1,
-                            Align::LEFT,
-                        ))
-                        .selectable(false),
-                    );
-                }
-            });
-            if !text_fits_width(ui, TextStyle::RowTitle, title, text_column) {
-                tooltip(&response, title, None);
-            }
-            ui.add_space(ROW_GAP);
-            trailing(ui);
+                        );
+                        ui.add(
+                            egui::Label::new(text_job(
+                                TextStyle::BodyMedium,
+                                subtitle,
+                                if opts.current {
+                                    colors.on_secondary_container
+                                } else {
+                                    colors.on_surface_variant
+                                },
+                                text_column,
+                                1,
+                                Align::LEFT,
+                            ))
+                            .selectable(false),
+                        );
+                    }
+                },
+            );
         },
     );
+    let mut cut = Vec::new();
+    if !text_fits_width(ui, TextStyle::RowTitle, title, text_column) {
+        cut.push(title.to_owned());
+    }
+    if !subtitle.is_empty() && !text_fits_width(ui, TextStyle::BodyMedium, subtitle, text_column) {
+        cut.push(subtitle.to_owned());
+    }
+    if !cut.is_empty() {
+        tooltip(&response, &cut.join("\n"), None);
+    }
+    place_trailing(ui, end_slot, &mut trailing);
 
     RowResponse {
         response,
@@ -1019,7 +1096,9 @@ fn draw_song_lead(ui: &mut Ui, lead: RowLead, opts: SongRowOpts, colors: Scheme)
                     colors.on_secondary_container,
                 );
             } else {
-                ui.put(
+                put_in_box(
+                    ui,
+                    rect,
                     rect,
                     egui::Label::new(text_job(
                         TextStyle::RowNumber,
@@ -1161,7 +1240,9 @@ pub fn row_add_toggle(ui: &mut Ui, title: &str, added: bool) -> Response {
         },
     );
     focus_ring_if_focused(ui, &response, visual, corners, false);
-    ui.put(
+    put_in_box(
+        ui,
+        boxed.outer,
         Rect::from_center_size(visual.center(), Vec2::splat(24.0)),
         egui::Label::new(symbol_job(
             if added { Symbol::Check } else { Symbol::Add },
@@ -1248,7 +1329,9 @@ fn standard_icon_at(
         tint,
     );
     focus_ring_if_focused(ui, &response, visual, corners, false);
-    ui.put(
+    put_in_box(
+        ui,
+        boxed.outer,
         Rect::from_center_size(visual.center(), Vec2::splat(size)),
         egui::Label::new(symbol_job(glyph, size, filled, tint)).selectable(false),
     );
@@ -1267,7 +1350,7 @@ pub fn collection_row(
     subtitle: &str,
     opts: CollectionRowOpts,
     lead: impl FnOnce(&mut Ui),
-    trailing: Option<impl FnOnce(&mut Ui)>,
+    mut trailing: Option<impl FnMut(&mut Ui)>,
 ) -> RowResponse {
     let (rect, response, corners) = row_frame(ui, COLLECTION_ROW_HEIGHT, opts.clickable);
     let colors = scheme(ui);
@@ -1302,6 +1385,12 @@ pub fn collection_row(
         pos2(rect.min.x + ROW_START, rect.min.y + ROW_VERTICAL),
         pos2(rect.max.x - ROW_END, rect.max.y - ROW_VERTICAL),
     );
+    let trailing_w = match &mut trailing {
+        Some(add) => measure_trailing(ui, content, add),
+        None => 8.0 + ROW_GAP,
+    };
+    let end_slot = trailing_rect(content, trailing_w);
+    let text_column = (end_slot.min.x - content.min.x - 56.0 - 2.0 * ROW_GAP).max(0.0);
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(content)
@@ -1316,36 +1405,57 @@ pub fn collection_row(
                 },
             );
             ui.add_space(ROW_GAP);
-            let text_column = ui.available_width().max(0.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
-                text(ui, TextStyle::RowTitle, title);
-                if !subtitle.is_empty() {
-                    let color = if opts.selected {
-                        colors.on_secondary_container
-                    } else {
-                        colors.on_surface_variant
-                    };
+            ui.allocate_ui_with_layout(
+                vec2(text_column, content.height()),
+                Layout::top_down(Align::LEFT),
+                |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
                     ui.add(
                         egui::Label::new(text_job(
-                            TextStyle::BodyMedium,
-                            subtitle,
-                            color,
+                            TextStyle::RowTitle,
+                            title,
+                            colors.on_surface,
                             text_column,
                             1,
                             Align::LEFT,
                         ))
                         .selectable(false),
                     );
-                }
-            });
-            ui.add_space(ROW_GAP);
-            match trailing {
-                Some(add) => add(ui),
-                None => ui.add_space(8.0),
-            }
+                    if !subtitle.is_empty() {
+                        let color = if opts.selected {
+                            colors.on_secondary_container
+                        } else {
+                            colors.on_surface_variant
+                        };
+                        ui.add(
+                            egui::Label::new(text_job(
+                                TextStyle::BodyMedium,
+                                subtitle,
+                                color,
+                                text_column,
+                                1,
+                                Align::LEFT,
+                            ))
+                            .selectable(false),
+                        );
+                    }
+                },
+            );
         },
     );
+    let mut cut = Vec::new();
+    if !text_fits_width(ui, TextStyle::RowTitle, title, text_column) {
+        cut.push(title.to_owned());
+    }
+    if !subtitle.is_empty() && !text_fits_width(ui, TextStyle::BodyMedium, subtitle, text_column) {
+        cut.push(subtitle.to_owned());
+    }
+    if !cut.is_empty() {
+        tooltip(&response, &cut.join("\n"), None);
+    }
+    if let Some(mut add) = trailing {
+        place_trailing(ui, end_slot, &mut add);
+    }
     RowResponse {
         response,
         activated,
@@ -1369,6 +1479,10 @@ mod tests {
     use egui::Context;
 
     fn frame(add: impl FnOnce(&mut Ui)) {
+        frame_in(600.0, add);
+    }
+
+    fn frame_in(width: f32, add: impl FnOnce(&mut Ui)) {
         let ctx = Context::default();
         install(&ctx);
         set_app_scheme(&ctx, &Scheme::app(false));
@@ -1376,7 +1490,7 @@ mod tests {
         ctx.run_ui(egui::RawInput::default(), |ui| {
             if let Some(add) = add.take() {
                 ui.scope_builder(
-                    UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 900.0))),
+                    UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, vec2(width, 900.0))),
                     add,
                 );
             }
@@ -1520,6 +1634,114 @@ mod tests {
     }
 
     #[test]
+    fn song_row_trailing_hugs_the_end_edge() {
+        frame_in(620.0, |ui| {
+            let mut more = Rect::NOTHING;
+            let row = song_row(
+                ui,
+                "Paper Lanterns",
+                "Mira Okafor",
+                RowLead::Cover(None),
+                SongRowOpts::default(),
+                |ui| {
+                    more = row_more_button(ui, "Paper Lanterns").rect;
+                },
+            );
+            assert!(
+                (more.right() - (row.rect.right() - ROW_END)).abs() <= 1.0,
+                "overflow at {}, row ends at {}",
+                more.right(),
+                row.rect.right()
+            );
+        });
+    }
+
+    #[test]
+    fn a_long_title_does_not_push_the_song_rows_trailing_slot() {
+        let long =
+            "A song with a name that runs on and on and cannot fit beside a cover and a menu";
+        frame_in(620.0, |ui| {
+            let mut handle = Rect::NOTHING;
+            let row = song_row(
+                ui,
+                long,
+                "Mira Okafor · from the album with the particularly long name",
+                RowLead::Cover(None),
+                SongRowOpts::default(),
+                |ui| {
+                    handle = row_drag_handle(ui, long).rect;
+                },
+            );
+            assert!(
+                (handle.right() - (row.rect.right() - ROW_END)).abs() <= 1.0,
+                "handle at {}, row ends at {}",
+                handle.right(),
+                row.rect.right()
+            );
+            assert!(text_width(ui, TextStyle::RowTitle, long) > 400.0);
+        });
+    }
+
+    #[test]
+    fn several_trailing_controls_keep_their_order_at_the_end() {
+        frame_in(620.0, |ui| {
+            let mut rects = [Rect::NOTHING; 3];
+            let row = song_row(
+                ui,
+                "Blue Hour",
+                "Mira Okafor",
+                RowLead::Cover(None),
+                SongRowOpts::default(),
+                |ui| {
+                    rects[0] = row_smart_pick_mark(ui).rect;
+                    rects[1] = row_add_toggle(ui, "Blue Hour", false).rect;
+                    rects[2] = row_drag_handle(ui, "Blue Hour").rect;
+                },
+            );
+            assert!(rects[0].right() <= rects[1].left());
+            assert!(rects[1].right() <= rects[2].left());
+            assert!(
+                (rects[2].right() - (row.rect.right() - ROW_END)).abs() <= 1.0,
+                "handle at {}, row ends at {}",
+                rects[2].right(),
+                row.rect.right()
+            );
+        });
+    }
+
+    #[test]
+    fn a_cut_song_title_is_ellipsised() {
+        let ctx = Context::default();
+        install(&ctx);
+        set_app_scheme(&ctx, &Scheme::app(false));
+        let long =
+            "A song with a name that runs on and on and cannot fit beside a cover and a menu";
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.scope_builder(
+                UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, vec2(620.0, 900.0))),
+                |ui| {
+                    song_row(
+                        ui,
+                        long,
+                        "",
+                        RowLead::Cover(None),
+                        SongRowOpts::default(),
+                        |ui| {
+                            row_more_button(ui, long);
+                        },
+                    );
+                },
+            );
+        });
+        let cut = output.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, Shape::Text(shape)
+                if shape.galley.elided && shape.galley.job.text == long)
+        });
+        output.textures_delta.clear();
+        assert!(cut, "the long title should be drawn with an ellipsis");
+    }
+
+    #[test]
     fn song_row_without_a_lead_or_subtitle_keeps_its_height() {
         frame(|ui| {
             let row = song_row(
@@ -1570,6 +1792,31 @@ mod tests {
                 None::<fn(&mut Ui)>,
             );
             assert_eq!(row.rect.height(), COLLECTION_ROW_HEIGHT);
+        });
+    }
+
+    #[test]
+    fn collection_row_trailing_hugs_the_end_edge() {
+        frame_in(620.0, |ui| {
+            let mut more = Rect::NOTHING;
+            let row = collection_row(
+                ui,
+                "An album with a name that will not fit beside a menu",
+                "Album · 11 songs",
+                CollectionRowOpts::default(),
+                |ui| {
+                    ui.allocate_space(vec2(56.0, 56.0));
+                },
+                Some(|ui: &mut Ui| {
+                    more = row_more_button(ui, "Paper Lanterns").rect;
+                }),
+            );
+            assert!(
+                (more.right() - (row.rect.right() - ROW_END)).abs() <= 1.0,
+                "overflow at {}, row ends at {}",
+                more.right(),
+                row.rect.right()
+            );
         });
     }
 
