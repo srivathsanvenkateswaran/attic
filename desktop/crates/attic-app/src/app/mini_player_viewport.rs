@@ -63,10 +63,9 @@ pub fn show(app: &mut AtticApp) {
             .with_always_on_top()
             .with_taskbar(false),
         move |ui, _class| {
-            let close_requested =
-                ui.input(|input| {
-                    input.viewport().close_requested() || input.key_pressed(Key::Escape)
-                });
+            let close_requested = ui.input(|input| {
+                input.viewport().close_requested() || input.key_pressed(Key::Escape)
+            });
             let focused = ui.input(|input| input.viewport().focused.unwrap_or(true));
             let lost_focus = HAD_FOCUS.swap(focused, Ordering::Relaxed) && !focused;
             if close_requested || lost_focus {
@@ -117,7 +116,9 @@ fn apply(
         MiniPlayerIntent::Previous => actions.push(AppAction::Previous),
         MiniPlayerIntent::Like(_) => {
             if let Some(key) = current_key {
-                actions.push(AppAction::ToggleLike { key: key.to_owned() });
+                actions.push(AppAction::ToggleLike {
+                    key: key.to_owned(),
+                });
             }
         }
         MiniPlayerIntent::NowPlaying => {

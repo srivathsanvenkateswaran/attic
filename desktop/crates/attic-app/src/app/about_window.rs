@@ -4,8 +4,8 @@ use egui::{Key, ViewportBuilder, ViewportId, vec2};
 
 use crate::model::settings::about;
 use crate::route::Route;
-use crate::screens::settings::about::{AboutIntent, show as show_about};
 use crate::screens::NoCovers;
+use crate::screens::settings::about::{AboutIntent, show as show_about};
 
 use super::AtticApp;
 use super::actions::AppAction;
@@ -32,9 +32,9 @@ pub fn show(app: &mut AtticApp) {
             .with_inner_size(vec2(360.0, 420.0))
             .with_resizable(false),
         move |ui, _class| {
-            if ui.input(|input| {
-                input.viewport().close_requested() || input.key_pressed(Key::Escape)
-            }) {
+            if ui
+                .input(|input| input.viewport().close_requested() || input.key_pressed(Key::Escape))
+            {
                 *open = false;
                 return;
             }

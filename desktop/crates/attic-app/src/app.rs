@@ -44,13 +44,13 @@ use crate::services::library::LibraryEvent;
 use crate::services::lyrics::LyricsEvent;
 
 pub use actions::AppAction;
+/// Call from the rail's mark on Windows and Linux; see `app_menu::show_app_menu`.
+#[allow(unused_imports)]
+pub(crate) use app_menu::show_app_menu;
 pub use debug_launch::DebugLaunch;
 /// Called by the Recap story's intent mapping once it lands.
 #[allow(unused_imports)]
 pub use share_image::{ShareKind, share_recap_card};
-/// Call from the rail's mark on Windows and Linux; see `app_menu::show_app_menu`.
-#[allow(unused_imports)]
-pub(crate) use app_menu::show_app_menu;
 
 const WINDOW_POSITION_KEY: &str = "attic.window_position";
 const WINDOW_FULLSCREEN_KEY: &str = "attic.window_fullscreen";

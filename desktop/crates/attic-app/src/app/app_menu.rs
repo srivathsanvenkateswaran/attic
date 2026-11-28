@@ -6,8 +6,9 @@
 //! has no submenus or scroll pane, so Repeat's children are flattened and long menus are paged by
 //! the wheel.
 
-use attic_kit::foundation::menu::{Menu, MenuAnchor, MenuItem, is_menu_open, menu, menu_position,
-    open_menu};
+use attic_kit::foundation::menu::{
+    Menu, MenuAnchor, MenuItem, is_menu_open, menu, menu_position, open_menu,
+};
 use attic_platform::menus::{
     AppMenuRow, AppMenuState, MenuAction, RepeatMode as MenuRepeatMode, menu_rows,
 };
@@ -72,8 +73,7 @@ pub fn show_app_menu(ui: &mut Ui, rect: Rect, app: &AtticApp) -> Option<AppActio
             .input(|input| input.pointer.interact_pos())
             .is_some_and(|at| menu_rect.contains(at))
     {
-        offset = (offset as isize + wheel.signum() as isize)
-            .clamp(0, max_offset as isize) as usize;
+        offset = (offset as isize + wheel.signum() as isize).clamp(0, max_offset as isize) as usize;
         set_scroll_offset(&ctx, offset);
     }
     offset = offset.min(max_offset);
@@ -86,8 +86,7 @@ pub fn show_app_menu(ui: &mut Ui, rect: Rect, app: &AtticApp) -> Option<AppActio
     if response.closed {
         close_scroll(&ctx);
     }
-    picked
-        .and_then(|action| platform::menu_action(action, current_key.as_deref()))
+    picked.and_then(|action| platform::menu_action(action, current_key.as_deref()))
 }
 
 fn add_rows(
@@ -106,7 +105,11 @@ fn add_rows(
             row.action,
             Some(MenuAction::ToggleShuffle | MenuAction::Repeat(_) | MenuAction::ToggleLike)
         );
-        let mut item = MenuItem::new(if row.repeat_parent { "Repeat ▸" } else { row.label });
+        let mut item = MenuItem::new(if row.repeat_parent {
+            "Repeat ▸"
+        } else {
+            row.label
+        });
         item.enabled = row.enabled;
         item.shortcut = row.shortcut.map(shortcut_label);
         if checkable {
@@ -228,4 +231,3 @@ fn set_scroll_offset(ctx: &Context, offset: usize) {
 fn close_scroll(ctx: &Context) {
     ctx.data_mut(|data| data.remove_temp::<usize>(id().with("scroll")));
 }
-

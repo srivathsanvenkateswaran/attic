@@ -534,7 +534,10 @@ impl AtticApp {
             AppAction::OpenUrl(url) => open_url(&url),
             AppAction::RevealInFolder(path) => {
                 if let Err(error) = attic_platform::reveal::reveal(&path) {
-                    log::warn!("cannot show {} in the file manager: {error}", path.display());
+                    log::warn!(
+                        "cannot show {} in the file manager: {error}",
+                        path.display()
+                    );
                 }
             }
         }

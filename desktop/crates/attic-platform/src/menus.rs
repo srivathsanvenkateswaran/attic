@@ -1247,9 +1247,7 @@ pub fn menu_rows(state: AppMenuState) -> Vec<AppMenuRow> {
                 Dynamic::PlayPause => play_pause_text(state.playing),
                 Dynamic::Like if state.liked => strings::FAVOURITE_REMOVE,
                 Dynamic::Mute if state.muted => strings::DESKTOP_MENU_UNMUTE,
-                Dynamic::FullScreen if state.full_screen => {
-                    strings::DESKTOP_MENU_EXIT_FULL_SCREEN
-                }
+                Dynamic::FullScreen if state.full_screen => strings::DESKTOP_MENU_EXIT_FULL_SCREEN,
                 _ => spec.label,
             };
             AppMenuRow {
@@ -1257,7 +1255,9 @@ pub fn menu_rows(state: AppMenuState) -> Vec<AppMenuRow> {
                 label,
                 shortcut: spec.hint.or(spec.shortcut),
                 action: spec.action,
-                enabled: spec.requirement.enabled(state.has_queue, state.recap_available),
+                enabled: spec
+                    .requirement
+                    .enabled(state.has_queue, state.recap_available),
                 checked,
                 separator: spec.kind == ItemKind::Separator,
                 repeat_parent: spec.kind == ItemKind::Submenu,

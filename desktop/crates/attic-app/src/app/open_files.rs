@@ -64,9 +64,8 @@ pub fn pump(app: &mut AtticApp) {
                 }
                 app.ctx.request_repaint();
             } else if is_audio(&path) {
-                app.actions.push(AppAction::PlayExternal {
-                    paths: vec![path],
-                });
+                app.actions
+                    .push(AppAction::PlayExternal { paths: vec![path] });
             }
         }
     }

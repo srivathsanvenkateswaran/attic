@@ -43,7 +43,9 @@ pub fn reveal(path: &Path) -> Result<(), RevealError> {
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
-        Command::new("xdg-open").arg(path.parent().unwrap_or(path)).spawn()?;
+        Command::new("xdg-open")
+            .arg(path.parent().unwrap_or(path))
+            .spawn()?;
     }
     Ok(())
 }
@@ -87,7 +89,13 @@ mod tests {
 
     #[test]
     fn file_uris_escape_spaces_and_keep_slashes() {
-        assert_eq!(file_uri(Path::new("/music/A song.flac")), "file:///music/A%20song.flac");
-        assert_eq!(file_uri(Path::new("relative/ song")), "file://relative/%20song");
+        assert_eq!(
+            file_uri(Path::new("/music/A song.flac")),
+            "file:///music/A%20song.flac"
+        );
+        assert_eq!(
+            file_uri(Path::new("relative/ song")),
+            "file://relative/%20song"
+        );
     }
 }
