@@ -43,12 +43,8 @@ pub enum Intent {
     /// Open the full-window lyrics overlay over this one.
     OpenLyricsFullScreen,
     OpenEqualiser,
-    /// Open the sleep timer dialog. The shell's menu also produces this.
-    OpenSleepTimer,
     /// Open the track menu under this anchor.
     OpenMenu(MenuAnchor),
-    /// Open this album. The shell's menu also produces this.
-    GoToAlbum(String),
     /// Open this artist.
     GoToArtist(String),
     /// A new level from the volume button's wheel, 0 to 1.
@@ -72,6 +68,7 @@ pub struct NowPlayingViewState {
 
 impl NowPlayingViewState {
     /// View state for a player at full volume.
+    #[cfg(test)]
     pub fn new(volume: f32, muted: bool) -> Self {
         Self {
             volume,
@@ -126,7 +123,6 @@ struct Wide {
     width: f32,
     height: f32,
     half: f32,
-    compact: bool,
     side: f32,
     x0: f32,
     start_x: f32,
@@ -144,10 +140,6 @@ struct Wide {
 impl Wide {
     fn rect(&self, x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect::from_min_size(self.origin + vec2(x, y), vec2(w.max(0.0), h.max(0.0)))
-    }
-
-    fn header(&self) -> Rect {
-        self.rect(0.0, attic_kit::space::title_strip(), self.half, 64.0)
     }
 
     fn cover_slot(&self) -> Rect {
@@ -202,7 +194,6 @@ fn wide_geometry(model: &NowPlayingModel) -> Wide {
         width,
         height,
         half: width * 0.5,
-        compact,
         side,
         x0,
         start_x,
@@ -1107,7 +1098,6 @@ fn draw_column(
                     width: 576.0,
                     height: model.layout.height,
                     half: 288.0,
-                    compact: false,
                     side: cover_side,
                     x0: 0.0,
                     start_x: 20.0,
@@ -1784,7 +1774,6 @@ mod tests {
             false,
         );
         let g = wide_geometry(&m);
-        assert!(!g.compact);
         assert_eq!(g.side, 440.0);
         assert_eq!(g.cover_slot().min.x, 140.0);
         assert_eq!(g.cover_slot().min.y, 96.0);
@@ -1795,7 +1784,6 @@ mod tests {
             true,
             false,
         ));
-        assert!(short.compact);
         assert_eq!(short.side, 232.0);
         assert_eq!(short.tools_y, 573.0);
         let mut view = NowPlayingViewState::new(1.0, false);

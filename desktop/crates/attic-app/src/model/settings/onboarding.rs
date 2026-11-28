@@ -10,7 +10,6 @@ use attic_core::strings;
 use attic_core::strings::fmt;
 use attic_store::settings::ThemeMode;
 
-use crate::services::analysis::AnalysisSnapshot;
 use crate::services::library::{FolderState, ScanStatus};
 
 use super::{count, settings::MusicFolderRow, settings::folder_rows};
@@ -112,9 +111,6 @@ pub struct OnboardingInput<'a> {
     pub folders: &'a [FolderState],
     pub scan: &'a ScanStatus,
     pub library: &'a Library,
-    /// Kept so callers pass the analysis state the first run's note describes. The note is fixed
-    /// text, so nothing is drawn from the snapshot itself.
-    pub analysis: &'a AnalysisSnapshot,
     pub download_lyrics: bool,
 }
 
@@ -236,7 +232,6 @@ mod tests {
         folders: &'a [FolderState],
         scan: &'a ScanStatus,
         library: &'a Library,
-        analysis: &'a AnalysisSnapshot,
     ) -> OnboardingInput<'a> {
         OnboardingInput {
             step,
@@ -244,7 +239,6 @@ mod tests {
             folders,
             scan,
             library,
-            analysis,
             download_lyrics: false,
         }
     }
@@ -262,35 +256,16 @@ mod tests {
     #[test]
     fn music_step_needs_a_reachable_folder() {
         let library = Library::default();
-        let analysis = AnalysisSnapshot {
-            state: crate::services::analysis::AnalysisState::Idle,
-            done: 0,
-            total: 0,
-            current: None,
-            pause_reason: None,
-        };
         let scan = ScanStatus::default();
         let missing = [folder("/Volumes/Gone/Music", true, 0)];
-        let state = build(&input(
-            OnboardingStep::Music,
-            &missing,
-            &scan,
-            &library,
-            &analysis,
-        ));
+        let state = build(&input(OnboardingStep::Music, &missing, &scan, &library));
         assert!(!state.can_continue);
         assert_eq!(strings::DESKTOP_FOLDERS_CHOOSE, state.button_label);
         assert_eq!(2, state.position);
         assert_eq!("Step 2 of 4", state.step_cd);
 
         let here = [folder("/Users/me/Music", false, 12)];
-        let state = build(&input(
-            OnboardingStep::Music,
-            &here,
-            &scan,
-            &library,
-            &analysis,
-        ));
+        let state = build(&input(OnboardingStep::Music, &here, &scan, &library));
         assert!(state.can_continue);
         assert_eq!(strings::ONBOARDING_CONTINUE, state.button_label);
         assert_eq!("12 songs", state.folders[0].status);
@@ -299,13 +274,6 @@ mod tests {
     #[test]
     fn library_step_shows_scanning_found_or_nothing() {
         let mut library = Library::default();
-        let analysis = AnalysisSnapshot {
-            state: crate::services::analysis::AnalysisState::Idle,
-            done: 0,
-            total: 0,
-            current: None,
-            pause_reason: None,
-        };
         let mut scan = ScanStatus {
             running: true,
             folders_done: 2,
@@ -315,13 +283,7 @@ mod tests {
             fraction: Some(0.5),
             ..ScanStatus::default()
         };
-        let state = build(&input(
-            OnboardingStep::Library,
-            &[],
-            &scan,
-            &library,
-            &analysis,
-        ));
+        let state = build(&input(OnboardingStep::Library, &[], &scan, &library));
         assert_eq!(
             LibraryScan::Scanning {
                 folders_done: 2,
@@ -337,13 +299,7 @@ mod tests {
         assert_eq!("19", state.scan_block.songs);
 
         scan.running = false;
-        let state = build(&input(
-            OnboardingStep::Library,
-            &[],
-            &scan,
-            &library,
-            &analysis,
-        ));
+        let state = build(&input(OnboardingStep::Library, &[], &scan, &library));
         assert_eq!(LibraryScan::FoundNone, state.scan);
         assert_eq!(strings::ONBOARDING_START, state.button_label);
 
@@ -364,13 +320,7 @@ mod tests {
             composer: None,
             path: PathBuf::from("/Music/song.mp3"),
         });
-        let state = build(&input(
-            OnboardingStep::Library,
-            &[],
-            &scan,
-            &library,
-            &analysis,
-        ));
+        let state = build(&input(OnboardingStep::Library, &[], &scan, &library));
         assert_eq!(LibraryScan::Found { count: 1 }, state.scan);
         assert_eq!("Found 1 song", state.title);
     }

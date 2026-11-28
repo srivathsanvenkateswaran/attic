@@ -31,7 +31,7 @@ pub fn pump(app: &mut AtticApp) {
     let events: Vec<LibraryEvent> = app.library_rx.try_iter().collect();
     for event in events {
         match event {
-            LibraryEvent::ScanFinished { .. } => {
+            LibraryEvent::ScanFinished => {
                 let library = app.services.library.library();
                 apply_library(app, &library);
                 screenshot::note_change(app);
@@ -42,9 +42,9 @@ pub fn pump(app: &mut AtticApp) {
                 ctx.request_repaint();
             }
             LibraryEvent::ScanStarted
-            | LibraryEvent::ScanProgress(_)
-            | LibraryEvent::ScanFailed(_)
-            | LibraryEvent::FoldersChanged(_) => ctx.request_repaint(),
+            | LibraryEvent::ScanProgress
+            | LibraryEvent::ScanFailed
+            | LibraryEvent::FoldersChanged => ctx.request_repaint(),
         }
     }
 
@@ -307,7 +307,7 @@ fn resolve_debug_targets(app: &mut AtticApp, library: &Library) {
     }
     match &mut app.router.dialog {
         Some(Dialog::Share { key }) | Some(Dialog::Language { key, .. }) => fill_key(key, track),
-        Some(Dialog::PlaylistPicker { keys } | Dialog::AddToPlaylist { keys }) => {
+        Some(Dialog::PlaylistPicker { keys }) => {
             if let Some(key) = keys.first_mut() {
                 fill_key(key, track);
             }
@@ -453,7 +453,9 @@ pub fn apply_debug_launch(app: &mut AtticApp) {
     }
     if let Some(screen) = app.debug.screen.clone() {
         match screen {
-            super::debug_launch::LaunchScreen::Tab(tab) => app.router.select_tab(tab),
+            super::debug_launch::LaunchScreen::Tab(tab) => {
+                app.router.select_tab(tab);
+            }
             super::debug_launch::LaunchScreen::Route(route) => app.router.go(route),
             super::debug_launch::LaunchScreen::Overlay(overlay) => app.router.open_overlay(overlay),
             super::debug_launch::LaunchScreen::Dialog(Dialog::About) => app.about_window = true,

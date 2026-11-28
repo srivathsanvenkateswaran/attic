@@ -21,7 +21,6 @@ use attic_library::roots::{Roots, RootsError};
 use attic_library::scan::{self, ScanProgress};
 use attic_library::tags::ReplayGainTags;
 use attic_library::watch::FolderWatcher;
-use attic_platform::paths::{self, PathsError};
 use attic_store::{Store, StoreError};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use parking_lot::{Condvar, Mutex};
@@ -44,8 +43,6 @@ pub enum LibraryError {
     SaveFolders(#[source] StoreError),
     #[error("{0}")]
     Roots(#[from] RootsError),
-    #[error("cannot find the cache folder: {0}")]
-    CacheDir(#[source] PathsError),
 }
 
 /// One music folder as the UI shows it. A missing folder stays in this list with its songs' saved
@@ -95,6 +92,16 @@ pub struct ScanStatus {
     pub last_scan_at: Option<i64>,
 }
 
+/// A scan event with the counts the app's own event deliberately does not carry. Tests follow
+/// individual scans on this channel while the app only needs to know that one finished.
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) enum ScanEvent {
+    Progress(ScanStatus),
+    Finished { added: usize, removed: usize },
+    Failed(String),
+}
+
 /// Where a cover request gets its image.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum CoverKey {
@@ -110,16 +117,12 @@ pub enum CoverKey {
 #[derive(Debug, Clone)]
 pub enum LibraryEvent {
     ScanStarted,
-    ScanProgress(ScanStatus),
-    ScanFinished {
-        added: usize,
-        removed: usize,
-    },
-    ScanFailed(String),
-    FoldersChanged(Vec<FolderState>),
+    ScanProgress,
+    ScanFinished,
+    ScanFailed,
+    FoldersChanged,
     CoverReady {
         key: CoverKey,
-        size_px: u32,
         /// `None` when no readable image was found, so a row can stop asking.
         cover: Option<Arc<Cover>>,
     },
@@ -135,6 +138,8 @@ struct ScanContext {
     store: Store,
     folders: Mutex<Folders>,
     status: Mutex<ScanStatus>,
+    #[cfg(test)]
+    scan_events: Sender<ScanEvent>,
     library: Mutex<Arc<Library>>,
     replay_gain: Mutex<Arc<GainMap>>,
     cache_dir: PathBuf,
@@ -228,6 +233,8 @@ struct CoverContext {
 struct Inner {
     scan: Arc<ScanContext>,
     cover: Arc<CoverContext>,
+    #[cfg(test)]
+    scan_events_rx: Receiver<ScanEvent>,
 }
 
 /// Owns the music folders, the published library and the cover loader. Clone it to share one set
@@ -236,12 +243,6 @@ struct Inner {
 pub struct LibraryService(Arc<Inner>);
 
 impl LibraryService {
-    /// Opens the saved folders and starts scanning, using the platform cache folder.
-    pub fn new(store: Store) -> Result<Self, LibraryError> {
-        let cache = paths::cache_dir().map_err(LibraryError::CacheDir)?;
-        Self::with_cache_dir(store, cache)
-    }
-
     /// Starts with an explicit cache folder, for tests and screenshot runs.
     pub fn with_cache_dir(
         store: Store,
@@ -258,11 +259,15 @@ impl LibraryService {
         let cache_dir = cache_dir.into();
         let subscribers = Arc::new(Mutex::new(Vec::<Sender<LibraryEvent>>::new()));
         let (rescan_tx, rescan_rx) = unbounded();
+        #[cfg(test)]
+        let (scan_events_tx, scan_events_rx) = unbounded();
         let folders = load_folders(&store)?;
         let scan = Arc::new(ScanContext {
             store,
             folders: Mutex::new(folders),
             status: Mutex::new(ScanStatus::default()),
+            #[cfg(test)]
+            scan_events: scan_events_tx.clone(),
             library: Mutex::new(Arc::new(Library::default())),
             replay_gain: Mutex::new(Arc::new(GainMap::new())),
             cache_dir: cache_dir.clone(),
@@ -308,7 +313,12 @@ impl LibraryService {
 
         // Kick off the first scan; screens can start before a folder is added.
         let _ = scan.rescan_tx.send(());
-        Ok(Self(Arc::new(Inner { scan, cover })))
+        Ok(Self(Arc::new(Inner {
+            scan,
+            cover,
+            #[cfg(test)]
+            scan_events_rx,
+        })))
     }
 
     /// A channel that receives every event. Screens drain it each frame.
@@ -338,6 +348,12 @@ impl LibraryService {
         self.0.scan.status.lock().clone()
     }
 
+    /// The scan events with their counts, for tests that follow individual scans.
+    #[cfg(test)]
+    pub(crate) fn scan_events(&self) -> &Receiver<ScanEvent> {
+        &self.0.scan_events_rx
+    }
+
     /// Adds a music folder, saves the list and scans it. Overlapping folders are rejected.
     pub fn add_folder(&self, path: &Path) -> Result<(), LibraryError> {
         let mut folders = self.0.scan.folders.lock();
@@ -358,13 +374,9 @@ impl LibraryService {
             .map_err(LibraryError::SaveFolders)?;
         folders.roots = roots;
         folders.list = list;
-        let changed = folders.list.clone();
         drop(folders);
 
-        emit(
-            &self.0.scan.subscribers,
-            LibraryEvent::FoldersChanged(changed),
-        );
+        emit(&self.0.scan.subscribers, LibraryEvent::FoldersChanged);
         restart_watcher(&self.0.scan, &self.0.scan.folders.lock().roots);
         self.rescan();
         Ok(())
@@ -395,13 +407,9 @@ impl LibraryService {
             .map_err(LibraryError::SaveFolders)?;
         folders.roots = roots;
         folders.list = list;
-        let changed = folders.list.clone();
         drop(folders);
 
-        emit(
-            &self.0.scan.subscribers,
-            LibraryEvent::FoldersChanged(changed),
-        );
+        emit(&self.0.scan.subscribers, LibraryEvent::FoldersChanged);
         restart_watcher(&self.0.scan, &self.0.scan.folders.lock().roots);
         self.rescan();
         Ok(())
@@ -453,19 +461,6 @@ impl LibraryService {
         });
         drop(state);
         self.0.cover.ready.notify_one();
-    }
-
-    /// Drops queued work for a row that has scrolled away. A decode already in flight finishes but
-    /// no longer sends an event.
-    pub fn cancel_cover(&self, key: &CoverKey, size_px: u32) {
-        let size = size_px.max(1);
-        let mut state = self.0.cover.state.lock();
-        state
-            .pending
-            .retain(|job| job.key != *key || job.size_px != size);
-        if let Some(seq) = state.active.remove(&(key.clone(), size)) {
-            state.cancelled.insert(seq);
-        }
     }
 
     /// A decoded cover, if one is cached. Cheap enough to call on every frame.
@@ -534,7 +529,9 @@ fn emit(subscribers: &Mutex<Vec<Sender<LibraryEvent>>>, event: LibraryEvent) {
 
 fn publish_status(ctx: &ScanContext, status: ScanStatus) {
     *ctx.status.lock() = status.clone();
-    emit(&ctx.subscribers, LibraryEvent::ScanProgress(status));
+    #[cfg(test)]
+    let _ = ctx.scan_events.send(ScanEvent::Progress(status));
+    emit(&ctx.subscribers, LibraryEvent::ScanProgress);
 }
 
 fn paths_of(list: &[FolderState]) -> Vec<PathBuf> {
@@ -663,10 +660,9 @@ fn sync_roots(ctx: &ScanContext) -> (Roots, usize, usize) {
         }
     }
     let roots = folders.roots.clone();
-    let list = folders.list.clone();
     drop(folders);
     if changed {
-        emit(&ctx.subscribers, LibraryEvent::FoldersChanged(list));
+        emit(&ctx.subscribers, LibraryEvent::FoldersChanged);
         restart_watcher(ctx, &roots);
     }
     (roots, reachable, total)
@@ -749,7 +745,6 @@ fn run_scan(ctx: &ScanContext) {
             .filter(|track| track.path.starts_with(&entry.path))
             .count();
     }
-    let list = folders.list.clone();
     drop(folders);
 
     *ctx.library.lock() = library;
@@ -762,11 +757,10 @@ fn run_scan(ctx: &ScanContext) {
     status.done = true;
     status.last_scan_at = Some(jiff::Timestamp::now().as_millisecond());
     publish_status(ctx, status);
-    emit(
-        &ctx.subscribers,
-        LibraryEvent::ScanFinished { added, removed },
-    );
-    emit(&ctx.subscribers, LibraryEvent::FoldersChanged(list));
+    #[cfg(test)]
+    let _ = ctx.scan_events.send(ScanEvent::Finished { added, removed });
+    emit(&ctx.subscribers, LibraryEvent::ScanFinished);
+    emit(&ctx.subscribers, LibraryEvent::FoldersChanged);
 }
 
 fn fail(ctx: &ScanContext, status: ScanStatus, reason: String) {
@@ -777,7 +771,9 @@ fn fail(ctx: &ScanContext, status: ScanStatus, reason: String) {
     status.done = true;
     status.fraction = Some(1.0);
     publish_status(ctx, status);
-    emit(&ctx.subscribers, LibraryEvent::ScanFailed(reason));
+    #[cfg(test)]
+    let _ = ctx.scan_events.send(ScanEvent::Failed(reason.clone()));
+    emit(&ctx.subscribers, LibraryEvent::ScanFailed);
 }
 
 fn fraction(status: &ScanStatus) -> Option<f32> {
@@ -833,7 +829,6 @@ fn cover_worker(ctx: Arc<CoverContext>) {
                 &ctx.subscribers,
                 LibraryEvent::CoverReady {
                     key: job.key,
-                    size_px: job.size_px,
                     cover,
                 },
             );
@@ -982,10 +977,7 @@ mod tests {
         }
     }
 
-    fn wait_event(
-        rx: &Receiver<LibraryEvent>,
-        mut matches: impl FnMut(&LibraryEvent) -> bool,
-    ) -> LibraryEvent {
+    fn wait_event<T>(rx: &Receiver<T>, mut matches: impl FnMut(&T) -> bool) -> T {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -1002,27 +994,24 @@ mod tests {
     /// scan runs starts one more scan after it, so the live status can already be `done = false`
     /// when the event is read.
     fn wait_for_scan(
-        rx: &Receiver<LibraryEvent>,
+        service: &LibraryService,
+        _rx: &Receiver<LibraryEvent>,
         mut accept: impl FnMut(usize, usize) -> bool,
     ) -> ScanStatus {
+        let events = service.scan_events();
         let mut status = ScanStatus::default();
         loop {
-            let event = wait_event(rx, |event| {
+            let event = wait_event(events, |event| {
                 matches!(
                     event,
-                    LibraryEvent::ScanProgress(_)
-                        | LibraryEvent::ScanFinished { .. }
-                        | LibraryEvent::ScanFailed(_)
+                    ScanEvent::Progress(_) | ScanEvent::Finished { .. } | ScanEvent::Failed(_)
                 )
             });
             match event {
-                LibraryEvent::ScanProgress(progress) => status = progress,
-                LibraryEvent::ScanFinished { added, removed } if accept(added, removed) => {
-                    return status;
-                }
-                LibraryEvent::ScanFinished { .. } => continue,
-                LibraryEvent::ScanFailed(reason) => panic!("the scan failed: {reason}"),
-                _ => unreachable!("wait_event only returns scan events"),
+                ScanEvent::Progress(progress) => status = progress,
+                ScanEvent::Finished { added, removed } if accept(added, removed) => return status,
+                ScanEvent::Finished { .. } => continue,
+                ScanEvent::Failed(reason) => panic!("the scan failed: {reason}"),
             }
         }
     }
@@ -1036,7 +1025,7 @@ mod tests {
         copy_dir(&fixtures("Music/Artist/Album"), &music.join("Artist/Album"));
 
         service.add_folder(&music).expect("the folder is added");
-        let status = wait_for_scan(&events, |added, _| added == 6);
+        let status = wait_for_scan(&service, &events, |added, _| added == 6);
 
         let library = service.library();
         assert_eq!(library.tracks.len(), 6);
@@ -1109,11 +1098,11 @@ mod tests {
         copy_dir(&fixtures("Music/Artist/Album"), &music.join("Artist/Album"));
 
         service.add_folder(&music).expect("the folder is added");
-        wait_for_scan(&events, |added, _| added == 6);
+        wait_for_scan(&service, &events, |added, _| added == 6);
         service
             .remove_folder(&music)
             .expect("the folder is removed");
-        wait_for_scan(&events, |_, removed| removed == 6);
+        wait_for_scan(&service, &events, |_, removed| removed == 6);
 
         assert!(service.folders().is_empty());
         assert!(service.library().tracks.is_empty());
@@ -1127,7 +1116,7 @@ mod tests {
         let music = root.path().join("Music");
         fs::create_dir_all(&music).expect("the music folder");
         service.add_folder(&music).expect("the folder is added");
-        wait_for_scan(&events, |_, _| true);
+        wait_for_scan(&service, &events, |_, _| true);
 
         fs::copy(
             fixtures("Music/Artist/Album/01 Sine.mp3"),
@@ -1135,7 +1124,7 @@ mod tests {
         )
         .expect("a new song");
         service.rescan();
-        wait_for_scan(&events, |added, _| added == 1);
+        wait_for_scan(&service, &events, |added, _| added == 1);
         assert_eq!(service.library().tracks[0].key, "Music/01 Sine.mp3");
     }
 
@@ -1164,10 +1153,10 @@ mod tests {
         wait_event(&events, |event| matches!(event, LibraryEvent::ScanStarted));
         service.rescan();
 
-        let first = wait_for_scan(&events, |_, _| true);
+        let first = wait_for_scan(&service, &events, |_, _| true);
         assert!(first.done);
         wait_event(&events, |event| matches!(event, LibraryEvent::ScanStarted));
-        let second = wait_for_scan(&events, |_, _| true);
+        let second = wait_for_scan(&service, &events, |_, _| true);
         assert!(second.done);
     }
 
@@ -1181,13 +1170,13 @@ mod tests {
         let song = music.join("Song.mp3");
         fs::copy(artwork_fixture("mp3_cover.mp3"), &song).expect("a song with a cover");
         service.add_folder(&music).expect("the folder is added");
-        wait_for_scan(&events, |added, _| added == 1);
+        wait_for_scan(&service, &events, |added, _| added == 1);
 
         let by_path = CoverKey::Path(song.clone());
         service.request_cover(by_path.clone(), 64);
         wait_event(
             &events,
-            |event| matches!(event, LibraryEvent::CoverReady { key, size_px: 64, cover: Some(_) } if *key == by_path),
+            |event| matches!(event, LibraryEvent::CoverReady { key, cover: Some(_) } if *key == by_path),
         );
         let cover = service.cover(&by_path, 64).expect("a cached cover");
         assert_eq!(cover.width, 64);
@@ -1208,7 +1197,7 @@ mod tests {
         service.request_cover(by_key.clone(), 48);
         wait_event(
             &events,
-            |event| matches!(event, LibraryEvent::CoverReady { cover: Some(_), .. } if matches!(event, LibraryEvent::CoverReady { key, size_px: 48, .. } if *key == by_key)),
+            |event| matches!(event, LibraryEvent::CoverReady { key, cover: Some(_) } if *key == by_key),
         );
         assert!(service.cover(&by_key, 48).is_some());
     }

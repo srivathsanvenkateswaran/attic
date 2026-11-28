@@ -83,6 +83,7 @@ pub enum RadioSeed {
 
 impl RadioSeed {
     /// The seed song, or the genre or mood's own key. Radio picks the song to play from `keys`.
+    #[cfg(test)]
     pub fn key(&self) -> &str {
         match self {
             Self::Song { key, .. } | Self::Genre { key, .. } | Self::Mood { key, .. } => key,
@@ -90,6 +91,7 @@ impl RadioSeed {
     }
 
     /// The name radio plays under when the feed declines to choose one.
+    #[cfg(test)]
     pub fn title(&self) -> &str {
         match self {
             Self::Song { name, .. } | Self::Genre { name, .. } | Self::Mood { name, .. } => name,
@@ -257,10 +259,6 @@ pub enum PlayerCommand {
     JumpTo {
         index: usize,
     },
-    /// Changes song without changing play/pause.
-    SkipTo {
-        index: usize,
-    },
     Next,
     Previous,
     SeekTo {
@@ -293,7 +291,6 @@ pub enum PlayerCommand {
     StartRadio {
         seed: RadioSeed,
     },
-    StopRadio,
     SetSleepTimer(SleepChoice),
     /// Re-reads transitions, equaliser, levelling, volume and autoplay from the store.
     SettingsChanged,
@@ -610,9 +607,7 @@ impl PlayerCommand {
 /// The seam to the audio engine. Tests drive the same control thread with a fake port.
 pub(super) trait EnginePort: Send + Sync {
     fn send(&self, command: EngineCommand);
-    fn set_fade_curve(&self, curve: FadeCurve);
     fn events(&self) -> &Receiver<EngineEvent>;
-    fn state(&self) -> EngineState;
 }
 
 impl EnginePort for Engine {
@@ -620,16 +615,8 @@ impl EnginePort for Engine {
         Engine::send(self, command);
     }
 
-    fn set_fade_curve(&self, curve: FadeCurve) {
-        Engine::set_fade_curve(self, curve);
-    }
-
     fn events(&self) -> &Receiver<EngineEvent> {
         Engine::events(self)
-    }
-
-    fn state(&self) -> EngineState {
-        Engine::state(self)
     }
 }
 
@@ -1168,13 +1155,6 @@ impl PlayerCore {
                     self.after_queue_change(port);
                 }
             }
-            PlayerCommand::SkipTo { index } => {
-                if index < self.queue.len() {
-                    self.queue.set_current(index);
-                    self.load_current(port, 0, self.engine_state.playing);
-                    self.after_queue_change(port);
-                }
-            }
             PlayerCommand::Next => {
                 // With repeat one, Media3's Next restarts the same song.
                 let index = self.queue.next_index().or_else(|| {
@@ -1348,10 +1328,6 @@ impl PlayerCore {
                     on: true,
                     context_name: Some(opening.context),
                 });
-            }
-            PlayerCommand::StopRadio => {
-                self.stop_radio();
-                self.publish();
             }
             PlayerCommand::SetSleepTimer(choice) => {
                 self.sleep.set(choice, self.clock_ms());

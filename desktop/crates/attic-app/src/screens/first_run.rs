@@ -1204,7 +1204,6 @@ mod tests {
     use crate::model::shell::{EmptyPicture as EmptyKind, build_empty_library};
     use crate::screens::NoCovers;
     use crate::screens::shots::shoot;
-    use crate::services::analysis::{AnalysisSnapshot, AnalysisState};
     use crate::services::library::{FolderState, ScanStatus};
 
     fn run(ctx: &egui::Context, input: RawInput, draw: impl FnMut(&mut Ui)) {
@@ -1271,26 +1270,14 @@ mod tests {
         scan: &ScanStatus,
     ) -> OnboardingState {
         let library = Library::default();
-        let analysis = analysis();
         crate::model::settings::onboarding::build(&OnboardingInput {
             step,
             theme: attic_store::settings::ThemeMode::System,
             folders,
             scan,
             library: &library,
-            analysis: &analysis,
             download_lyrics: false,
         })
-    }
-
-    fn analysis() -> AnalysisSnapshot {
-        AnalysisSnapshot {
-            state: AnalysisState::Idle,
-            done: 0,
-            total: 0,
-            current: None,
-            pause_reason: None,
-        }
     }
 
     fn folder(name: &str, missing: bool) -> FolderState {
@@ -1526,14 +1513,12 @@ mod tests {
         });
         let scan = ScanStatus::default();
         let no_folders: [FolderState; 0] = [];
-        let analysis = analysis();
         let model = crate::model::settings::onboarding::build(&OnboardingInput {
             step: OnboardingStep::Library,
             theme: attic_store::settings::ThemeMode::System,
             folders: &no_folders,
             scan: &scan,
             library: &library,
-            analysis: &analysis,
             download_lyrics: false,
         });
         assert_eq!(FirstRunIntent::Start, bottom_intent(&model));
@@ -1603,7 +1588,6 @@ mod tests {
             folders: &no_folders,
             scan: &scan,
             library: &library,
-            analysis: &analysis(),
             download_lyrics: false,
         });
         assert_eq!(FirstRunIntent::Start, bottom_intent(&model));

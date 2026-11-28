@@ -107,6 +107,7 @@ pub struct ShellSlots<'a> {
 
 impl<'a> ShellSlots<'a> {
     /// Slots with nothing in them; fill in the ones the app has content for.
+    #[cfg(test)]
     pub fn empty() -> Self {
         Self {
             page: Box::new(|_| {}),
@@ -696,7 +697,6 @@ mod tests {
     use super::*;
 
     struct Rig {
-        model: ShellModel,
         intents: Vec<ShellIntent>,
         page_rect: Option<Rect>,
         slots: SlotFlags,
@@ -829,7 +829,6 @@ mod tests {
                     rig.intents.extend(got);
                 },
                 Rig {
-                    model,
                     intents: Vec::new(),
                     page_rect: None,
                     slots: flags,

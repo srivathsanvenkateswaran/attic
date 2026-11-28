@@ -29,7 +29,7 @@ pub use gone::{GoneIntent, gone};
 pub use playlist::{PlaylistIntent, PlaylistViewState, playlist};
 
 use attic_kit::{space, spacing};
-use egui::{Rect, Vec2};
+use egui::Rect;
 
 use crate::model::collections::{CollectionSong, SongLead};
 use crate::screens::Covers;
@@ -241,45 +241,13 @@ pub(crate) fn song_list<T>(
     })
 }
 
-/// The area a list of `count` songs takes in a scrolling pane, after its top gap.
-pub(crate) fn songs_height(count: usize, columns: usize) -> f32 {
-    if count == 0 || columns == 0 {
-        return 0.0;
-    }
-    let lines = count.div_ceil(columns);
-    lines as f32 * (attic_kit::SONG_ROW_HEIGHT + attic_kit::shapes::GROUP_GAP)
-        - attic_kit::shapes::GROUP_GAP
-}
-
-/// Where a song's row sits in the frame's column layout, relative to the pane's origin.
-pub(crate) fn song_rect(frame: &Frame, top: f32, index: usize, count: usize) -> Rect {
-    let columns = frame.row_columns.max(1);
-    let per_column = count.div_ceil(columns).max(1);
-    let column = index / per_column;
-    let line = index % per_column;
-    let pitch = attic_kit::SONG_ROW_HEIGHT + attic_kit::shapes::GROUP_GAP;
-    let gap = if columns > 1 {
-        attic_kit::shapes::GROUP_SPACING
-    } else {
-        0.0
-    };
-    let cell_width = ((frame.cells.width() - gap * (columns - 1) as f32) / columns as f32).max(0.0);
-    let x = frame.cells.min.x + column as f32 * (cell_width + gap);
-    Rect::from_min_size(
-        egui::pos2(x, top + line as f32 * pitch),
-        Vec2::new(cell_width, attic_kit::SONG_ROW_HEIGHT),
-    )
-}
-
 #[cfg(test)]
 pub(crate) mod test_support {
     use std::sync::{Arc, Mutex};
 
-    use attic_core::{
-        Album, Library, RawTrack, genres::Genre, library_builder, strings::CONTEXT_FAVOURITES,
-    };
+    use attic_core::{Album, Library, RawTrack, library_builder, strings::CONTEXT_FAVOURITES};
     use attic_kit::{Scheme, space};
-    use egui::{Event, Key, PointerButton, Pos2, RawInput, Rect};
+    use egui::{Event, Key, PointerButton, Pos2, Rect, Vec2};
 
     use crate::{
         model::collections::{
@@ -287,11 +255,7 @@ pub(crate) mod test_support {
             CollectionSong, FolderModel, GenreModel, GoneKind, GoneState, LikedModel, PlayControls,
             PlaylistModel, PlaylistView, RadioInfo, SongLead,
         },
-        services::{
-            library::CoverKey,
-            player::RadioSeed,
-            user_data::{UserDataSnapshot, UserPlaylist},
-        },
+        services::{library::CoverKey, player::RadioSeed},
     };
 
     /// Covers with no art, shared by the frame tests.
@@ -574,27 +538,6 @@ pub(crate) mod test_support {
         }
     }
 
-    /// A small library's genre.
-    pub fn genre(lib: &Library) -> Genre {
-        Genre {
-            key: "pop".into(),
-            name: "Pop".into(),
-            tracks: lib.tracks.clone(),
-            albums: lib.albums.clone(),
-        }
-    }
-
-    /// A user playlist with the small library's tracks.
-    pub fn user_playlist(lib: &Library) -> UserDataSnapshot {
-        let mut data = UserDataSnapshot::default();
-        data.playlists.push(UserPlaylist {
-            id: 7,
-            name: "Long drive".into(),
-            track_keys: lib.tracks.iter().map(|track| track.key.clone()).collect(),
-        });
-        data
-    }
-
     /// A harness that installs the kit and draws one screen in a content area of `size`.
     pub fn harness<T, F>(
         size: egui::Vec2,
@@ -621,13 +564,6 @@ pub(crate) mod test_support {
                 },
                 intents,
             )
-    }
-
-    /// Run a frame and return the intents it produced.
-    pub fn intents<T: Send + Clone + 'static>(
-        harness: &egui_kittest::Harness<'_, Arc<Mutex<Vec<T>>>>,
-    ) -> Vec<T> {
-        harness.state().lock().expect("intents").clone()
     }
 
     /// Click at a point, letting egui see a move, a press and a release in separate frames.
@@ -682,14 +618,6 @@ pub(crate) mod test_support {
     pub fn press<S>(harness: &mut egui_kittest::Harness<'_, S>, key: Key) {
         harness.key_press(key);
         harness.run();
-    }
-
-    /// A raw input with the given size, for geometry tests without a harness.
-    pub fn input(size: egui::Vec2) -> RawInput {
-        RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
-            ..RawInput::default()
-        }
     }
 
     /// A harness that collects every intent a page returns, over any number of frames.
@@ -759,7 +687,23 @@ pub(crate) mod test_support {
         } + frame.gap();
         (0..count)
             .map(|index| {
-                let rect = super::song_rect(&frame, top, index, count);
+                let columns = frame.row_columns.max(1);
+                let per_column = count.div_ceil(columns).max(1);
+                let column = index / per_column;
+                let line = index % per_column;
+                let pitch = attic_kit::SONG_ROW_HEIGHT + attic_kit::shapes::GROUP_GAP;
+                let gap = if columns > 1 {
+                    attic_kit::shapes::GROUP_SPACING
+                } else {
+                    0.0
+                };
+                let cell_width =
+                    ((frame.cells.width() - gap * (columns - 1) as f32) / columns as f32).max(0.0);
+                let x = frame.cells.min.x + column as f32 * (cell_width + gap);
+                let rect = Rect::from_min_size(
+                    egui::pos2(x, top + line as f32 * pitch),
+                    Vec2::new(cell_width, attic_kit::SONG_ROW_HEIGHT),
+                );
                 // The kit's trailing button sits after the text; click over the lead and title.
                 Pos2::new(rect.min.x + 100.0, rect.center().y)
             })

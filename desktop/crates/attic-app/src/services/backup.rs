@@ -373,6 +373,7 @@ impl BackupService {
     }
 
     /// Reads a file and restores it in one call.
+    #[cfg(test)]
     pub fn restore_from(
         &self,
         path: &Path,

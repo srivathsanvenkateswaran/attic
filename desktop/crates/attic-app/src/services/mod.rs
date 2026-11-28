@@ -2,8 +2,6 @@
 //! playback service. Each runs its slow work off the UI thread; a screen's model reads them, and a
 //! screen never calls them directly (desktop/DESIGN.md, Rules).
 //!
-//! Methods kept for screens other workstreams still wire are allowed until those screens land.
-#![allow(dead_code)]
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -95,12 +93,6 @@ impl Services {
             log::warn!("cannot start the language import: {error}");
         }
         Ok(services)
-    }
-
-    /// Opens the services against an existing store, using the platform cache folder.
-    pub fn with_store(store: Store) -> Result<Self, ServicesError> {
-        let cache = attic_platform::paths::cache_dir()?;
-        Self::with_store_and_cache(store, cache)
     }
 
     /// Opens the services with an explicit cache folder, for tests and screenshot runs.

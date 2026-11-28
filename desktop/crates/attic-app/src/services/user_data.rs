@@ -14,10 +14,12 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(test)]
+use attic_core::records::PlayCount;
 use attic_core::{
     language_labels,
     open_with::ExternalTrack,
-    records::{History, Liked, ListenRow, PlayCount, Playlist, PlaylistTrack, SongLanguage},
+    records::{History, Liked, Playlist, PlaylistTrack, SongLanguage},
 };
 use attic_store::{Change, Result as StoreResult, Store, StoreError};
 use crossbeam_channel::{Receiver, Sender, select};
@@ -25,9 +27,6 @@ use parking_lot::{Mutex, RwLock};
 
 /// Source id Android writes for a language the owner corrected in the song menu.
 pub const SOURCE_MANUAL: &str = "manual";
-
-/// Alias for [`SOURCE_MANUAL`], the source of a correction made by the user.
-pub const SOURCE_USER: &str = SOURCE_MANUAL;
 
 /// Source id for a language read from the optional labels file.
 pub const SOURCE_IMPORTED: &str = "imported";
@@ -45,6 +44,7 @@ pub struct UserPlaylist {
 
 impl UserPlaylist {
     /// How many songs the playlist holds, including ones whose file is no longer in the library.
+    #[cfg(test)]
     pub fn song_count(&self) -> usize {
         self.track_keys.len()
     }
@@ -73,6 +73,7 @@ impl UserDataSnapshot {
     }
 
     /// How many times a song was played, or zero when it has no history row.
+    #[cfg(test)]
     pub fn play_count(&self, key: &str) -> i32 {
         self.play_counts.get(key).copied().unwrap_or(0)
     }
@@ -83,6 +84,7 @@ impl UserDataSnapshot {
     }
 
     /// The stored language code for a song, before any guess from the library.
+    #[cfg(test)]
     pub fn language(&self, key: &str) -> Option<&str> {
         self.languages.get(key).map(String::as_str)
     }
@@ -110,7 +112,8 @@ pub struct UserData {
     snapshot: Arc<RwLock<Arc<UserDataSnapshot>>>,
     subscribers: Arc<Mutex<Vec<Sender<()>>>>,
     jobs: Sender<Job>,
-    shutdown: Sender<()>,
+    // Dropping the last clone closes this channel and stops the worker thread.
+    _shutdown: Sender<()>,
 }
 
 impl UserData {
@@ -138,7 +141,7 @@ impl UserData {
             snapshot,
             subscribers,
             jobs,
-            shutdown,
+            _shutdown: shutdown,
         }
     }
 
@@ -156,6 +159,7 @@ impl UserData {
 
     /// Re-reads every table into the snapshot. Call this directly on a worker thread when a fresh
     /// snapshot is needed before the refresh thread has run.
+    #[cfg(test)]
     pub fn refresh(&self) -> StoreResult<()> {
         refresh(&self.store, &self.snapshot, &self.subscribers)
     }
@@ -163,13 +167,9 @@ impl UserData {
     // Likes.
 
     /// Liked song keys, most recently liked first.
+    #[cfg(test)]
     pub fn liked_keys(&self) -> StoreResult<Vec<String>> {
         self.store.liked_keys()
-    }
-
-    /// The liked keys as a set.
-    pub fn liked_set(&self) -> StoreResult<HashSet<String>> {
-        Ok(self.liked_keys()?.into_iter().collect())
     }
 
     /// Whether a song is liked right now. External songs are never liked.
@@ -212,6 +212,7 @@ impl UserData {
     // Playlists.
 
     /// All playlists, newest first, each with its songs in saved order.
+    #[cfg(test)]
     pub fn playlists(&self) -> StoreResult<Vec<UserPlaylist>> {
         playlists_from_store(&self.store)
     }
@@ -287,17 +288,14 @@ impl UserData {
     }
 
     /// At most `limit` recently played keys, most recent first.
+    #[cfg(test)]
     pub fn recent_keys_up_to(&self, limit: i32) -> StoreResult<Vec<String>> {
         self.store.recent_keys(limit)
     }
 
-    /// Every listen with a positive duration, as `ListenRow`s for the Recap.
-    pub fn listens(&self) -> StoreResult<Vec<ListenRow>> {
-        self.store.listens()
-    }
-
     /// Records a play at a given time, incrementing the count for a song already in history. The
     /// player decides when a song counts as a new play; external songs never do.
+    #[cfg(test)]
     pub fn record_play(&self, key: &str, at: i64) -> StoreResult<()> {
         if ExternalTrack::is_external(key) {
             return Ok(());
@@ -305,22 +303,13 @@ impl UserData {
         self.store.record_play(key, at)
     }
 
-    /// Records a play at the current time.
-    pub fn record_play_now(&self, key: &str) -> StoreResult<()> {
-        self.record_play(key, now_ms())
-    }
-
     /// Play counts for every song in history.
+    #[cfg(test)]
     pub fn play_counts(&self) -> StoreResult<Vec<PlayCount>> {
         self.store.play_counts()
     }
 
     // Languages.
-
-    /// Every stored language, including its source.
-    pub fn stored_languages(&self) -> StoreResult<Vec<SongLanguage>> {
-        self.store.stored_languages()
-    }
 
     /// Saves the owner's correction for a song. An empty choice clears nothing: Android writes
     /// nothing in that case.
@@ -337,6 +326,7 @@ impl UserData {
 
     /// The language a song resolves to, reading the store first. A stored label wins over the
     /// folder, album name and lyrics, as in `LanguageLabels.resolve`.
+    #[cfg(test)]
     pub fn language(
         &self,
         folder: Option<&str>,
@@ -372,6 +362,7 @@ impl UserData {
     /// Imports `language-labels.tsv` from an app data folder, returning the number of rows saved.
     /// A missing file is not an error. Corrections made by hand are left alone. Call this on a
     /// worker thread; [`UserData::import_languages_async`] does that and reports back on a channel.
+    #[cfg(test)]
     pub fn import_languages(&self, app_data_dir: &Path) -> StoreResult<usize> {
         import_languages(&self.store, app_data_dir)
     }
@@ -449,6 +440,7 @@ fn read_snapshot(store: &Store) -> StoreResult<UserDataSnapshot> {
 }
 
 /// Builds the playlist list directly from the store, without waiting for the snapshot.
+#[cfg(test)]
 fn playlists_from_store(store: &Store) -> StoreResult<Vec<UserPlaylist>> {
     let rows = store.playlists()?;
     let mut keys: HashMap<i64, Vec<String>> = HashMap::new();

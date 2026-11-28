@@ -449,7 +449,7 @@ mod tests {
     use crate::screens::NoCovers;
     use crate::screens::shots::shoot;
     use crate::services::home::Feed;
-    use crate::services::player::{PlayerState, RepeatMode};
+    use crate::services::player::PlayerState;
     use crate::services::user_data::UserDataSnapshot;
 
     fn run(ctx: &egui::Context, input: RawInput, draw: impl FnMut(&mut Ui)) {
@@ -520,20 +520,6 @@ mod tests {
             |ui| intents = show(ui, model, &NoCovers),
         );
         intents
-    }
-
-    fn player() -> PlayerState {
-        PlayerState {
-            keys: vec!["Music/Hindi/Song.mp3".to_owned()],
-            current_index: Some(0),
-            current_key: Some("Music/Hindi/Song.mp3".to_owned()),
-            next_key: None,
-            playing: true,
-            position_ms: 65_400,
-            duration_ms: 180_000,
-            repeat: RepeatMode::Off,
-            ..PlayerState::default()
-        }
     }
 
     fn mini() -> MiniPlayer {

@@ -144,7 +144,7 @@ impl CoverTextures {
                     state.no_art.insert(key.clone());
                     drop_key(&mut state, &key);
                 }
-                LibraryEvent::ScanFinished { .. } | LibraryEvent::FoldersChanged(_) => {
+                LibraryEvent::ScanFinished | LibraryEvent::FoldersChanged => {
                     state.no_art.clear();
                 }
                 _ => {}

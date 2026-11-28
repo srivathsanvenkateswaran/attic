@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use attic_core::language_labels;
 use attic_core::models::Library;
-use attic_core::{language_labels, strings};
 use attic_radio::recap::{self, Recap, RecapPeriod};
 use attic_store::{Change, Store};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
@@ -248,6 +248,7 @@ impl RecapRepository {
     }
 
     /// One period's Recap, named the way the UI's period switch names it.
+    #[cfg(test)]
     pub fn recap(&self, period: RecapPeriod) -> Recap {
         self.snapshot()
             .recaps
@@ -255,16 +256,6 @@ impl RecapRepository {
             .find(|(saved, _)| *saved == period)
             .map(|(_, recap)| recap.clone())
             .unwrap_or_else(empty_recap)
-    }
-
-    /// The label shown for a period, from the shared strings.
-    pub fn label(period: RecapPeriod) -> &'static str {
-        match period {
-            RecapPeriod::Week => strings::RECAP_PERIOD_WEEK,
-            RecapPeriod::Month => strings::RECAP_PERIOD_MONTH,
-            RecapPeriod::Year => strings::RECAP_PERIOD_YEAR,
-            RecapPeriod::AllTime => strings::RECAP_PERIOD_ALL_TIME,
-        }
     }
 
     /// Re-reads the log after a rescan or an explicit request.

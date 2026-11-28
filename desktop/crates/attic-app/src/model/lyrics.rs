@@ -8,11 +8,7 @@ use attic_core::{lrc::LyricLine, models::Library, strings};
 
 use crate::{
     model::now_playing::{format_duration, track_view},
-    services::{
-        library::CoverKey,
-        lyrics::{BulkStatus, LyricsSnapshot},
-        player::PlayerState,
-    },
+    services::{library::CoverKey, lyrics::LyricsSnapshot, player::PlayerState},
 };
 
 /// The sentence under Settings › Lyrics that names where words come from.
@@ -96,20 +92,6 @@ pub struct LyricsModel {
     pub has_lyrics: bool,
     pub download: DownloadAction,
     pub source_label: &'static str,
-}
-
-/// The Settings row's progress and failure text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BulkStatusModel {
-    pub running: bool,
-    pub done: usize,
-    pub total: usize,
-    pub found: usize,
-    pub failed: usize,
-    pub gave_up: bool,
-    pub progress: String,
-    pub gave_up_note: Option<&'static str>,
-    pub failure_note: Option<String>,
 }
 
 /// Split untimed text into the paragraphs Android draws.
@@ -250,26 +232,6 @@ pub fn build(player: &PlayerState, library: &Library, snapshot: &LyricsSnapshot)
             downloading,
         },
         source_label: SOURCE_LABEL,
-    }
-}
-
-/// Build the Settings row from the service's library-wide progress.
-pub fn build_bulk(status: &BulkStatus) -> BulkStatusModel {
-    let done = status.done as i64;
-    let total = status.total as i64;
-    let found = status.found as i64;
-    let failed = status.failed as i64;
-    BulkStatusModel {
-        running: status.running,
-        done: status.done,
-        total: status.total,
-        found: status.found,
-        failed: status.failed,
-        gave_up: status.gave_up,
-        progress: strings::fmt(strings::SETTINGS_LYRICS_PROGRESS, &[&done, &total, &found]),
-        gave_up_note: status.gave_up.then_some(strings::SETTINGS_LYRICS_GAVE_UP),
-        failure_note: (status.failed > 0)
-            .then(|| strings::fmt(strings::settings_lyrics_failed(failed), &[&failed])),
     }
 }
 
@@ -503,37 +465,5 @@ mod tests {
             }
         );
         assert!(!no_song.download.can_download);
-    }
-
-    #[test]
-    fn bulk_status_builds_the_settings_strings() {
-        let running = BulkStatus {
-            running: true,
-            done: 7,
-            total: 10,
-            found: 5,
-            failed: 0,
-            gave_up: false,
-        };
-        let model = build_bulk(&running);
-        assert!(model.running);
-        assert_eq!(model.progress, "Checked 7 of 10, found 5");
-        assert_eq!(model.gave_up_note, None);
-        assert_eq!(model.failure_note, None);
-
-        let stopped = BulkStatus {
-            running: false,
-            done: 10,
-            total: 10,
-            found: 8,
-            failed: 1,
-            gave_up: true,
-        };
-        let model = build_bulk(&stopped);
-        assert_eq!(model.gave_up_note, Some(strings::SETTINGS_LYRICS_GAVE_UP));
-        assert_eq!(
-            model.failure_note.as_deref(),
-            Some("1 song couldn't be checked. Download again to retry them.")
-        );
     }
 }

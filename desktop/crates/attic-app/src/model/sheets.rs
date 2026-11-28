@@ -45,17 +45,6 @@ fn song_count_text(n: i64) -> String {
 
 // ── Song menu ─────────────────────────────────────────────────────────────────
 
-/// What replaces the menu after an item is chosen, porting Android's four picking flags.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum MenuReplacement {
-    #[default]
-    Menu,
-    PlaylistPicker,
-    LanguagePicker,
-    SleepTimer,
-    Equaliser,
-}
-
 /// Where the menu opened and what else it needs. `language` is the resolved code, `equaliser` is
 /// the clicked song's own setting, and `now_elapsed_ms` is the player's clock for the sleep timer.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -65,7 +54,6 @@ pub struct TrackMenuInput<'a> {
     pub from_now_playing: bool,
     pub language: Option<&'a str>,
     pub equaliser: Option<crate::model::settings::equaliser::EqualiserMenuState>,
-    pub replacement: MenuReplacement,
     pub now_elapsed_ms: i64,
 }
 
@@ -76,18 +64,6 @@ pub struct SleepTimerMenuState {
     pub remaining_ms: Option<i64>,
     pub label: String,
     pub summary: Option<String>,
-}
-
-/// The label of one sleep timer row, from `SleepTimerText.kt`.
-pub fn sleep_choice_label(choice: SleepChoice) -> &'static str {
-    match choice {
-        SleepChoice::Minutes15 => strings::SLEEP_TIMER_15,
-        SleepChoice::Minutes30 => strings::SLEEP_TIMER_30,
-        SleepChoice::Minutes45 => strings::SLEEP_TIMER_45,
-        SleepChoice::Minutes60 => strings::SLEEP_TIMER_60,
-        SleepChoice::EndOfSong => strings::SLEEP_TIMER_END_OF_SONG,
-        SleepChoice::Off => strings::SLEEP_TIMER_OFF,
-    }
 }
 
 /// The menu row's value and the dialog's summary. Whole minutes round up.
@@ -178,26 +154,6 @@ pub struct TrackMenuModel {
     pub external: bool,
     pub sleep_timer: Option<SleepTimerMenuState>,
     pub equaliser: Option<EqualiserMenuState>,
-    pub replacement: MenuReplacement,
-}
-
-impl TrackMenuModel {
-    /// False when an external file has no applicable items, so the row has no more button.
-    pub fn has_items(&self) -> bool {
-        self.sleep_timer.is_some()
-            || self.equaliser.is_some()
-            || self.can_play_next
-            || self.can_add_to_queue
-            || self.can_start_radio
-            || self.can_toggle_like
-            || self.can_pick_playlist
-            || self.can_pick_language
-            || self.can_remove_from_playlist
-            || self.remove_from_queue
-            || self.can_go_to_album
-            || self.can_go_to_artist
-            || self.can_share
-    }
 }
 
 fn external_name(key: &str) -> String {
@@ -299,55 +255,6 @@ pub fn build_track_menu(
         external,
         sleep_timer,
         equaliser,
-        replacement: input.replacement,
-    }
-}
-
-// ── Sleep timer dialog ────────────────────────────────────────────────────────
-
-/// One row of the sleep timer dialog.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SleepTimerChoice {
-    pub choice: SleepChoice,
-    pub label: String,
-    pub selected: bool,
-}
-
-/// The sleep timer dialog, including the summary beside its title.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SleepTimerDialogModel {
-    pub title: String,
-    pub summary: Option<String>,
-    pub choices: Vec<SleepTimerChoice>,
-    pub cancel: String,
-}
-
-/// All six choices in menu order, with the current one selected. Off is selected with no timer.
-pub fn build_sleep_timer_dialog(
-    status: &SleepTimerStatus,
-    now_elapsed_ms: i64,
-) -> SleepTimerDialogModel {
-    let remaining_ms = status.remaining_ms(now_elapsed_ms);
-    let choices = [
-        SleepChoice::Minutes15,
-        SleepChoice::Minutes30,
-        SleepChoice::Minutes45,
-        SleepChoice::Minutes60,
-        SleepChoice::EndOfSong,
-        SleepChoice::Off,
-    ]
-    .into_iter()
-    .map(|choice| SleepTimerChoice {
-        label: sleep_choice_label(choice).to_owned(),
-        selected: choice == status.choice,
-        choice,
-    })
-    .collect();
-    SleepTimerDialogModel {
-        title: strings::SLEEP_TIMER.to_owned(),
-        summary: sleep_timer_summary(status.choice, remaining_ms),
-        choices,
-        cancel: strings::CANCEL.to_owned(),
     }
 }
 
@@ -661,8 +568,6 @@ pub enum ShareAction {
     Reveal,
     CopyFile,
     SaveCopy,
-    CopyImage,
-    SaveImage,
 }
 
 /// A share dialog row, with its label already resolved.
@@ -681,9 +586,6 @@ pub enum ShareSubject {
         artist: String,
         cover: CoverKey,
         path: PathBuf,
-    },
-    Image {
-        name: String,
     },
 }
 
@@ -738,21 +640,6 @@ pub fn build_song_share(track: &Track) -> ShareModel {
             row(ShareAction::Reveal, strings::DESKTOP_SHARE_REVEAL),
             row(ShareAction::CopyFile, strings::DESKTOP_SHARE_COPY_FILE),
             row(ShareAction::SaveCopy, strings::DESKTOP_SHARE_SAVE_COPY),
-        ],
-        cancel: strings::CANCEL.to_owned(),
-    }
-}
-
-/// Builds the picture's share dialog, used by the Recap story.
-pub fn build_image_share(name: &str) -> ShareModel {
-    ShareModel {
-        title: strings::MENU_SHARE.to_owned(),
-        subject: ShareSubject::Image {
-            name: name.to_owned(),
-        },
-        rows: vec![
-            row(ShareAction::CopyImage, strings::DESKTOP_SHARE_COPY_IMAGE),
-            row(ShareAction::SaveImage, strings::DESKTOP_SHARE_SAVE_IMAGE),
         ],
         cancel: strings::CANCEL.to_owned(),
     }
@@ -835,7 +722,6 @@ mod tests {
         let model = build_track_menu(&external, &library, &user, &PlayerState::default(), &input);
         assert!(model.external);
         assert!(!model.can_play_next && !model.can_share && !model.can_pick_playlist);
-        assert!(!model.has_items());
     }
 
     #[test]
@@ -889,7 +775,6 @@ mod tests {
         );
         assert!(model.remove_from_queue && model.sleep_timer.is_some());
         assert!(!model.can_remove_from_playlist);
-        assert!(model.has_items());
     }
 
     #[test]
@@ -908,18 +793,6 @@ mod tests {
             Some("12 min left".to_owned()),
             sleep_timer_summary(SleepChoice::Minutes15, Some(660_001))
         );
-        let dialog = build_sleep_timer_dialog(
-            &SleepTimerStatus {
-                choice: SleepChoice::Minutes30,
-                ends_at_elapsed_ms: Some(2_000_000),
-            },
-            1_000_000,
-        );
-        assert_eq!(6, dialog.choices.len());
-        assert_eq!(SleepChoice::Minutes30, dialog.choices[1].choice);
-        assert!(dialog.choices[1].selected);
-        assert_eq!("30 minutes", dialog.choices[1].label);
-        assert_eq!(Some("17 min left".to_owned()), dialog.summary);
     }
 
     #[test]
@@ -1017,20 +890,7 @@ mod tests {
             share.rows.iter().map(|row| row.action).collect::<Vec<_>>()
         );
         assert_eq!("Show in folder", share.rows[0].label);
-        let ShareSubject::Song { path, .. } = share.subject else {
-            panic!("expected a song");
-        };
+        let ShareSubject::Song { path, .. } = share.subject;
         assert_eq!(PathBuf::from("/Music/one"), path);
-        let image = build_image_share("attic-recap-intro-100.png");
-        assert_eq!(
-            vec![ShareAction::CopyImage, ShareAction::SaveImage],
-            image.rows.iter().map(|row| row.action).collect::<Vec<_>>()
-        );
-        assert_eq!(
-            ShareSubject::Image {
-                name: "attic-recap-intro-100.png".to_owned()
-            },
-            image.subject
-        );
     }
 }

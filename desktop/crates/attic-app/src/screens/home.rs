@@ -38,15 +38,8 @@ pub enum Intent {
     OpenPlaylist {
         key: String,
     },
-    /// Reveal or retry a problem folder on disk.
-    OpenFolder {
-        path: PathBuf,
-    },
     OpenFavourites,
     OpenMood {
-        name: String,
-    },
-    OpenGenre {
         name: String,
     },
     OpenRecap,

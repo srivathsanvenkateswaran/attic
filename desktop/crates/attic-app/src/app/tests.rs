@@ -11,7 +11,7 @@ use attic_core::records::{Liked, Lyrics};
 use attic_store::Store;
 use attic_store::settings::ThemeMode;
 use crossbeam_channel::unbounded;
-use egui::{Event, Key, Modifiers, Pos2, Vec2};
+use egui::{Event, Id, Key, Modifiers, Pos2, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
@@ -1156,6 +1156,24 @@ fn mood_page_play_registers_the_mix_for_autoplay() {
         (attic_radio::mood_mixes::Mood::Chill, keys),
         wait_for_mood_mix(&app, &context)
     );
+}
+
+#[test]
+fn reselecting_a_tab_scrolls_its_page_to_the_top() {
+    let mut h = harness_sized(test_app(), 900.0, 320.0);
+    settle(&mut h);
+    let ctx = h.state().ctx.clone();
+    let id = Id::NULL.with(Tab::Home.page_scroll_ids()[0]);
+    attic_kit::scroll_to(&ctx, id, 240.0);
+    settle(&mut h);
+    assert!(
+        attic_kit::scroll_offset(&ctx, id) > 0.0,
+        "the page scrolled"
+    );
+
+    h.state_mut().dispatch(AppAction::SelectTab(Tab::Home));
+    settle(&mut h);
+    assert_eq!(attic_kit::scroll_offset(&ctx, id), 0.0);
 }
 
 #[test]

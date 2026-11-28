@@ -128,11 +128,6 @@ pub fn is_favourites_context(name: Option<&str>) -> bool {
     )
 }
 
-/// Whether the name the player holds is the collection called `name`.
-pub fn is_same_context(playing: Option<&str>, name: &str) -> bool {
-    playing == Some(name) || (is_favourites_context(playing) && is_favourites_context(Some(name)))
-}
-
 /// Work out which kind of collection the player's name refers to.
 ///
 /// A collection the song belongs to wins, then the owner's playlists, then any other collection of
@@ -349,6 +344,7 @@ pub struct WindowLayout {
 }
 
 impl WindowLayout {
+    #[cfg(test)]
     pub fn new(width: f32, height: f32) -> Self {
         Self { width, height }
     }
@@ -730,10 +726,6 @@ mod tests {
     fn old_and_new_favourites_names_are_the_same_context() {
         assert!(is_favourites_context(Some("Favourites")));
         assert!(is_favourites_context(Some("Liked Songs")));
-        assert!(is_same_context(Some("Liked Songs"), "Favourites"));
-        assert!(is_same_context(Some("Hindi"), "Hindi"));
-        assert!(!is_same_context(Some("Liked Songs"), "Hindi"));
-        assert!(!is_same_context(None, "Favourites"));
         assert_eq!(
             context_label(Some("Radio · Yellow"), ContextKind::Radio),
             "Radio · Yellow"

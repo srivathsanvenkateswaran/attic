@@ -4,7 +4,9 @@
 //! no track. The thumb is 8 wide, fully round and 2 from the area's end edge.
 
 use egui::containers::scroll_area::ScrollBarVisibility;
-use egui::{Color32, Id, Key, Rect, Response, Role, Sense, Ui, UiBuilder, Vec2, WidgetInfo};
+use egui::{
+    Color32, Context, Id, Key, Rect, Response, Role, Sense, Ui, UiBuilder, Vec2, WidgetInfo,
+};
 
 use crate::foundation::focus::{focus_ring, keyboard_focus};
 use crate::foundation::motion::SCROLLBAR_FADE_MS;
@@ -74,6 +76,19 @@ fn bar_state_id(id: Id) -> Id {
 
 fn pending_id(id: Id) -> Id {
     id.with("attic_scroll_pending")
+}
+
+/// Sets the next vertical offset of the scroll area with `id`. [`scroll_area`] consumes it on its
+/// next draw; use 0 to bring a page back to its top.
+pub fn scroll_to(ctx: &Context, id: Id, offset: f32) {
+    ctx.data_mut(|data| data.insert_temp(pending_id(id), offset.max(0.0)));
+    ctx.request_repaint();
+}
+
+/// The vertical offset the scroll area with `id` last reported, or 0 before it is first drawn.
+pub fn scroll_offset(ctx: &Context, id: Id) -> f32 {
+    ctx.data(|data| data.get_temp::<BarState>(bar_state_id(id)))
+        .map_or(0.0, |state| state.offset)
 }
 
 /// A vertical scroller with the kit's overlay scrollbar.
