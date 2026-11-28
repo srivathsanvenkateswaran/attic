@@ -20,6 +20,11 @@ ATTIC_HOME=/tmp/attic-data open desktop/dist/Attic.app
 `ATTIC_ASSETS` points at a folder with the analysis models when running the binary outside the
 bundle; inside the bundle they are found in `Contents/Resources/assets`.
 
+Release builds write a rotating log to `attic.log` in the app data folder: macOS
+`~/Library/Application Support/Attic/data`, Windows `%APPDATA%\attic\Attic\data`, Linux
+`$XDG_DATA_HOME/attic/data`. With `ATTIC_HOME` it lands in `$ATTIC_HOME/data`. The file is capped
+at 1 MiB and keeps one previous copy as `attic.log.1`. Debug builds log to the terminal.
+
 ## Windows
 
 Build on Windows with the MSVC toolchain, Rust 1.90+ and PowerShell. Run the script from a Visual
@@ -35,7 +40,6 @@ and the licence notices, into `desktop\dist\Attic`, and zips that folder as
 `desktop\dist\Attic-windows-x64.zip`. Set `ATTIC_TARGET` to use a different Cargo target folder.
 The models sit in `assets` beside the executable; `ATTIC_ASSETS` can point somewhere else.
 `licences\vcruntime-NOTICE.txt` covers the three Microsoft DLLs.
-
 
 `packaging\windows\Attic.iss` is the Inno Setup 6 installer script. After bundling, run
 `ISCC desktop\packaging\windows\Attic.iss`. It installs under `%LOCALAPPDATA%\Programs\Attic`, adds

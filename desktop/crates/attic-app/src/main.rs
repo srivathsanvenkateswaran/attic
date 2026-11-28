@@ -1,5 +1,8 @@
 //! Attic for desktop: the window, the app state and the screens.
 
+// Release builds on Windows are GUI apps: no console window behind the player.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod covers;
 mod model;
@@ -8,11 +11,104 @@ mod screens;
 mod services;
 mod shell;
 
+use std::path::Path;
+
 use app::DebugLaunch;
 use attic_store::settings::WindowSize;
 
+/// Release builds keep a bounded log for bug reports; debug builds keep writing to the terminal.
+fn init_logging(data_dir: Option<&Path>) {
+    let mut builder =
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
+    #[cfg(not(debug_assertions))]
+    if let Some(dir) = data_dir {
+        let path = dir.join("attic.log");
+        match LogFile::new(path.clone()) {
+            Ok(log) => {
+                eprintln!("Writing the log to {}", path.display());
+                builder.target(env_logger::Target::Pipe(Box::new(log)));
+            }
+            Err(error) => eprintln!("cannot open log {}: {error}", path.display()),
+        }
+    }
+    #[cfg(debug_assertions)]
+    let _ = data_dir;
+    builder.init();
+}
+
+/// One log file plus one previous generation, capped at 1 MiB each. `env_logger` serialises writes.
+#[cfg(not(debug_assertions))]
+struct LogFile {
+    file: Option<std::fs::File>,
+    path: std::path::PathBuf,
+    bytes: u64,
+}
+
+#[cfg(not(debug_assertions))]
+impl LogFile {
+    const MAX_BYTES: u64 = 1024 * 1024;
+
+    fn new(path: std::path::PathBuf) -> std::io::Result<Self> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)?;
+        let bytes = file.metadata()?.len();
+        Ok(Self {
+            file: Some(file),
+            path,
+            bytes,
+        })
+    }
+
+    fn rotate(&mut self) -> std::io::Result<()> {
+        // Windows cannot rename a file that is still open.
+        drop(self.file.take());
+        let previous = self.path.with_extension("log.1");
+        let _ = std::fs::remove_file(&previous);
+        if std::fs::rename(&self.path, &previous).is_err() {
+            // A volume that refuses the rename still gets a bounded log.
+            eprintln!(
+                "could not rotate {} to {}",
+                self.path.display(),
+                previous.display()
+            );
+        }
+        self.file = Some(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&self.path)?,
+        );
+        self.bytes = 0;
+        Ok(())
+    }
+}
+
+#[cfg(not(debug_assertions))]
+impl std::io::Write for LogFile {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.bytes + buf.len() as u64 > Self::MAX_BYTES {
+            self.rotate()?;
+        }
+        let file = self.file.as_mut().expect("log file is open");
+        file.write_all(buf)?;
+        self.bytes += buf.len() as u64;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self.file.as_mut() {
+            Some(file) => file.flush(),
+            None => Ok(()),
+        }
+    }
+}
+
 fn main() -> eframe::Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let data = attic_platform::paths::data_dir().ok();
+    init_logging(data.as_deref());
 
     if !app::open_files::start("app.attic.desktop") {
         return Ok(());
@@ -21,7 +117,6 @@ fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let debug = DebugLaunch::parse(&args);
 
-    let data = attic_platform::paths::data_dir().ok();
     let persistence_path = data.as_ref().map(|dir| dir.join("window.ron"));
     let saved_size = data
         .as_ref()
