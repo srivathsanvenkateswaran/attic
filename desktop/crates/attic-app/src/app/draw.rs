@@ -996,6 +996,43 @@ fn draw_collection(
     }
 }
 
+/// Test-only view of the models a frame builds, so headless walks can assert what is on screen.
+#[cfg(test)]
+pub(crate) fn test_page_song_count(app: &AtticApp) -> Option<usize> {
+    let snaps = Snapshots::new(app);
+    match build_page(app.router.current(), app.router.tab, &snaps, &app.views) {
+        Page::Album(model) => Some(model.songs.len()),
+        Page::Artist(model) => Some(model.songs.len()),
+        Page::Folder(model) => Some(model.songs.len()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn test_overlay_snapshot(app: &AtticApp) -> (Option<String>, usize) {
+    let snaps = Snapshots::new(app);
+    let overlays = build_overlays(
+        &app.router,
+        &snaps,
+        &app.views,
+        app.ctx.viewport_rect().size(),
+    );
+    let title = overlays
+        .now
+        .and_then(|model| model.track)
+        .map(|track| track.title);
+    let up_next = overlays.queue.map_or(0, |model| model.up_next.len());
+    (title, up_next)
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn test_rescan_summary(app: &AtticApp) -> String {
+    let snaps = Snapshots::new(app);
+    build_settings(&snaps, &app.views).rescan.summary
+}
+
 fn draw_dialog(
     ui: &mut Ui,
     model: DialogModel,

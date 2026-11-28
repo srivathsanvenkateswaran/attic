@@ -20,7 +20,7 @@ use super::{AtticApp, PlatformHandles, WindowState};
 
 static HOME: Once = Once::new();
 
-fn test_app() -> AtticApp {
+fn assembled_app() -> AtticApp {
     HOME.call_once(|| {
         let root = tempfile::tempdir().expect("a temporary home");
         unsafe { std::env::set_var("ATTIC_HOME", root.keep()) };
@@ -29,16 +29,6 @@ fn test_app() -> AtticApp {
     let store = Store::open(Path::new(":memory:")).expect("an in-memory store");
     let services = Services::with_store_and_cache(store, root.path().join("cache"))
         .expect("services with the fixture cache");
-    let folder =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../attic-library/tests/fixtures/Music");
-    services
-        .library
-        .add_folder(&folder)
-        .expect("add the fixture folder");
-    let until = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < until && services.library.library().tracks.is_empty() {
-        thread::sleep(Duration::from_millis(20));
-    }
     AtticApp::assemble(
         services,
         egui::Context::default(),
@@ -59,9 +49,35 @@ fn test_app() -> AtticApp {
     )
 }
 
+fn fixture_folder() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../attic-library/tests/fixtures/Music")
+}
+
+fn wait_for_scan(app: &mut AtticApp) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < until && app.services.library.library().tracks.is_empty() {
+        thread::sleep(Duration::from_millis(20));
+    }
+    super::wiring::pump(app);
+}
+
+fn test_app() -> AtticApp {
+    let mut app = assembled_app();
+    app.services
+        .library
+        .add_folder(&fixture_folder())
+        .expect("add the fixture folder");
+    wait_for_scan(&mut app);
+    app
+}
+
 fn harness(app: AtticApp) -> Harness<'static, AtticApp> {
+    harness_sized(app, 1280.0, 800.0)
+}
+
+fn harness_sized(app: AtticApp, width: f32, height: f32) -> Harness<'static, AtticApp> {
     Harness::builder()
-        .with_size(Vec2::new(1280.0, 800.0))
+        .with_size(Vec2::new(width, height))
         .with_accessibility_check(false)
         .with_context_setup(attic_kit::theme::install)
         .build_ui_state(
@@ -154,6 +170,91 @@ fn an_album_opens_a_detail_page_and_a_song_plays() {
         settle(&mut h);
     }
     let _ = key;
+}
+
+#[test]
+fn debug_collection_screens_pick_the_first_items_after_the_scan() {
+    use super::debug_launch::screen;
+
+    let expected = {
+        let app = test_app();
+        let library = app.services.library.library();
+        vec![
+            (
+                Route::Album(library.albums[0].key.clone()),
+                library.albums[0].tracks.len(),
+            ),
+            (
+                Route::Artist(library.artists[0].key.clone()),
+                library.artists[0].tracks.len(),
+            ),
+            (
+                Route::Folder(library.folders[0].name.clone()),
+                library.folders[0].tracks.len(),
+            ),
+        ]
+    };
+    for (name, (route, songs)) in ["album", "artist", "folder"].into_iter().zip(expected) {
+        let mut app = assembled_app();
+        app.debug.screen = screen(name);
+        super::wiring::apply_debug_launch(&mut app);
+        app.services
+            .library
+            .add_folder(&fixture_folder())
+            .expect("add the fixture folder");
+        wait_for_scan(&mut app);
+        assert_eq!(app.router.current(), &route, "{name}");
+        assert_eq!(
+            super::draw::test_page_song_count(&app),
+            Some(songs),
+            "{name} page songs"
+        );
+    }
+}
+
+#[test]
+fn clicking_fixture_collection_rows_opens_pages_with_songs() {
+    use crate::model::library::LibraryFilter;
+
+    let expected = {
+        let app = test_app();
+        let library = app.services.library.library();
+        vec![
+            (
+                Route::Album(library.albums[0].key.clone()),
+                library.albums[0].tracks.len(),
+            ),
+            (
+                Route::Artist(library.artists[0].key.clone()),
+                library.artists[0].tracks.len(),
+            ),
+            (
+                Route::Folder(library.folders[0].name.clone()),
+                library.folders[0].tracks.len(),
+            ),
+        ]
+    };
+    for ((filter, at), (route, songs)) in [
+        (Some(LibraryFilter::Albums), Pos2::new(220.0, 184.0)),
+        (Some(LibraryFilter::Artists), Pos2::new(220.0, 184.0)),
+        (Some(LibraryFilter::Playlists), Pos2::new(700.0, 184.0)),
+    ]
+    .into_iter()
+    .zip(expected)
+    {
+        let mut app = test_app();
+        app.router.select_tab(Tab::Library);
+        app.views.library_view.filter = filter;
+        let mut h = harness_sized(app, 960.0, 640.0);
+        settle(&mut h);
+        click(&mut h, at);
+        assert_eq!(h.state().router.current(), &route, "{filter:?}");
+        assert_eq!(
+            super::draw::test_page_song_count(h.state()),
+            Some(songs),
+            "{filter:?} page songs"
+        );
+    }
 }
 
 #[test]

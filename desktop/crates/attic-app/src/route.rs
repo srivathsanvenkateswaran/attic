@@ -205,6 +205,18 @@ impl Router {
         self.close_menu();
     }
 
+    /// Swaps the top route without changing the stack's depth. Used when a launch argument's empty
+    /// key is filled from the library once its first scan finishes.
+    pub fn replace_current(&mut self, route: Route) {
+        if let Some(top) = self
+            .stacks
+            .get_mut(&self.tab)
+            .and_then(|stack| stack.last_mut())
+        {
+            *top = route;
+        }
+    }
+
     pub fn select_tab(&mut self, tab: Tab) {
         if self.tab == tab {
             self.pop_to_root();
