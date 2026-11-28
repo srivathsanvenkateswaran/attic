@@ -129,6 +129,12 @@ Folders work like this: `Artist/Album/song.mp3` under the library root becomes a
 
 Each folder at the top of the root is an artist folder when more than half of its tagged songs credit the folder's name as artist, album artist or composer, or when none of its songs has those tags. Any other folder, such as `Bollywood/`, `Workout/` or `Snaptube/`, becomes a read-only playlist. `Various Artists/` holds compilations and credits each song's own performers. Albums group by album name and album artist, falling back to the artist folder when a song has no album artist tag. [`LibraryScope.kt`](app/src/main/java/app/attic/player/data/LibraryScope.kt) has the full rule.
 
+## Attic for desktop
+
+[`desktop/`](desktop/) holds Attic for desktop, written in Rust. It brings the library, radio, mixes, mood mixes, transitions, the equaliser and lyrics to a computer, in the Expressive style, light and dark. Music comes from folders you add, a mini player sits in the macOS menu bar, the media keys work, and backup files move between the phone and the computer in both directions. Nothing leaves the computer except lyrics lookups, as on the phone.
+
+It has been built and run on macOS 13.4 or later. Windows and Linux builds are coming; they haven't been tested on real machines yet. There is no release to download yet: [`desktop/README.md`](desktop/README.md) says how to build it, and [`desktop/PARITY.md`](desktop/PARITY.md) maps each Android feature to the desktop app.
+
 ## Build from source
 
 You need JDK 17 and the Android SDK with platform 37.
