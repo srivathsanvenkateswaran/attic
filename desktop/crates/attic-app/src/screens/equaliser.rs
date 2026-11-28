@@ -73,8 +73,8 @@ pub struct EqualiserViewState {
     pub preset_dialog_key: Option<String>,
     /// The page's scroll offset, for the collapsing title.
     pub page_scroll: f32,
-    /// The response curve's last gains and plotted points.
-    curve_cache: Option<([f32; EqualiserBands::COUNT], Vec<Pos2>)>,
+    /// The response curve's last gains, geometry and plotted points.
+    curve_cache: Option<([f32; EqualiserBands::COUNT], Rect, Vec<Pos2>)>,
 }
 
 /// Where a drag started and the value it currently holds.
@@ -489,12 +489,14 @@ mod graph {
             PathStroke::new(1.0, colors.outline),
         ));
 
-        let cache_key = *gains;
+        let cache_key = (*gains, g.rect);
         let points = match view.curve_cache.as_ref() {
-            Some((key, points)) if *key == cache_key => points.clone(),
+            Some((key, rect, points)) if *key == cache_key.0 && *rect == cache_key.1 => {
+                points.clone()
+            }
             _ => {
                 let points = response_points(g, gains);
-                view.curve_cache = Some((cache_key, points.clone()));
+                view.curve_cache = Some((*gains, g.rect, points.clone()));
                 points
             }
         };
