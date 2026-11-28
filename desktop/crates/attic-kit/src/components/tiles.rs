@@ -1251,13 +1251,7 @@ pub fn hero_carousel(
     caption: impl FnOnce(&mut Ui, usize),
 ) -> Option<usize> {
     let ctx = ui.ctx().clone();
-    let leading_width = if leading.is_some() { 64.0 + 8.0 } else { 0.0 };
-    let width = (ui.available_width() - leading_width).max(1.0);
     let height = opts.height.max(1.0);
-    let arrangement = hero_arrangement(width, opts.preferred_item_width, count);
-    let (large, n_l, medium, n_m, small, n_s) = arrangement;
-    let pitch = large + 8.0;
-    let s_max = (count as f32 * large + count.saturating_sub(1) as f32 * 8.0 - width).max(0.0);
     let mut state = ctx
         .data(|data| data.get_temp::<HeroState>(hero_state_id(id)))
         .unwrap_or(HeroState {
@@ -1273,6 +1267,13 @@ pub fn hero_carousel(
     let total_height = height + 10.0 + 40.0;
     let mut clicked = None;
     let draw_carousel = |ui: &mut Ui| {
+        // Inside the leading column's row this is the carousel's own width, with the 64 point pill
+        // and its 8 point gap already taken out by the layout.
+        let width = ui.available_width().max(1.0);
+        let arrangement = hero_arrangement(width, opts.preferred_item_width, count);
+        let (large, n_l, medium, n_m, small, n_s) = arrangement;
+        let pitch = large + 8.0;
+        let s_max = (count as f32 * large + count.saturating_sub(1) as f32 * 8.0 - width).max(0.0);
         ui.allocate_ui_with_layout(
             vec2(width, total_height),
             Layout::top_down(Align::LEFT),
@@ -2101,9 +2102,17 @@ mod tests {
     fn carousel_masks_have_large_slots_at_the_start() {
         let arrangement = hero_arrangement(1088.0, 260.0, 5);
         let masks = hero_masks(1088.0, 200.0, 5, 0.0, arrangement);
-        assert!(masks.len() >= 4, "{:?}", masks);
-        assert!((masks[0].rect.width() - 254.0).abs() < 0.01);
-        assert!((masks[0].rect.min.x).abs() < 0.01);
+        assert_eq!(masks.len(), 5, "{:?}", masks);
+        for (index, mask) in masks.iter().enumerate() {
+            assert_eq!(mask.index, index);
+            if index < 4 {
+                assert!((mask.rect.width() - 254.0).abs() < 0.01, "{mask:?}");
+                assert!((mask.rect.min.x - index as f32 * 262.0).abs() < 0.01);
+            } else {
+                assert!((mask.rect.width() - 40.0).abs() < 0.01, "{mask:?}");
+                assert!((mask.rect.max.x - 1088.0).abs() < 0.01);
+            }
+        }
         assert_eq!(masks[0].radius, 28.0);
         assert!(masks.iter().all(|m| m.rect.max.x <= 1088.0 + 0.01));
         let last = hero_masks(1088.0, 200.0, 5, 1000.0, arrangement);
