@@ -325,7 +325,7 @@ pub fn show_drop(ui: &mut Ui, model: &DropOverlay) {
         ),
     );
     let ctx = ui.ctx().clone();
-    let grow = 0.98 + 0.02 * animate_alpha(&ctx, id.with("grow"), true);
+    let grow = 0.98 + 0.02 * animate_spatial(&ctx, id.with("grow"), 1.0);
     let zone = Rect::from_center_size(zone.center(), zone.size() * grow);
     let alpha = animate_alpha(&ctx, id.with("fill"), true);
     let colors = scheme(ui);
