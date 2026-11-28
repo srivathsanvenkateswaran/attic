@@ -249,7 +249,7 @@ fn tile_rows(
 
     ui.add_space(margin);
     for row in tiles.chunks(count) {
-        ui.horizontal(|ui| {
+        ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(gap, 0.0);
             for tile in row {
                 ui.allocate_ui_with_layout(
