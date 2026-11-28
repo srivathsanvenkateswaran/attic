@@ -6,6 +6,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use url::Url;
+
 use attic_core::models::Library;
 use attic_core::open_with::ExternalTrack;
 use attic_platform::dialogs::DialogOutcome;
@@ -60,12 +62,12 @@ pub fn pump(app: &mut AtticApp) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             PlayerEvent::OpenUri(uri) => {
-                if let Some(path) = uri.strip_prefix("file://") {
-                    app.actions.push(AppAction::PlayExternal {
-                        paths: vec![PathBuf::from(path)],
-                    });
+                if let Some(path) = file_uri_path(&uri) {
+                    app.actions
+                        .push(AppAction::PlayExternal { paths: vec![path] });
                 } else {
-                    app.actions.push(AppAction::OpenUrl(uri));
+                    // Any process on the bus can send OpenUri. Only local files are accepted.
+                    log::debug!("ignoring a media-control URI that is not a local file: {uri}");
                 }
             }
             PlayerEvent::Error(message) => app.router.snackbar(message),
@@ -118,6 +120,15 @@ pub fn pump(app: &mut AtticApp) {
 
     poll_native_dialogs(app);
     handle_dropped_files(app);
+}
+
+/// Decodes a local file URI from MPRIS. Other schemes and malformed URIs are ignored.
+fn file_uri_path(uri: &str) -> Option<PathBuf> {
+    let url = Url::parse(uri).ok()?;
+    if url.scheme() != "file" {
+        return None;
+    }
+    url.to_file_path().ok()
 }
 
 fn fill_key(key: &mut String, value: Option<&String>) {
@@ -393,4 +404,30 @@ pub fn drain_actions(app: &mut AtticApp) {
         app.dispatch(action);
     }
     app.menu_seen.clear();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_uri_path;
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn file_uris_are_percent_decoded() {
+        assert_eq!(
+            file_uri_path("file:///tmp/My%20Music/song%23one.mp3"),
+            Some(std::path::PathBuf::from("/tmp/My Music/song#one.mp3"))
+        );
+        assert_eq!(
+            file_uri_path("file:///tmp/caf%C3%A9.flac"),
+            Some(std::path::PathBuf::from("/tmp/café.flac"))
+        );
+    }
+
+    #[test]
+    fn other_uri_schemes_are_ignored() {
+        assert_eq!(file_uri_path("https://example.com/song.mp3"), None);
+        assert_eq!(file_uri_path("http://example.com/song.mp3"), None);
+        assert_eq!(file_uri_path("not a uri"), None);
+        assert_eq!(file_uri_path(""), None);
+    }
 }
