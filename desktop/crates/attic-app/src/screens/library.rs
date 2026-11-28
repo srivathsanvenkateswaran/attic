@@ -10,7 +10,7 @@ use attic_kit::{
     cover, extended_fab, favourites_art, filter_chip, icon_button, list_label, menu, mosaic,
     open_menu, root_app_bar, row_columns, row_more_button, scheme, scroll_area, scrolled_fraction,
     secondary_text, shapes, song_row, space, split_button, text_width, tile, tile_columns,
-    tile_grid, toggle_button,
+    tile_grid, tile_height, toggle_button,
 };
 use egui::{Align, Id, Layout, Pos2, Rect, Ui, UiBuilder, pos2, vec2};
 
@@ -67,13 +67,17 @@ pub enum LibraryIntent {
     },
 }
 
-/// Visual state the shell keeps for the Library. Only the pinned bar reads it.
+/// Visual state the shell keeps for the Library. The pinned bar and the sort menu read it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LibraryViewState {
     /// The visible list's scroll, from 0 to 1 over the first 48 points.
     pub scrolled: f32,
+    /// Open the sort menu on the next frame, once the click that asked for it is spent.
+    pub open_sort: bool,
 }
 
+// Component-local measures from DESIGN.md's Library section, where the kit has no component. Sizes
+// with a token use the token instead.
 /// The width reserved for the new-playlist button at a pane's end edge.
 const FAB_SLOT: f32 = 240.0;
 /// How much a shown new-playlist button adds under a list.
@@ -166,17 +170,29 @@ fn draw_pane(
     });
 
     let band = ui.available_rect_before_wrap();
-    if scrolled > 0.5 {
+    let band_t = attic_kit::animate_effects(
+        ui.ctx(),
+        Id::NULL.with("attic_library_chip_band"),
+        if scrolled > 0.5 { 1.0 } else { 0.0 },
+    );
+    if band_t > 0.0 {
+        let container = scheme(ui).surface_container;
+        let container = egui::Color32::from_rgba_unmultiplied(
+            container.r(),
+            container.g(),
+            container.b(),
+            (container.a() as f32 * band_t).round() as u8,
+        );
         ui.painter().rect_filled(
             Rect::from_min_max(
                 band.min,
                 pos2(
                     band.max.x,
-                    band.min.y + attic_kit::foundation::state::LAYOUT_BOX,
+                    band.min.y + attic_kit::foundation::state::LAYOUT_BOX + space::GROUP_SPACING,
                 ),
             ),
             0.0,
-            scheme(ui).surface_container,
+            container,
         );
     }
     chip_row(ui, |ui| {
@@ -214,6 +230,35 @@ fn draw_pane(
         );
     }
     intents
+}
+
+/// Draw `add` in a child shifted to the page margin, then carry only its used height back to the
+/// caller. The kit's column groups carry 16 points at each end, so 8 more reaches the page's 24;
+/// beside the detail pane the group's 16 is already the gap to that pane.
+fn inset_rows(ui: &mut Ui, with_detail: bool, add: impl FnOnce(&mut Ui)) {
+    let outer = ui.available_rect_before_wrap();
+    let mut inner = outer;
+    inner.min.x += shapes::SMALL;
+    if !with_detail {
+        inner.max.x -= shapes::SMALL;
+    }
+    let mut child = ui.new_child(UiBuilder::new().max_rect(inner));
+    add(&mut child);
+    let used = (child.cursor().min.y - outer.min.y).max(0.0);
+    ui.add_space(used);
+}
+
+/// The grid's cells start at the page margin on both sides.
+fn inset_grid(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let outer = ui.available_rect_before_wrap();
+    let inner = Rect::from_min_max(
+        pos2(outer.min.x + space::PAGE_MARGIN, outer.min.y),
+        pos2(outer.max.x - space::PAGE_MARGIN, outer.max.y),
+    );
+    let mut child = ui.new_child(UiBuilder::new().max_rect(inner));
+    add(&mut child);
+    let used = (child.cursor().min.y - outer.min.y).max(0.0);
+    ui.add_space(used);
 }
 
 fn bottom_clearance(model: &LibraryModel) -> f32 {
@@ -270,14 +315,19 @@ fn draw_songs(
             intents.push(LibraryIntent::CycleSort);
         }
         if split.menu.clicked() {
+            view_state.open_sort = true;
+        } else if view_state.open_sort {
+            view_state.open_sort = false;
             open_menu(ui.ctx(), sort_menu_id(), anchor);
         }
         menu(ui, sort_menu_id(), anchor, |items| {
             for option in &model.sort_options {
-                let mut item = MenuItem::new(option.label);
-                if option.selected {
-                    item.symbol = Some(Symbol::Check);
-                }
+                let item = MenuItem {
+                    symbol: option.selected.then_some(Symbol::Check),
+                    label: option.label,
+                    checked: Some(option.selected),
+                    ..MenuItem::new("")
+                };
                 if items.item(item) {
                     intents.push(LibraryIntent::SetSort(option.sort));
                 }
@@ -291,56 +341,57 @@ fn draw_songs(
         Id::NULL.with("attic_library_songs"),
         Default::default(),
         |ui| {
-            column_group_items(
-                ui,
-                &model.songs,
-                row_columns(pane),
-                SONG_ROW_HEIGHT,
-                |ui, _, song| {
-                    let art = song
-                        .cover
-                        .as_ref()
-                        .and_then(|key| covers.texture(key, 48.0));
-                    let trailing = |ui: &mut Ui| {
-                        if row_more_button(ui, &song.title).clicked() {
-                            let anchor = ui
-                                .input(|input| input.pointer.latest_pos())
-                                .unwrap_or(Pos2::ZERO);
+            inset_rows(ui, false, |ui| {
+                column_group_items(
+                    ui,
+                    &model.songs,
+                    row_columns(pane),
+                    SONG_ROW_HEIGHT,
+                    |ui, _, song| {
+                        let art = song
+                            .cover
+                            .as_ref()
+                            .and_then(|key| covers.texture(key, 48.0));
+                        let trailing = |ui: &mut Ui| {
+                            let more = row_more_button(ui, &song.title);
+                            if more.clicked() {
+                                intents.push(LibraryIntent::RowMenu {
+                                    key: song.key.clone(),
+                                    anchor: more.rect.left_bottom(),
+                                });
+                            }
+                        };
+                        let row = song_row(
+                            ui,
+                            &song.title,
+                            &song.artist,
+                            attic_kit::RowLead::Cover(art),
+                            SongRowOpts {
+                                current: song.current,
+                                playing: song.playing,
+                                has_menu: true,
+                                ..SongRowOpts::default()
+                            },
+                            trailing,
+                        );
+                        if row.clicked() {
+                            intents.push(LibraryIntent::Play {
+                                keys: model.play_keys.clone(),
+                                index: song.index,
+                                context: model.context_name,
+                            });
+                        }
+                        if row.secondary_clicked() {
+                            let anchor =
+                                row.menu_at.unwrap_or(pos2(row.rect.min.x, row.rect.max.y));
                             intents.push(LibraryIntent::RowMenu {
                                 key: song.key.clone(),
                                 anchor,
                             });
                         }
-                    };
-                    let row = song_row(
-                        ui,
-                        &song.title,
-                        &song.artist,
-                        attic_kit::RowLead::Cover(art),
-                        SongRowOpts {
-                            current: song.current,
-                            playing: song.playing,
-                            has_menu: true,
-                            ..SongRowOpts::default()
-                        },
-                        trailing,
-                    );
-                    if row.clicked() {
-                        intents.push(LibraryIntent::Play {
-                            keys: model.play_keys.clone(),
-                            index: song.index,
-                            context: model.context_name,
-                        });
-                    }
-                    if row.secondary_clicked() {
-                        let anchor = row.menu_at.unwrap_or(pos2(row.rect.min.x, row.rect.max.y));
-                        intents.push(LibraryIntent::RowMenu {
-                            key: song.key.clone(),
-                            anchor,
-                        });
-                    }
-                },
-            );
+                    },
+                );
+            });
             ui.add_space(bottom_clearance(model));
         },
     );
@@ -368,33 +419,35 @@ fn draw_sections(
                 } else if index > 0 {
                     ui.add_space(space::GROUP_SPACING);
                 }
-                column_group_items(
-                    ui,
-                    &section.items,
-                    columns,
-                    COLLECTION_ROW_HEIGHT,
-                    |ui, _, item| {
-                        let selected = model.selected_id.as_deref() == Some(item.id.as_str());
-                        let row = collection_row(
-                            ui,
-                            &item.title,
-                            &item.subtitle,
-                            CollectionRowOpts {
-                                selected,
-                                ..CollectionRowOpts::default()
-                            },
-                            |ui| draw_item_art(ui, item, covers, Some(56.0)),
-                            None::<fn(&mut Ui)>,
-                        );
-                        if row.clicked() {
-                            if with_detail {
-                                intents.push(LibraryIntent::Select(item.id.clone()));
-                            } else {
-                                intents.push(LibraryIntent::Open(item.destination.clone()));
+                inset_rows(ui, with_detail, |ui| {
+                    column_group_items(
+                        ui,
+                        &section.items,
+                        columns,
+                        COLLECTION_ROW_HEIGHT,
+                        |ui, _, item| {
+                            let selected = model.selected_id.as_deref() == Some(item.id.as_str());
+                            let row = collection_row(
+                                ui,
+                                &item.title,
+                                &item.subtitle,
+                                CollectionRowOpts {
+                                    selected,
+                                    ..CollectionRowOpts::default()
+                                },
+                                |ui| draw_item_art(ui, item, covers, Some(56.0)),
+                                None::<fn(&mut Ui)>,
+                            );
+                            if row.clicked() {
+                                if with_detail {
+                                    intents.push(LibraryIntent::Select(item.id.clone()));
+                                } else {
+                                    intents.push(LibraryIntent::Open(item.destination.clone()));
+                                }
                             }
-                        }
-                    },
-                );
+                        },
+                    );
+                });
             }
             ui.add_space(bottom_clearance(model));
         },
@@ -417,43 +470,48 @@ fn draw_grid(
         Id::NULL.with("attic_library_grid"),
         Default::default(),
         |ui| {
-            for section in &model.sections {
-                if let Some(label) = section.label {
-                    ui.add_space(shapes::EXTRA_SMALL);
-                    secondary_text(ui, TextStyle::Button, label);
-                    ui.add_space(space::GRID_ROW_GAP);
-                }
-                tile_grid(ui, &section.items, tile_columns(pane), |ui, item| {
-                    let selected = model.selected_id.as_deref() == Some(item.id.as_str());
-                    if selected {
-                        let bed = ui
-                            .available_rect_before_wrap()
+            inset_grid(ui, |ui| {
+                for section in &model.sections {
+                    if let Some(label) = section.label {
+                        ui.add_space(shapes::EXTRA_SMALL);
+                        secondary_text(ui, TextStyle::Button, label);
+                        ui.add_space(space::GRID_ROW_GAP);
+                    }
+                    tile_grid(ui, &section.items, tile_columns(pane), |ui, item| {
+                        let selected = model.selected_id.as_deref() == Some(item.id.as_str());
+                        if selected {
+                            let cell = ui.available_width();
+                            let bed = Rect::from_min_size(
+                                ui.cursor().min,
+                                vec2(cell, tile_height(cell, 1, true)),
+                            )
                             .expand2(vec2(TILE_BED_PAD, TILE_BED_PAD));
-                        ui.painter().rect_filled(
-                            bed,
-                            CornerRadii::same(TILE_BED_RADIUS).to_egui(),
-                            scheme(ui).secondary_container,
-                        );
-                    }
-                    let artist = item.kind == LibraryKind::Artist;
-                    let opts = TileOpts {
-                        width: None,
-                        artist,
-                        ..TileOpts::default()
-                    };
-                    let tile = tile(ui, &item.title, Some(&item.subtitle), opts, |ui, _| {
-                        draw_item_art(ui, item, covers, None)
-                    });
-                    if tile.clicked() {
-                        if with_detail {
-                            intents.push(LibraryIntent::Select(item.id.clone()));
-                        } else {
-                            intents.push(LibraryIntent::Open(item.destination.clone()));
+                            ui.painter().rect_filled(
+                                bed,
+                                CornerRadii::same(TILE_BED_RADIUS).to_egui(),
+                                scheme(ui).secondary_container,
+                            );
                         }
-                    }
-                });
-                ui.add_space(space::GROUP_SPACING);
-            }
+                        let artist = item.kind == LibraryKind::Artist;
+                        let opts = TileOpts {
+                            width: None,
+                            artist,
+                            ..TileOpts::default()
+                        };
+                        let tile = tile(ui, &item.title, Some(&item.subtitle), opts, |ui, _| {
+                            draw_item_art(ui, item, covers, None)
+                        });
+                        if tile.clicked() {
+                            if with_detail {
+                                intents.push(LibraryIntent::Select(item.id.clone()));
+                            } else {
+                                intents.push(LibraryIntent::Open(item.destination.clone()));
+                            }
+                        }
+                    });
+                    ui.add_space(space::GROUP_SPACING);
+                }
+            });
             ui.add_space(bottom_clearance(model));
         },
     );
@@ -540,10 +598,10 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Instant;
 
-    use attic_core::{Library, RawTrack, library_builder};
+    use attic_core::{Library, RawTrack, library_builder, strings};
     use attic_kit::Scheme;
     use egui::{Event, PointerButton, RawInput};
-    use egui_kittest::Harness;
+    use egui_kittest::{Harness, kittest::Queryable};
 
     use crate::screens::NoCovers;
     use crate::services::player::PlayerState;
@@ -666,67 +724,6 @@ mod tests {
     }
 
     #[test]
-    fn probe_measure_actions() {
-        let ctx = egui::Context::default();
-        attic_kit::theme::install(&ctx);
-        attic_kit::set_app_scheme(&ctx, &Scheme::app(false));
-        let mut widths = Vec::new();
-        ctx.run_ui(RawInput::default(), |ui| {
-            let rect = Rect::from_min_max(pos2(24.0, 0.0), pos2(392.0, 72.0));
-            let mut measure = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(rect)
-                    .invisible()
-                    .sizing_pass(),
-            );
-            for _ in 0..3 {
-                attic_kit::icon_button(
-                    &mut measure,
-                    Symbol::Search,
-                    "x",
-                    Default::default(),
-                );
-            }
-            widths.push(measure.min_rect().width());
-            let mut wrapped = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(rect)
-                    .invisible()
-                    .sizing_pass(),
-            );
-            wrapped.horizontal(|ui| {
-                for _ in 0..3 {
-                    attic_kit::icon_button(ui, Symbol::Search, "x", Default::default());
-                }
-            });
-            widths.push(wrapped.min_rect().width());
-        })
-        .drop_without_applying_deltas();
-        eprintln!("PROBE measured width: {:?}", widths);
-    }
-
-    #[test]
-    fn probe_click_positions() {
-        let lib = library(12);
-        for (filter, name, width, height) in [
-            (Some(LibraryFilter::Songs), "songs", 1280.0, 800.0),
-            (None, "plain", 1280.0, 800.0),
-            (Some(LibraryFilter::Albums), "narrow", 960.0, 640.0),
-        ] {
-            for x in (300..960).step_by(16).map(|v| v as f32) {
-                for y in [36.0_f32, 700.0, 740.0, 760.0] {
-                    let mut h = harness(model(&lib, filter, false), width, height);
-                    h.run_steps(2);
-                    click(&mut h, pos2(x, y), false);
-                    if !intents(&h).is_empty() {
-                        eprintln!("PROBE {name} x={x} y={y}: {:?}", intents(&h));
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
     fn every_filter_and_layout_draws_without_panicking() {
         let lib = library(12);
         for filter in [
@@ -762,14 +759,15 @@ mod tests {
     fn clicking_the_bar_actions_reports_the_tab_and_settings() {
         let lib = library(12);
         let mut h = harness(model(&lib, None, false), 1280.0, 800.0);
+        // At 1280 the list is the 400 point pane, so the bar's slots end at its edge.
         h.run_steps(2);
-        click(&mut h, pos2(1152.0, 36.0), false);
+        click(&mut h, pos2(280.0, 36.0), false);
         assert!(intents(&h).contains(&LibraryIntent::Tab(Tab::Search)));
         h.run_steps(2);
-        click(&mut h, pos2(1248.0, 36.0), false);
+        click(&mut h, pos2(376.0, 36.0), false);
         assert!(intents(&h).contains(&LibraryIntent::OpenSettings));
         h.run_steps(2);
-        click(&mut h, pos2(1200.0, 36.0), false);
+        click(&mut h, pos2(328.0, 36.0), false);
         assert!(intents(&h).contains(&LibraryIntent::ToggleGrid));
     }
 
@@ -794,6 +792,18 @@ mod tests {
         h.run_steps(2);
         click(&mut h, pos2(1200.0, 280.0), false);
         assert!(intents(&h).contains(&LibraryIntent::CycleSort));
+
+        // The menu half opens on the frame after the click, then a menu item reports its sort.
+        h.run_steps(2);
+        click(&mut h, pos2(1236.0, 280.0), false);
+        h.run_steps(2);
+        let item = h
+            .get_all_by_label(strings::LIBRARY_SORT_ARTIST)
+            .last()
+            .expect("the Artist sort item");
+        let at = item.rect().center();
+        click(&mut h, at, false);
+        assert!(intents(&h).contains(&LibraryIntent::SetSort(SongSort::Artist)));
     }
 
     #[test]
@@ -897,24 +907,28 @@ mod tests {
             ..RawInput::default()
         };
         let mut samples = Vec::new();
+        let mut most_covers = 0;
         for frame in 0..40 {
+            covers.0.set(0);
             let start = Instant::now();
             ctx.run_ui(input.clone(), |ui| {
                 let mut view = LibraryViewState::default();
                 let _ = show(ui, &page, &covers, &mut view, |_| {});
             })
             .drop_without_applying_deltas();
+            most_covers = most_covers.max(covers.0.get());
             if frame >= 5 {
                 samples.push(start.elapsed().as_secs_f64() * 1000.0);
             }
         }
         samples.sort_by(f64::total_cmp);
         let median = samples[samples.len() / 2];
-        eprintln!("Library Songs, 3,000 songs: {median:.2} ms median frame, debug test build");
+        eprintln!(
+            "Library Songs, 3,000 songs: {median:.2} ms median frame, {most_covers} covers at most, debug test build"
+        );
         assert!(
-            covers.0.get() < 200,
-            "{} covers requested for 3,000 songs",
-            covers.0.get()
+            most_covers < 200,
+            "{most_covers} covers requested in one frame of 3,000 songs"
         );
     }
 
@@ -922,13 +936,23 @@ mod tests {
         let page = page.clone();
         match crate::screens::shots::shoot(name, width, height, dark, |ui| {
             let mut view = LibraryViewState::default();
-            let title = page.selected_id.clone().unwrap_or_default();
+            let title = page
+                .sections
+                .iter()
+                .flat_map(|section| section.items.iter())
+                .find(|item| page.selected_id.as_deref() == Some(item.id.as_str()))
+                .map(|item| item.title.clone())
+                .unwrap_or_default();
             show(ui, &page, &NoCovers, &mut view, |detail| {
-                attic_kit::text(
-                    detail,
-                    TextStyle::TitleLargeEmphasized,
-                    format!("Collection: {title}"),
-                );
+                detail.add_space(space::TITLE_STRIP + shapes::SMALL);
+                detail.horizontal(|ui| {
+                    ui.add_space(space::PAGE_MARGIN);
+                    attic_kit::text(
+                        ui,
+                        TextStyle::TitleLargeEmphasized,
+                        format!("Collection: {title}"),
+                    );
+                });
             });
         }) {
             Ok(path) => eprintln!("{}", path.display()),
@@ -936,10 +960,23 @@ mod tests {
         }
     }
 
+    fn with_selection(lib: &Library, filter: Option<LibraryFilter>, id: &str) -> LibraryModel {
+        let mut data = UserDataSnapshot::default();
+        data.liked_keys.push(lib.tracks[0].key.clone());
+        data.liked.insert(lib.tracks[0].key.clone());
+        let view = crate::model::library::LibraryView {
+            filter,
+            ..crate::model::library::LibraryView::default()
+        };
+        crate::model::library::build(lib, &data, &PlayerState::default(), &[], &view, Some(id))
+    }
+
     #[test]
     fn screenshots_of_each_filter_and_size() {
         let lib = library(12);
         let plain = model(&lib, None, false);
+        let albums = model(&lib, Some(LibraryFilter::Albums), false);
+        let album_id = albums.sections[0].items[0].id.clone();
         shoot(
             "library-playlists-1280x800",
             &model(&lib, Some(LibraryFilter::Playlists), false),
@@ -947,6 +984,7 @@ mod tests {
             800.0,
             false,
         );
+        shoot("library-albums-1280x800", &albums, 1280.0, 800.0, false);
         shoot(
             "library-albums-grid-1280x800",
             &model(&lib, Some(LibraryFilter::Albums), true),
@@ -984,7 +1022,7 @@ mod tests {
         );
         shoot(
             "library-albums-detail-1600x1000",
-            &model(&lib, Some(LibraryFilter::Albums), false),
+            &with_selection(&lib, Some(LibraryFilter::Albums), &album_id),
             1600.0,
             1000.0,
             false,
