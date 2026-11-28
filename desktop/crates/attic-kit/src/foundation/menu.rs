@@ -4,12 +4,17 @@
 //! open its menu on a response and the menu draws itself later in the frame. Both are painted by
 //! the kit; egui's own `menu`, `Window` and `Button` are not used.
 
-use egui::{Align, Area, Color32, Context, Id, Order, Pos2, Rect, Response, Sense, Ui, Vec2};
+use std::sync::Arc;
+
+use egui::epaint::text::Galley;
+use egui::{
+    Align, Area, Color32, Context, Id, Order, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, pos2,
+};
 
 use crate::foundation::elevation::Elevation;
 use crate::foundation::motion;
 use crate::foundation::scheme_scope::scheme;
-use crate::foundation::text::{TextStyle, text_job};
+use crate::foundation::text::{TextStyle, text_job, text_width};
 use crate::symbols::Symbol;
 
 const OVERLAY_ID: &str = "attic_kit::open_overlay";
@@ -19,6 +24,13 @@ const ITEM_HEIGHT: f32 = 40.0;
 const DIVIDER_HEIGHT: f32 = 17.0;
 const WINDOW_MARGIN: f32 = 8.0;
 const MENU_GAP: f32 = 4.0;
+const ITEM_INSET: f32 = 12.0;
+const ICON_SIZE: f32 = 24.0;
+const ICON_GAP: f32 = 12.0;
+const LABEL_TRAILING_GAP: f32 = 24.0;
+const TRAILING_INSET: f32 = 12.0;
+const CHECK_SIZE: f32 = 24.0;
+const CHECK_GAP: f32 = 12.0;
 
 /// Where a menu opens.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -269,42 +281,74 @@ pub fn popover_position(anchor: Rect, size: Vec2, window: Rect) -> Pos2 {
     )
 }
 
+/// Where an item's three columns go inside its row. The label always starts at the same x; the
+/// value and the check are measured from the row's end, so a long label can be cut without
+/// pushing them out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ItemGeometry {
+    icon: Rect,
+    label_x: f32,
+    label_width: f32,
+    trailing_right: f32,
+    check: Option<Rect>,
+}
+
+fn item_geometry(row: Rect, has_check: bool, value_width: f32) -> ItemGeometry {
+    let icon = Rect::from_center_size(
+        pos2(row.min.x + ITEM_INSET + ICON_SIZE * 0.5, row.center().y),
+        Vec2::splat(ICON_SIZE),
+    );
+    let label_x = icon.max.x + ICON_GAP;
+    let check = has_check.then(|| {
+        Rect::from_center_size(
+            pos2(
+                row.max.x - TRAILING_INSET - CHECK_SIZE * 0.5,
+                row.center().y,
+            ),
+            Vec2::splat(CHECK_SIZE),
+        )
+    });
+    let trailing_right = check.map_or(row.max.x - TRAILING_INSET, |slot| slot.min.x - CHECK_GAP);
+    let label_end = if value_width > 0.0 {
+        trailing_right - value_width - LABEL_TRAILING_GAP
+    } else {
+        check.map_or(trailing_right, |slot| slot.min.x - LABEL_TRAILING_GAP)
+    };
+    ItemGeometry {
+        icon,
+        label_x,
+        label_width: (label_end - label_x).max(0.0),
+        trailing_right,
+        check,
+    }
+}
+
+/// Paint a galley with its left edge at `x` and its lines centred on `center_y`.
+/// `ui.put` is deliberately not used: it centres its child in the slot it is given.
+fn paint_galley(painter: &Painter, galley: Arc<Galley>, x: f32, center_y: f32) {
+    let y = center_y - galley.rect.height() * 0.5 - galley.rect.min.y;
+    painter.galley(pos2(x, y), galley, Color32::WHITE);
+}
+
+fn paint_glyph(painter: &Painter, galley: Arc<Galley>, slot: Rect) {
+    let x = slot.center().x - galley.rect.width() * 0.5;
+    paint_galley(painter, galley, x, slot.center().y);
+}
+
 fn menu_size(ui: &Ui, entries: &[Entry<'_>], window: Rect) -> Vec2 {
-    let colors = scheme(ui);
     let mut widest = 180.0_f32;
     let mut height = MENU_PADDING * 2.0;
     for entry in entries {
         match entry {
             Entry::Item(item) => {
-                let mut width = 12.0 + 24.0 + 12.0 + 24.0 + 12.0;
-                width += ui
-                    .painter()
-                    .layout_job(text_job(
-                        TextStyle::LabelLarge,
-                        item.label,
-                        colors.on_surface,
-                        f32::INFINITY,
-                        1,
-                        Align::LEFT,
-                    ))
-                    .rect
-                    .width();
+                let mut width =
+                    ITEM_INSET + ICON_SIZE + ICON_GAP + LABEL_TRAILING_GAP + TRAILING_INSET;
+                width += text_width(ui, TextStyle::LabelLarge, item.label);
                 if let Some(shortcut) = item.shortcut {
-                    width += 8.0
-                        + ui.painter()
-                            .layout_job(text_job(
-                                TextStyle::LabelMedium,
-                                shortcut,
-                                colors.on_surface_variant,
-                                f32::INFINITY,
-                                1,
-                                Align::LEFT,
-                            ))
-                            .rect
-                            .width();
+                    width += text_width(ui, TextStyle::LabelMedium, shortcut);
                 }
                 if item.checked.is_some() {
-                    width += 12.0 + 24.0;
+                    width += CHECK_GAP + CHECK_SIZE;
                 }
                 widest = widest.max(width);
                 height += ITEM_HEIGHT;
@@ -457,75 +501,75 @@ pub fn menu(
                                 ),
                             );
                         }
-                        let mut x = row.min.x + 12.0;
+                        let value_width = item.shortcut.map_or(0.0, |shortcut| {
+                            painter
+                                .layout_job(text_job(
+                                    TextStyle::LabelMedium,
+                                    shortcut,
+                                    colors.on_surface_variant,
+                                    f32::INFINITY,
+                                    1,
+                                    Align::LEFT,
+                                ))
+                                .rect
+                                .width()
+                        });
+                        let geometry = item_geometry(row, item.checked.is_some(), value_width);
                         if let Some(symbol) = item.symbol {
                             let glyph = if item.checked == Some(true) {
                                 colors.primary
                             } else {
                                 colors.on_surface_variant
                             };
-                            ui.put(
-                                Rect::from_min_size(
-                                    egui::pos2(x, row.center().y - 12.0),
-                                    Vec2::splat(24.0),
-                                ),
-                                egui::Label::new(crate::foundation::icon::symbol_job(
-                                    symbol,
-                                    24.0,
-                                    item.checked == Some(true),
-                                    if item.danger { colors.error } else { glyph },
-                                ))
-                                .selectable(false),
-                            );
+                            let galley = painter.layout_job(crate::foundation::icon::symbol_job(
+                                symbol,
+                                ICON_SIZE,
+                                item.checked == Some(true),
+                                if item.danger { colors.error } else { glyph },
+                            ));
+                            paint_glyph(&painter, galley, geometry.icon);
                         }
-                        x += 24.0 + 12.0;
-                        let label_job = text_job(
+                        let label_galley = painter.layout_job(text_job(
                             TextStyle::LabelLarge,
                             item.label,
                             tint,
-                            inner_width - 48.0,
+                            geometry.label_width,
                             1,
                             Align::LEFT,
+                        ));
+                        paint_galley(
+                            &painter,
+                            label_galley.clone(),
+                            geometry.label_x,
+                            row.center().y,
                         );
-                        ui.put(
-                            Rect::from_min_size(
-                                egui::pos2(x, row.center().y - 10.0),
-                                Vec2::new(inner_width - 48.0, 20.0),
-                            ),
-                            egui::Label::new(label_job).selectable(false),
-                        );
+                        if label_galley.elided {
+                            crate::foundation::tooltip::tooltip(&response, item.label, None);
+                        }
                         if let Some(shortcut) = item.shortcut {
-                            let shortcut_job = text_job(
+                            let galley = painter.layout_job(text_job(
                                 TextStyle::LabelMedium,
                                 shortcut,
-                                colors.on_surface_variant,
+                                if item.enabled {
+                                    colors.on_surface_variant
+                                } else {
+                                    colors.on_surface_variant.gamma_multiply(0.38)
+                                },
                                 f32::INFINITY,
                                 1,
                                 Align::LEFT,
-                            );
-                            let width = painter.layout_job(shortcut_job.clone()).rect.width();
-                            ui.put(
-                                Rect::from_min_size(
-                                    egui::pos2(row.max.x - 12.0 - width, row.center().y - 10.0),
-                                    Vec2::new(width, 20.0),
-                                ),
-                                egui::Label::new(shortcut_job).selectable(false),
-                            );
+                            ));
+                            let x = geometry.trailing_right - galley.rect.width();
+                            paint_galley(&painter, galley, x, row.center().y);
                         }
-                        if item.checked == Some(true) {
-                            ui.put(
-                                Rect::from_min_size(
-                                    egui::pos2(row.max.x - 36.0, row.center().y - 12.0),
-                                    Vec2::splat(24.0),
-                                ),
-                                egui::Label::new(crate::foundation::icon::symbol_job(
-                                    Symbol::Check,
-                                    24.0,
-                                    true,
-                                    colors.primary,
-                                ))
-                                .selectable(false),
-                            );
+                        if let Some(slot) = geometry.check.filter(|_| item.checked == Some(true)) {
+                            let galley = painter.layout_job(crate::foundation::icon::symbol_job(
+                                Symbol::Check,
+                                CHECK_SIZE,
+                                true,
+                                colors.primary,
+                            ));
+                            paint_glyph(&painter, galley, slot);
                         }
                         item_index += 1;
                         y += ITEM_HEIGHT;
@@ -648,10 +692,117 @@ pub fn title_strip(ui: &mut Ui) -> Response {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     fn window() -> Rect {
         Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0))
+    }
+
+    fn shot_menu_id() -> Id {
+        Id::NULL.with("kit-menu-shot")
+    }
+
+    /// Render the menu in a kit harness, next to the design frame named in the brief.
+    fn shoot_kit_menu() -> Result<PathBuf, String> {
+        let app_scheme = crate::Scheme::app(false);
+        let at = pos2(650.0, 200.0);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_pixels_per_point(2.0)
+            .with_max_steps(240)
+            .wgpu()
+            .with_context_setup(move |ctx| {
+                crate::install(ctx);
+                crate::set_app_scheme(ctx, &app_scheme);
+                open_context_menu(ctx, shot_menu_id(), at);
+            })
+            .build_ui(move |ui| {
+                let fill = scheme(ui).surface;
+                ui.painter().rect_filled(ui.max_rect(), 0.0, fill);
+                let _ = menu(ui, shot_menu_id(), MenuAnchor::AtPointer(at), |menu| {
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::Bedtime),
+                        label: "Sleep timer",
+                        shortcut: Some("12 min left"),
+                        ..MenuItem::new("")
+                    });
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::Equalizer),
+                        label: "Equaliser",
+                        shortcut: Some("This song · Vocal"),
+                        ..MenuItem::new("")
+                    });
+                    menu.divider();
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::PlaylistPlay),
+                        label: "Play next",
+                        ..MenuItem::new("")
+                    });
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::QueueMusic),
+                        label: "Add to queue",
+                        ..MenuItem::new("")
+                    });
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::Sensors),
+                        label: "Start radio",
+                        ..MenuItem::new("")
+                    });
+                    menu.divider();
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::Favorite),
+                        label: "Remove from favourites",
+                        ..MenuItem::new("")
+                    });
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::PlaylistAdd),
+                        label: "Add to playlist",
+                        ..MenuItem::new("")
+                    });
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::Language),
+                        label: "Language: Tamil",
+                        ..MenuItem::new("")
+                    });
+                    menu.divider();
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::Album),
+                        label: "Go to album",
+                        shortcut: Some("Paper Lanterns"),
+                        ..MenuItem::new("")
+                    });
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::Person),
+                        label: "Go to artist",
+                        shortcut: Some("Anbulla"),
+                        ..MenuItem::new("")
+                    });
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::Share),
+                        label: "Share",
+                        ..MenuItem::new("")
+                    });
+                });
+            });
+        harness.run_steps(30);
+        let image = harness.render()?;
+        let dir = std::env::var_os("ATTIC_SHOTS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/tmp/attic-shots"));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("kit-menu-after.png");
+        image.save(&path).map_err(|e| e.to_string())?;
+        Ok(path)
+    }
+
+    #[test]
+    fn shot_kit_menu() {
+        match shoot_kit_menu() {
+            Ok(path) => assert!(path.exists()),
+            Err(message) => eprintln!("no GPU for screenshots here: {message}"),
+        }
     }
 
     #[test]
@@ -733,5 +884,229 @@ mod tests {
         assert!(is_menu_open(&ctx, Id::NULL.with("b")));
         close_menu(&ctx);
         assert!(!is_menu_open(&ctx, Id::NULL.with("b")));
+    }
+
+    fn kit_ctx() -> Context {
+        let ctx = Context::default();
+        crate::install(&ctx);
+        crate::set_app_scheme(&ctx, &crate::Scheme::app(false));
+        ctx
+    }
+
+    fn text_shapes(shapes: &[egui::epaint::Shape], text: &str) -> Vec<egui::epaint::TextShape> {
+        let mut found = Vec::new();
+        for shape in shapes {
+            match shape {
+                egui::epaint::Shape::Vec(nested) => found.extend(text_shapes(nested, text)),
+                egui::epaint::Shape::Text(shape) if shape.galley.job.text == text => {
+                    found.push(shape.clone());
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+
+    /// Draw a real menu and return its painted shapes and surface rect.
+    fn draw_menu(items: &[MenuItem<'static>]) -> (Vec<egui::epaint::ClippedShape>, Rect) {
+        let ctx = kit_ctx();
+        let id = Id::NULL.with("layout-test-menu");
+        let anchor = MenuAnchor::AtPointer(pos2(300.0, 100.0));
+        let input = egui::RawInput {
+            screen_rect: Some(window()),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            open_menu(ui.ctx(), id, anchor);
+            let _ = menu(ui, id, anchor, |menu| {
+                for &item in items {
+                    menu.item(item);
+                }
+            });
+        });
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        let fill = crate::Scheme::app(false).surface_container;
+        let surface = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Rect(shape) if shape.fill == fill => Some(shape.rect),
+                _ => None,
+            })
+            .max_by(|a, b| {
+                (a.width() * a.height())
+                    .partial_cmp(&(b.width() * b.height()))
+                    .unwrap()
+            })
+            .expect("menu draws a surface");
+        (shapes, surface)
+    }
+
+    #[test]
+    fn columns_share_a_label_start_and_an_end_inset() {
+        let ctx = kit_ctx();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            // A 280 point menu: its rows fill the inner width, 8 in from each side.
+            let row = Rect::from_min_size(
+                pos2(20.0, 30.0),
+                Vec2::new(280.0 - MENU_PADDING * 2.0, ITEM_HEIGHT),
+            );
+            let items = [
+                MenuItem {
+                    symbol: Some(Symbol::MusicNote),
+                    label: "Sleep timer",
+                    shortcut: Some("12 min left"),
+                    ..MenuItem::new("")
+                },
+                MenuItem {
+                    symbol: None,
+                    label: "Play next",
+                    ..MenuItem::new("")
+                },
+                MenuItem {
+                    symbol: Some(Symbol::Album),
+                    label: "Equaliser",
+                    shortcut: Some("Off"),
+                    checked: Some(true),
+                    ..MenuItem::new("")
+                },
+                MenuItem {
+                    symbol: Some(Symbol::MusicNote),
+                    label: "Disabled row",
+                    enabled: false,
+                    ..MenuItem::new("")
+                },
+            ];
+            let mut starts = Vec::new();
+            for item in &items {
+                let value_width = item
+                    .shortcut
+                    .map_or(0.0, |value| text_width(ui, TextStyle::LabelMedium, value));
+                let geometry = item_geometry(row, item.checked.is_some(), value_width);
+                assert_eq!(geometry.icon.min.x, row.min.x + ITEM_INSET);
+                assert_eq!(geometry.icon.width(), ICON_SIZE);
+                assert_eq!(
+                    geometry.label_x,
+                    row.min.x + ITEM_INSET + ICON_SIZE + ICON_GAP
+                );
+                if let Some(slot) = geometry.check {
+                    assert_eq!(slot.max.x, row.max.x - TRAILING_INSET);
+                    assert_eq!(geometry.trailing_right, slot.min.x - CHECK_GAP);
+                } else if item.shortcut.is_some() {
+                    assert_eq!(geometry.trailing_right, row.max.x - TRAILING_INSET);
+                }
+                starts.push(geometry.label_x);
+            }
+            assert!(starts.iter().all(|x| *x == starts[0]));
+        })
+        .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn painted_labels_share_a_start_and_values_end_at_the_item_inset() {
+        let items = [
+            MenuItem {
+                symbol: Some(Symbol::Bedtime),
+                label: "Sleep timer",
+                shortcut: Some("12 min left"),
+                ..MenuItem::new("")
+            },
+            MenuItem {
+                symbol: Some(Symbol::Album),
+                label: "Go to album",
+                shortcut: Some("Paper Lanterns"),
+                ..MenuItem::new("")
+            },
+            MenuItem::new("Play next"),
+            MenuItem {
+                symbol: Some(Symbol::MusicNote),
+                label: "Disabled row",
+                enabled: false,
+                ..MenuItem::new("")
+            },
+            MenuItem {
+                symbol: Some(Symbol::Check),
+                label: "Smart shuffle",
+                checked: Some(true),
+                ..MenuItem::new("")
+            },
+        ];
+        let (shapes, surface) = draw_menu(&items);
+        let shapes: Vec<_> = shapes.iter().map(|clipped| clipped.shape.clone()).collect();
+        let label_x = surface.min.x + MENU_PADDING + ITEM_INSET + ICON_SIZE + ICON_GAP;
+        for label in [
+            "Sleep timer",
+            "Go to album",
+            "Play next",
+            "Disabled row",
+            "Smart shuffle",
+        ] {
+            let found = text_shapes(&shapes, label);
+            assert_eq!(found.len(), 1, "one painted label for {label}");
+            assert!(
+                (found[0].pos.x - label_x).abs() < 0.01,
+                "{label} starts at {} not {label_x}",
+                found[0].pos.x
+            );
+        }
+        let row_end = surface.max.x - MENU_PADDING - TRAILING_INSET;
+        for value in ["12 min left", "Paper Lanterns"] {
+            let found = text_shapes(&shapes, value);
+            assert!(!found.is_empty(), "a painted value for {value}");
+            assert!(
+                found
+                    .iter()
+                    .all(|shape| (shape.pos.x + shape.galley.rect.width() - row_end).abs() < 0.5),
+                "{value} ends at the item's end padding"
+            );
+        }
+    }
+
+    #[test]
+    fn long_labels_elide_before_the_value_and_checked_rows_keep_their_check() {
+        let long = "Remove from this playlist without touching the value";
+        let items = [
+            MenuItem {
+                symbol: Some(Symbol::DoNotDisturbOn),
+                label: long,
+                shortcut: Some("12 min left"),
+                ..MenuItem::new("")
+            },
+            MenuItem {
+                symbol: Some(Symbol::Check),
+                label: "Smart shuffle",
+                checked: Some(true),
+                ..MenuItem::new("")
+            },
+        ];
+        let (shapes, surface) = draw_menu(&items);
+        let shapes: Vec<_> = shapes.iter().map(|clipped| clipped.shape.clone()).collect();
+        let label = text_shapes(&shapes, long)
+            .into_iter()
+            .next()
+            .expect("the long label is painted");
+        assert!(label.galley.elided, "a long label is cut with an ellipsis");
+        let label_mid = label.pos.y + label.galley.rect.height() * 0.5;
+        let value = text_shapes(&shapes, "12 min left")
+            .into_iter()
+            .find(|value| (value.pos.y + value.galley.rect.height() * 0.5 - label_mid).abs() < 1.0)
+            .expect("the value on the same row");
+        assert!(
+            label.pos.x + label.galley.rect.width() + LABEL_TRAILING_GAP <= value.pos.x + 0.01,
+            "the cut label does not reach the value"
+        );
+        let check_text =
+            crate::foundation::icon::symbol_job(Symbol::Check, CHECK_SIZE, true, Color32::WHITE)
+                .text;
+        let check = text_shapes(&shapes, &check_text)
+            .into_iter()
+            .find(|shape| {
+                shape.pos.x > surface.max.x - CHECK_SIZE - MENU_PADDING - TRAILING_INSET - 1.0
+            })
+            .expect("a checked row draws the check at its end");
+        assert!(
+            check.pos.x + check.galley.rect.width()
+                <= surface.max.x - MENU_PADDING - TRAILING_INSET + 0.01
+        );
     }
 }

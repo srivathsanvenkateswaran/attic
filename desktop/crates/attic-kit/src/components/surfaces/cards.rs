@@ -2,7 +2,10 @@
 //! `SheetDivider`, `SheetRow`, `InfoCard`, `KeyValue`, `LyricLine`, `EmptyState`) and
 //! `ExpressiveSheets.kt` (`SheetSubtitle`).
 
-use egui::{Align, CornerRadius, Rect, Response, Sense, Ui, Vec2};
+use std::sync::Arc;
+
+use egui::epaint::text::Galley;
+use egui::{Align, Color32, CornerRadius, Painter, Rect, Response, Sense, Ui, Vec2, pos2};
 
 use crate::foundation::elevation::Elevation;
 use crate::foundation::focus::focus_ring_if_focused;
@@ -14,6 +17,13 @@ use crate::shapes::{CLOVER, CornerRadii, EXTRA_LARGE, paint_filled};
 use crate::symbols::Symbol;
 
 use super::dynamic_surface;
+
+/// Paint a galley with its left edge at `x`, centred vertically on `center_y`.
+/// `ui.put` centres its child inside the rect it is given, so labels use the painter instead.
+fn paint_text_left(painter: &Painter, galley: Arc<Galley>, x: f32, center_y: f32) {
+    let y = center_y - galley.rect.height() * 0.5 - galley.rect.min.y;
+    painter.galley(pos2(x, y), galley, Color32::WHITE);
+}
 
 /// Options for [`sheet_row`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -101,35 +111,39 @@ pub fn sheet_header(
         egui::pos2(art_rect.max.x + 16.0, start.y),
         Vec2::new(text_width, height - 12.0),
     );
-    ui.put(
-        Rect::from_min_size(
-            egui::pos2(text_rect.min.x, text_rect.min.y),
-            Vec2::new(text_width, title_h),
-        ),
-        egui::Label::new(text_job(
+    let title_rect = Rect::from_min_size(
+        pos2(text_rect.min.x, text_rect.min.y),
+        Vec2::new(text_width, title_h),
+    );
+    paint_text_left(
+        ui.painter(),
+        ui.painter().layout_job(text_job(
             TextStyle::SheetHeaderTitle,
             title,
             colors.on_surface,
             text_width,
             1,
             Align::LEFT,
-        ))
-        .selectable(false),
+        )),
+        title_rect.min.x,
+        title_rect.center().y,
     );
-    ui.put(
-        Rect::from_min_size(
-            egui::pos2(text_rect.min.x, text_rect.min.y + title_h),
-            Vec2::new(text_width, sub_h),
-        ),
-        egui::Label::new(text_job(
+    let sub_rect = Rect::from_min_size(
+        pos2(text_rect.min.x, text_rect.min.y + title_h),
+        Vec2::new(text_width, sub_h),
+    );
+    paint_text_left(
+        ui.painter(),
+        ui.painter().layout_job(text_job(
             TextStyle::BodyMedium,
             subtitle,
             colors.on_surface_variant,
             text_width,
             1,
             Align::LEFT,
-        ))
-        .selectable(false),
+        )),
+        sub_rect.min.x,
+        sub_rect.center().y,
     );
     response
 }
@@ -226,25 +240,22 @@ pub fn sheet_row(ui: &mut Ui, symbol: Symbol, label: &str, opts: SheetRowOpts) -
     );
     let text_x = rect.min.x + 24.0 + 24.0 + 16.0;
     let text_width = (rect.max.x - 24.0 - text_x).max(0.0);
-    ui.put(
-        Rect::from_min_size(
-            egui::pos2(text_x, rect.center().y - 11.0),
-            Vec2::new(text_width, 22.0),
-        ),
-        egui::Label::new(text_job(
-            if opts.selected {
-                TextStyle::PlayLabel
-            } else {
-                TextStyle::BodyLarge
-            },
-            label,
-            label_color,
-            text_width,
-            1,
-            Align::LEFT,
-        ))
-        .selectable(false),
-    );
+    let galley = ui.painter().layout_job(text_job(
+        if opts.selected {
+            TextStyle::PlayLabel
+        } else {
+            TextStyle::BodyLarge
+        },
+        label,
+        label_color,
+        text_width,
+        1,
+        Align::LEFT,
+    ));
+    paint_text_left(ui.painter(), galley.clone(), text_x, rect.center().y);
+    if galley.elided {
+        crate::foundation::tooltip::tooltip(&response, label, None);
+    }
     response
 }
 
@@ -485,5 +496,77 @@ mod tests {
             assert!(ui.cursor().min.y - before >= 17.0);
             assert_eq!(scheme(ui).outline_variant.a(), 255);
         });
+    }
+
+    fn text_shapes(shapes: &[egui::epaint::Shape], text: &str) -> Vec<egui::epaint::TextShape> {
+        let mut found = Vec::new();
+        for shape in shapes {
+            match shape {
+                egui::epaint::Shape::Vec(nested) => found.extend(text_shapes(nested, text)),
+                egui::epaint::Shape::Text(shape) if shape.galley.job.text == text => {
+                    found.push(shape.clone());
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+
+    fn drawn_shapes(mut add: impl FnMut(&mut Ui)) -> Vec<egui::epaint::Shape> {
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        crate::set_app_scheme(&ctx, &crate::Scheme::app(false));
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| add(ui));
+        let shapes = output
+            .shapes
+            .iter()
+            .map(|clipped| clipped.shape.clone())
+            .collect();
+        output.drop_without_applying_deltas();
+        shapes
+    }
+
+    #[test]
+    fn sheet_row_label_starts_after_the_glyph() {
+        let label = "Add to playlist";
+        let shapes = drawn_shapes(|ui| {
+            ui.set_width(400.0);
+            sheet_row(ui, Symbol::Check, label, SheetRowOpts::default());
+        });
+        let painted = text_shapes(&shapes, label);
+        assert_eq!(painted.len(), 1);
+        assert!(
+            (painted[0].pos.x - (24.0 + 24.0 + 16.0)).abs() < 0.01,
+            "the label starts after the icon column, at {}",
+            painted[0].pos.x
+        );
+    }
+
+    #[test]
+    fn a_long_sheet_row_label_is_cut_before_the_end_padding() {
+        let label = "Remove this song from the playlist and stop playing it";
+        let shapes = drawn_shapes(|ui| {
+            ui.set_width(280.0);
+            sheet_row(ui, Symbol::Check, label, SheetRowOpts::default());
+        });
+        let painted = text_shapes(&shapes, label);
+        assert_eq!(painted.len(), 1);
+        assert!(painted[0].galley.elided);
+        assert!(painted[0].pos.x + painted[0].galley.rect.width() <= 280.0 - 24.0 + 0.01);
+    }
+
+    #[test]
+    fn sheet_header_title_starts_after_the_art() {
+        let shapes = drawn_shapes(|ui| {
+            ui.set_width(400.0);
+            sheet_header(ui, "Paper Lanterns", "Mira Okafor", |_, _| {});
+        });
+        let title = text_shapes(&shapes, "Paper Lanterns");
+        assert_eq!(title.len(), 1);
+        assert!(
+            (title[0].pos.x - (24.0 + 56.0 + 16.0)).abs() < 0.01,
+            "the title starts after the art, at {}",
+            title[0].pos.x
+        );
     }
 }
