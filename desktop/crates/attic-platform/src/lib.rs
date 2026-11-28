@@ -4,6 +4,8 @@
 //! uses SMTC and MPRIS there).
 
 pub mod dialogs;
+#[cfg(target_os = "linux")]
+pub mod linux_tray;
 pub mod media_controls;
 pub mod menus;
 pub mod open_files;

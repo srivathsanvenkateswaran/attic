@@ -27,7 +27,19 @@ use super::actions::AppAction;
 static CONTEXTS: Mutex<Vec<egui::Context>> = Mutex::new(Vec::new());
 static MENU_EVENTS: Mutex<Vec<MenuEvent>> = Mutex::new(Vec::new());
 static TRAY_EVENTS: Mutex<Vec<TrayIconEvent>> = Mutex::new(Vec::new());
+/// The physical rect of the last status-item click, used to place the mini player underneath it.
+static TRAY_RECT: Mutex<Option<[f64; 4]>> = Mutex::new(None);
 static INSTALLED: Once = Once::new();
+
+/// The status item's rect converted to logical points. `None` until it has been clicked once.
+pub fn tray_rect(pixels_per_point: f32) -> Option<egui::Rect> {
+    let [x, y, width, height] = (*TRAY_RECT.lock())?;
+    let point = |value: f64| value as f32 / pixels_per_point.max(0.01);
+    Some(egui::Rect::from_min_size(
+        egui::pos2(point(x), point(y)),
+        egui::vec2(point(width), point(height)),
+    ))
+}
 
 fn wake_all() {
     for ctx in CONTEXTS.lock().iter() {
@@ -96,6 +108,14 @@ pub fn pump_events(app: &mut AtticApp) {
 
     let events: Vec<TrayIconEvent> = TRAY_EVENTS.lock().drain(..).collect();
     for event in events {
+        if let TrayIconEvent::Click { rect, .. } = &event {
+            *TRAY_RECT.lock() = Some([
+                rect.position.x,
+                rect.position.y,
+                rect.size.width as f64,
+                rect.size.height as f64,
+            ]);
+        }
         if let Some(tray) = &app.tray {
             tray.handle_icon_event(&event);
         }

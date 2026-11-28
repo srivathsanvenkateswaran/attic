@@ -6,6 +6,7 @@
 mod actions;
 mod debug_launch;
 mod keys;
+mod mini_player_viewport;
 pub mod open_files;
 mod platform;
 mod repaint;
@@ -28,6 +29,7 @@ use parking_lot::Mutex;
 
 use self::screenshot::Screenshot;
 
+use crate::covers::CoverTextures;
 use crate::route::Router;
 use crate::services::Services;
 use crate::services::ServicesError;
@@ -66,6 +68,8 @@ pub struct WindowState {
 /// The app itself. Every field is private to the crate so screens get a narrow seam.
 pub struct AtticApp {
     pub services: Services,
+    /// Art and cover colours for screens and the mini player.
+    pub covers: CoverTextures,
     pub router: Router,
     pub ctx: egui::Context,
     pub actions: Vec<AppAction>,
@@ -186,8 +190,10 @@ impl AtticApp {
         let analysis_rx = services.analysis.subscribe();
         let lyrics_rx = services.lyrics.subscribe();
         let user_rx = services.user_data.subscribe_snapshots();
+        let covers = CoverTextures::new(ctx.clone(), services.library.clone());
         Self {
             services,
+            covers,
             router: Router::default(),
             actions: Vec::new(),
             menu,
@@ -263,6 +269,7 @@ fn apply_scheme(ctx: &egui::Context, dark: bool) {
 impl eframe::App for AtticApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.apply_current_theme();
+        self.covers.pump();
         if let Some(media) = &mut self.media {
             self.services.player.pump_media_controls(media);
         }
@@ -293,6 +300,7 @@ impl eframe::App for AtticApp {
 
         let songs = self.services.library.library().tracks.len();
         crate::shell::show(ui, &mut self.router, &mut self.actions, songs);
+        mini_player_viewport::show(self);
         wiring::drain_actions(self);
         screenshot::tick(self);
     }
