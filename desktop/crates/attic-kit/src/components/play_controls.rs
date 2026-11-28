@@ -1894,7 +1894,8 @@ pub fn player_bar(
         pos2(rect.max.x - 16.0 - 120.0, 0.0),
         pos2(rect.max.x - 16.0 - 168.0, 0.0),
     ];
-    let volume_rect = Rect::from_center_size(pos2(slots[3].x, rect.center().y), Vec2::splat(48.0));
+    // The slots run from the end edge: volume, heart, queue, lyrics (DESIGN.md › Player bar).
+    let volume_rect = Rect::from_center_size(pos2(slots[0].x, rect.center().y), Vec2::splat(48.0));
     let volume_labels = VolumeLabels {
         volume: labels.volume,
         muted: labels.volume_muted,

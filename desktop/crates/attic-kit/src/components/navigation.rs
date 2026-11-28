@@ -235,13 +235,24 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 
 /// Paint one line of a kit `LayoutJob`, centred vertically in `rect`, and return its inked rect.
 fn paint_line(ui: &Ui, rect: Rect, job: LayoutJob) -> Rect {
+    let align = job.halign;
     let galley = ui.painter().layout_job(job);
     let size = galley.rect.size();
-    let left = rect.min.x;
+    let inked_x = galley.rect.min.x;
+    let anchor = match align {
+        Align::LEFT => rect.min.x,
+        Align::Center => rect.center().x,
+        Align::RIGHT => rect.max.x,
+    };
     let top = rect.center().y - size.y * 0.5;
-    ui.painter()
-        .galley(pos2(left, top - galley.rect.min.y), galley, Color32::WHITE);
-    Rect::from_min_size(pos2(left, top), size)
+    // A centred LayoutJob places its glyphs around x 0, so galley.rect.min.x is negative.
+    // Anchor to the slot the same way y is, or a rail label loses its first letters.
+    ui.painter().galley(
+        pos2(anchor, top - galley.rect.min.y),
+        galley,
+        Color32::WHITE,
+    );
+    Rect::from_min_size(pos2(anchor + inked_x, top), size)
 }
 
 /// Where the mark, the rail items and the foot slot sit in a rail `height` tall.

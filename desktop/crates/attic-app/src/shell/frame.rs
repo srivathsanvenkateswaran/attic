@@ -417,9 +417,10 @@ fn draw_analysis_popover(
             attic_kit::paint_elevation(ui.painter(), rect, corners, attic_kit::Elevation::Level2);
             ui.painter()
                 .rect_filled(rect, corners, colors.surface_container);
-            ui.add_space(16.0);
-            ui.allocate_ui(vec2(288.0, height - 32.0), |ui| {
-                ui.set_clip_rect(rect.shrink(16.0));
+            let content =
+                Rect::from_min_size(rect.min + vec2(16.0, 16.0), vec2(288.0, height - 32.0));
+            ui.scope_builder(UiBuilder::new().max_rect(content), |ui| {
+                ui.set_clip_rect(rect.shrink(8.0));
                 attic_kit::text_aligned(
                     ui,
                     TextStyle::TitleMediumEmphasized,
@@ -594,7 +595,7 @@ fn keyboard(
     ctx.input(|input| {
         let m = input.modifiers;
         let down = |key| input.key_pressed(key);
-        if m.command_only() && !focused {
+        if m.command_only() {
             if down(egui::Key::ArrowRight) {
                 intents.push(ShellIntent::Next);
             }
@@ -638,4 +639,408 @@ fn keyboard(
             intents.push(ShellIntent::PlayPause);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use attic_core::models::Library;
+    use attic_core::{RawTrack, library_builder};
+    use egui_kittest::Harness;
+
+    use crate::model::shell::{Destination, Overlays, ShellInputs, build_shell};
+    use crate::screens::{NoCovers, shots::shoot};
+    use crate::services::analysis::{AnalysisSnapshot, AnalysisState};
+    use crate::services::library::ScanStatus;
+    use crate::services::player::PlayerState;
+    use crate::services::user_data::UserDataSnapshot;
+
+    use super::*;
+
+    struct Rig {
+        model: ShellModel,
+        intents: Vec<ShellIntent>,
+        page_rect: Option<Rect>,
+        slots: SlotFlags,
+    }
+
+    #[derive(Clone, Copy, Default)]
+    struct SlotFlags {
+        overlay_scrim: bool,
+        overlay_open: bool,
+        dialog_open: bool,
+        snackbar: bool,
+        overlay_content: bool,
+        analysis_popover: bool,
+    }
+
+    fn raw(id: i64) -> RawTrack {
+        RawTrack {
+            media_id: id,
+            display_name: format!("0{id} Song.mp3"),
+            relative_path: "Music/Mira Okafor/Paper Lanterns/".to_owned(),
+            title: Some(format!("Song {id}")),
+            artist: Some("Mira Okafor".to_owned()),
+            album: Some("Paper Lanterns".to_owned()),
+            cd_track_number: Some(id.to_string()),
+            duration_ms: 180_000,
+            year: Some(2025),
+            date_added_sec: 1_700_000_000,
+            volume: RawTrack::PRIMARY_VOLUME.to_owned(),
+            album_artist: None,
+            composer: None,
+            genre: None,
+            path: std::path::PathBuf::from(format!("/music/0{id} Song.mp3")),
+            modified_sec: 1_700_000_000,
+            size_bytes: 1_000,
+        }
+    }
+
+    fn library() -> Library {
+        library_builder::build(&(1..=3).map(raw).collect::<Vec<_>>(), Some("Music"))
+    }
+
+    fn model() -> ShellModel {
+        let library = library();
+        let key = library.tracks[0].key.clone();
+        let player = PlayerState {
+            keys: vec![key.clone()],
+            current_key: Some(key),
+            current_index: Some(0),
+            playing: true,
+            position_ms: 65_400,
+            duration_ms: 180_000,
+            ..PlayerState::default()
+        };
+        let analysis = AnalysisSnapshot {
+            state: AnalysisState::Running,
+            done: 412,
+            total: 1_280,
+            current: None,
+            pause_reason: None,
+        };
+        let scan = ScanStatus {
+            running: true,
+            ..ScanStatus::default()
+        };
+        build_shell(&ShellInputs {
+            destination: Destination::Library,
+            player: &player,
+            library: &library,
+            user_data: &UserDataSnapshot::default(),
+            analysis: &analysis,
+            scan: Some(&scan),
+            overlays: Overlays::default(),
+            volume: 0.64,
+            muted: false,
+        })
+    }
+
+    fn new_harness(model: ShellModel, flags: SlotFlags, size: (f32, f32)) -> Harness<'static, Rig> {
+        let draw_model = model.clone();
+        Harness::builder()
+            .with_size(vec2(size.0, size.1))
+            .with_accessibility_check(false)
+            .with_context_setup(attic_kit::theme::install)
+            .build_ui_state(
+                move |ui, rig: &mut Rig| {
+                    let slots = ShellSlots {
+                        page: Box::new(|ui: &mut Ui| {
+                            rig.page_rect = Some(ui.max_rect());
+                            attic_kit::text(ui, attic_kit::TextStyle::BodyMedium, "Page");
+                        }),
+                        overlay: Box::new(|ui: &mut Ui| {
+                            if rig.slots.overlay_content {
+                                let fill = attic_kit::scheme(ui).surface;
+                                ui.painter()
+                                    .rect_filled(ui.ctx().viewport_rect(), 0.0, fill);
+                                ui.add_space(attic_kit::space::TITLE_STRIP + 24.0);
+                                attic_kit::text(ui, attic_kit::TextStyle::TitleLarge, "Overlay");
+                            }
+                        }),
+                        dialog: Box::new(|ui: &mut Ui| {
+                            attic_kit::text(ui, attic_kit::TextStyle::BodyMedium, "Dialog");
+                        }),
+                        menu: Box::new(|_: &mut Ui| {}),
+                        snackbar: rig.slots.snackbar.then_some(ShellSnackbar {
+                            text: "Saved",
+                            action: Some("Undo"),
+                        }),
+                        overlay_scrim: rig.slots.overlay_scrim,
+                        overlay_open: rig.slots.overlay_open,
+                        dialog_open: rig.slots.dialog_open,
+                    };
+                    let got = show(ui, &draw_model, &NoCovers, slots);
+                    rig.intents.extend(got);
+                },
+                Rig {
+                    model,
+                    intents: Vec::new(),
+                    page_rect: None,
+                    slots: flags,
+                },
+            )
+    }
+
+    fn settle(h: &mut Harness<'_, Rig>) {
+        h.run_steps(20);
+    }
+
+    fn click_at(h: &Harness<'_, Rig>, at: Pos2) {
+        h.hover_at(at);
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+    }
+
+    #[test]
+    fn a_model_with_every_slot_draws_without_panicking() {
+        let mut model = model();
+        let mut harness = new_harness(
+            model.clone(),
+            SlotFlags {
+                overlay_scrim: true,
+                overlay_open: true,
+                dialog_open: true,
+                snackbar: true,
+                overlay_content: true,
+                analysis_popover: true,
+            },
+            (1280.0, 800.0),
+        );
+        settle(&mut harness);
+        model.analysis = crate::model::shell::AnalysisIndicator::Hidden;
+        model.player_bar.visible = false;
+        let mut harness = new_harness(model, SlotFlags::default(), (960.0, 640.0));
+        settle(&mut harness);
+        assert!(harness.state().page_rect.is_some());
+    }
+
+    #[test]
+    fn rail_and_player_bar_clicks_become_intents() {
+        let mut harness = new_harness(model(), SlotFlags::default(), (1280.0, 800.0));
+        settle(&mut harness);
+        click_at(&harness, pos2(48.0, 130.0));
+        settle(&mut harness);
+        assert!(
+            harness
+                .state()
+                .intents
+                .contains(&ShellIntent::SelectTab { index: 0 })
+        );
+
+        let mut harness = new_harness(model(), SlotFlags::default(), (1280.0, 800.0));
+        settle(&mut harness);
+        click_at(&harness, pos2(688.0, 752.0));
+        settle(&mut harness);
+        assert!(harness.state().intents.contains(&ShellIntent::PlayPause));
+
+        let mut harness = new_harness(model(), SlotFlags::default(), (1280.0, 800.0));
+        settle(&mut harness);
+        click_at(&harness, pos2(744.0, 752.0));
+        settle(&mut harness);
+        assert!(harness.state().intents.contains(&ShellIntent::Next));
+    }
+
+    #[test]
+    fn volume_button_opens_the_popover_and_the_shortcut_changes_the_level() {
+        let mut harness = new_harness(model(), SlotFlags::default(), (1280.0, 800.0));
+        settle(&mut harness);
+        click_at(&harness, pos2(1240.0, 760.0));
+        settle(&mut harness);
+        assert!(harness.state().intents.is_empty());
+        assert!(attic_kit::is_popover_open(
+            &harness.ctx,
+            root_id().with("player_bar").with("volume_popover")
+        ));
+        let command = egui::Modifiers {
+            command: true,
+            ..egui::Modifiers::NONE
+        };
+        harness.event_modifiers(
+            egui::Event::Key {
+                key: egui::Key::ArrowUp,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+            command,
+        );
+        settle(&mut harness);
+        assert!(
+            harness
+                .state()
+                .intents
+                .iter()
+                .any(|intent| matches!(intent, ShellIntent::Volume(v) if *v > 0.68 && *v < 0.70))
+        );
+    }
+
+    #[test]
+    fn an_overlay_scrim_click_closes_the_overlay() {
+        let mut harness = new_harness(
+            model(),
+            SlotFlags {
+                overlay_scrim: true,
+                overlay_open: true,
+                overlay_content: true,
+                ..SlotFlags::default()
+            },
+            (1280.0, 800.0),
+        );
+        settle(&mut harness);
+        click_at(&harness, pos2(640.0, 660.0));
+        settle(&mut harness);
+        assert!(harness.state().intents.contains(&ShellIntent::CloseOverlay));
+    }
+
+    #[test]
+    fn the_content_rect_ends_above_the_player_bar() {
+        let mut harness = new_harness(model(), SlotFlags::default(), (1280.0, 800.0));
+        settle(&mut harness);
+        assert_eq!(harness.state().page_rect.unwrap().max.y, 720.0);
+
+        let mut no_bar = model();
+        no_bar.player_bar.visible = false;
+        let mut harness = new_harness(no_bar, SlotFlags::default(), (1280.0, 800.0));
+        settle(&mut harness);
+        assert_eq!(harness.state().page_rect.unwrap().max.y, 800.0);
+    }
+
+    #[test]
+    fn the_analysis_indicator_opens_its_popover_and_pauses() {
+        let mut harness = new_harness(model(), SlotFlags::default(), (1280.0, 800.0));
+        settle(&mut harness);
+        click_at(&harness, pos2(48.0, 764.0));
+        settle(&mut harness);
+        assert!(attic_kit::is_popover_open(
+            &harness.ctx,
+            root_id().with("analysis_popover")
+        ));
+        click_at(&harness, pos2(60.0, 700.0));
+        settle(&mut harness);
+        assert!(
+            harness
+                .state()
+                .intents
+                .contains(&ShellIntent::AnalysisPause)
+        );
+    }
+
+    #[test]
+    fn escape_and_shortcuts_push_intents_in_priority_order() {
+        let mut harness = new_harness(
+            model(),
+            SlotFlags {
+                dialog_open: true,
+                ..SlotFlags::default()
+            },
+            (1280.0, 800.0),
+        );
+        settle(&mut harness);
+        harness.event(egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        settle(&mut harness);
+        assert!(
+            harness
+                .state()
+                .intents
+                .contains(&ShellIntent::DismissDialog)
+        );
+
+        let mut harness = new_harness(model(), SlotFlags::default(), (1280.0, 800.0));
+        settle(&mut harness);
+        let command = egui::Modifiers {
+            command: true,
+            ..egui::Modifiers::NONE
+        };
+        harness.event_modifiers(
+            egui::Event::Key {
+                key: egui::Key::ArrowRight,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+            command,
+        );
+        settle(&mut harness);
+        assert!(harness.state().intents.contains(&ShellIntent::Next));
+    }
+
+    fn shoot_frame(name: &str, width: f32, height: f32, dark: bool, flags: SlotFlags) {
+        let model = model();
+        let result = shoot(name, width, height, dark, |ui| {
+            if flags.analysis_popover {
+                attic_kit::open_popover(
+                    ui.ctx(),
+                    root_id().with("analysis_popover"),
+                    Rect::from_min_size(pos2(28.0, height - 56.0), Vec2::splat(40.0)),
+                );
+            }
+            let slots = ShellSlots {
+                page: Box::new(|ui| {
+                    attic_kit::text(ui, attic_kit::TextStyle::TitleLarge, "Home");
+                    attic_kit::secondary_text(
+                        ui,
+                        attic_kit::TextStyle::BodyMedium,
+                        "A page on the shell",
+                    );
+                }),
+                overlay: Box::new(|ui| {
+                    let fill = attic_kit::scheme(ui).surface;
+                    ui.painter()
+                        .rect_filled(ui.ctx().viewport_rect(), 0.0, fill);
+                    ui.add_space(attic_kit::space::TITLE_STRIP + 24.0);
+                    attic_kit::text(ui, attic_kit::TextStyle::TitleLarge, "Overlay");
+                }),
+                overlay_open: flags.overlay_open,
+                ..ShellSlots::empty()
+            };
+            show(ui, &model, &NoCovers, slots);
+        });
+        match result {
+            Ok(path) => eprintln!("frame shot: {}", path.display()),
+            Err(message) => eprintln!("no GPU for frame screenshots here: {message}"),
+        }
+    }
+
+    #[test]
+    fn screenshots() {
+        shoot_frame("frame-1280", 1280.0, 800.0, false, SlotFlags::default());
+        shoot_frame("frame-1280", 1280.0, 800.0, true, SlotFlags::default());
+        shoot_frame("frame-960", 960.0, 640.0, false, SlotFlags::default());
+        shoot_frame("frame-1600", 1600.0, 1000.0, false, SlotFlags::default());
+        shoot_frame(
+            "frame-analysis",
+            1280.0,
+            800.0,
+            false,
+            SlotFlags {
+                analysis_popover: true,
+                ..SlotFlags::default()
+            },
+        );
+        shoot_frame(
+            "frame-overlay",
+            1280.0,
+            800.0,
+            false,
+            SlotFlags {
+                overlay_open: true,
+                overlay_content: true,
+                ..SlotFlags::default()
+            },
+        );
+    }
 }
