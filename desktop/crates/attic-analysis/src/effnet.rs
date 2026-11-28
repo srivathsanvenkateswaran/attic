@@ -19,8 +19,13 @@ pub const STYLE_COUNT: usize = 400;
 const INPUT: &str = "melspectrogram";
 const EMBEDDINGS: &str = "embeddings";
 const ACTIVATIONS: &str = "activations";
-/// Android uses two threads for the model through XNNPACK.
-const MODEL_THREADS: usize = 2;
+/// Android uses two threads for the model through XNNPACK. On Windows,
+/// THREAD_MODE_BACKGROUND_BEGIN only lowers the calling thread; keeping one intra-op thread stops
+/// the others spinning at normal priority. Kept as a function so the choice can be tested on any
+/// host.
+const fn intra_op_threads(windows: bool) -> usize {
+    if windows { 1 } else { 2 }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum EffnetError {
@@ -96,8 +101,13 @@ pub struct Output {
 impl EffnetModel {
     pub fn new(model_bytes: &[u8]) -> Result<Self, EffnetError> {
         let environment = crate::runtime::ensure()?;
+        // Spinning before a blocking wait keeps a core busy. Turn it off on every host: it costs
+        // nothing measurable on macOS and avoids normal-priority intra-op threads spinning on
+        // Windows, where only this calling thread gets background priority.
         let session = Session::builder(environment)?
-            .with_intra_threads(MODEL_THREADS)
+            .with_intra_threads(intra_op_threads(cfg!(target_os = "windows")))
+            .map_err(|error| EffnetError::Ort(error.into()))?
+            .with_intra_op_spinning(false)
             .map_err(|error| EffnetError::Ort(error.into()))?
             .commit_from_memory(model_bytes)?;
         Ok(Self { session })
@@ -307,6 +317,15 @@ mod tests {
             with <= without * 1.15 + 20.0,
             "Styles took {with:.1} ms against {without:.1} ms"
         );
+    }
+
+    #[test]
+    fn intra_op_threads_follow_the_host() {
+        // XNNPACK uses two threads on Android. On Windows the background mode only lowers the
+        // calling thread, so the model keeps one intra-op thread to stop the others spinning at
+        // normal priority.
+        assert_eq!(intra_op_threads(false), 2);
+        assert_eq!(intra_op_threads(true), 1);
     }
 
     #[test]
