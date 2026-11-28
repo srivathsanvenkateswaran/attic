@@ -296,6 +296,17 @@ fn overlays_open_and_escape_closes_the_topmost_one() {
 }
 
 #[test]
+fn settings_shows_when_the_library_was_last_scanned() {
+    let app = test_app();
+    let summary = super::draw::test_rescan_summary(&app);
+    assert!(summary.starts_with("Last scanned "), "{summary}");
+    assert!(
+        app.services.library.scan_status().last_scan_at.is_some(),
+        "the scan service publishes its finish time"
+    );
+}
+
+#[test]
 fn debug_play_shows_the_song_in_now_playing_and_queues_the_rest() {
     let mut app = test_app();
     let title = app.services.library.library().tracks[0].title.clone();

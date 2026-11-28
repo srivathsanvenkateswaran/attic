@@ -829,6 +829,7 @@ mod tests {
             fraction: Some(0.7),
             running: true,
             done: false,
+            last_scan_at: None,
         };
         let progress = build_scan_progress(&status);
         assert_eq!(progress.title, strings::ONBOARDING_SCANNING);

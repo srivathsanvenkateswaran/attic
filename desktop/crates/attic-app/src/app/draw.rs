@@ -348,7 +348,7 @@ fn build_settings(snaps: &Snapshots, _views: &UiState) -> SettingsState {
         equaliser: &eq_row,
         interests: &snaps.interests,
         backup: &BackupStatus::Idle,
-        last_scan_at: None,
+        last_scan_at: snaps.scan.last_scan_at,
         home: snaps.home.as_deref(),
     })
 }
