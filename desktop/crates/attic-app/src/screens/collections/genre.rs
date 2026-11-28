@@ -1,0 +1,212 @@
+//! The Genre page.
+
+use egui::{Pos2, Ui};
+
+use crate::{
+    model::collections::{CollectionSong, CollectionState, GenreModel},
+    route::Route,
+    screens::Covers,
+};
+
+use super::{Control, Frame, header};
+
+/// What the Genre page reports to the shell.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GenreIntent {
+    /// Leave the screen.
+    Back,
+    /// Play or pause this genre.
+    Play,
+    /// Play this genre shuffled from its first song.
+    Shuffle,
+    /// Add every song of the genre to a playlist.
+    AddToPlaylist,
+    /// Start radio from this genre.
+    Radio,
+    /// Play from `index` in the genre's library order.
+    PlayRow {
+        keys: Vec<String>,
+        index: usize,
+        context: String,
+    },
+    /// Open a song's menu at `anchor`.
+    RowMenu { key: String, anchor: Pos2 },
+    /// Open one of the genre's albums.
+    OpenAlbum(Route),
+}
+
+fn control(control: Control) -> Option<GenreIntent> {
+    match control {
+        Control::Play => Some(GenreIntent::Play),
+        Control::Shuffle => Some(GenreIntent::Shuffle),
+        Control::Add => Some(GenreIntent::AddToPlaylist),
+        Control::Radio => Some(GenreIntent::Radio),
+    }
+}
+
+/// Draw the Genre page. `back` is false beside the Library's list.
+pub fn genre(ui: &mut Ui, model: &GenreModel, covers: &dyn Covers, back: bool) -> Vec<GenreIntent> {
+    let mut out = Vec::new();
+    if let CollectionState::Gone(state) = &model.state {
+        return super::gone(ui, state, back)
+            .into_iter()
+            .map(|_| GenreIntent::Back)
+            .collect();
+    }
+    if matches!(model.state, CollectionState::Loading) {
+        if back {
+            let mut bar_ui =
+                ui.new_child(egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap()));
+            if header::bar(&mut bar_ui, true, |_| {}).back {
+                out.push(GenreIntent::Back);
+            }
+        }
+        attic_kit::loading_state(ui, ui.make_persistent_id("collections::genre::loading"));
+        return out;
+    }
+    let frame = Frame::new(ui.available_width(), back);
+    let radio = model.radio.as_ref();
+    let geo = header::geometry(
+        ui,
+        &frame,
+        &model.header,
+        &model.controls,
+        radio.is_some(),
+        false,
+    );
+    if frame.two_panes {
+        let (response, bar_out, pressed_back) = header::start(
+            ui,
+            &frame,
+            &geo,
+            &model.header,
+            &model.controls,
+            covers,
+            radio,
+            None,
+            back,
+            |ui| {
+                if attic_kit::icon_button(
+                    ui,
+                    attic_kit::Symbol::PlaylistAdd,
+                    &model.add_to_playlist_cd,
+                    attic_kit::IconButtonOpts::default(),
+                )
+                .clicked()
+                {
+                    vec![GenreIntent::AddToPlaylist]
+                } else {
+                    Vec::new()
+                }
+            },
+        );
+        if pressed_back {
+            out.push(GenreIntent::Back);
+        }
+        out.extend(bar_out);
+        header::controls_intents(&mut out, &response, control);
+    } else {
+        let response = header::row_card(
+            ui,
+            &frame,
+            &model.header,
+            &model.controls,
+            covers,
+            radio,
+            None,
+        );
+        header::controls_intents(&mut out, &response, control);
+        ui.add_space(4.0);
+    }
+
+    out.extend(super::list_scroll(
+        ui,
+        &frame,
+        ui.make_persistent_id("collections::genre"),
+        |ui| {
+            let mut out = Vec::new();
+            if !model.albums.is_empty() {
+                attic_kit::section_header(ui, model.albums_header, None, None::<fn(&mut Ui)>);
+                attic_kit::tile_grid(ui, &model.albums, frame.tile_columns, |ui, album| {
+                    let texture = album
+                        .cover
+                        .as_ref()
+                        .and_then(|key| covers.texture(key, ui.available_width()));
+                    if attic_kit::tile(
+                        ui,
+                        &album.title,
+                        Some(&album.subtitle),
+                        attic_kit::TileOpts::default(),
+                        |ui, width| {
+                            attic_kit::cover(
+                                ui,
+                                texture,
+                                Some(width),
+                                attic_kit::CoverShape::BySize,
+                            );
+                        },
+                    )
+                    .clicked()
+                    {
+                        out.push(GenreIntent::OpenAlbum(album.destination.clone()));
+                    }
+                });
+                attic_kit::section_header(ui, model.songs_header, None, None::<fn(&mut Ui)>);
+            }
+            out.extend(rows(
+                ui,
+                &frame,
+                &model.songs,
+                covers,
+                &model.controls.keys,
+                &model.controls.context_name,
+            ));
+            out
+        },
+    ));
+    out
+}
+
+fn rows(
+    ui: &mut Ui,
+    frame: &Frame,
+    songs: &[CollectionSong],
+    covers: &dyn Covers,
+    keys: &[String],
+    context: &str,
+) -> Vec<GenreIntent> {
+    let mut out = Vec::new();
+    attic_kit::column_group_items(
+        ui,
+        songs,
+        frame.row_columns,
+        attic_kit::SONG_ROW_HEIGHT,
+        |ui, index, song| {
+            let mut more = ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover());
+            let row = attic_kit::song_row(
+                ui,
+                &song.title,
+                &song.artist,
+                super::row_lead(song, covers),
+                super::row_opts(song),
+                |ui| {
+                    more = attic_kit::row_more_button(ui, &song.title);
+                },
+            );
+            let anchor = row.menu_at.unwrap_or_else(|| more.rect.left_top());
+            if row.clicked() {
+                out.push(GenreIntent::PlayRow {
+                    keys: keys.to_vec(),
+                    index,
+                    context: context.to_string(),
+                });
+            } else if row.secondary_clicked() || more.clicked() {
+                out.push(GenreIntent::RowMenu {
+                    key: song.key.clone(),
+                    anchor,
+                });
+            }
+        },
+    );
+    out
+}
