@@ -92,6 +92,16 @@ pub struct ScanStatus {
     pub last_scan_at: Option<i64>,
 }
 
+/// A scan event with the counts the app's own event deliberately does not carry. Tests follow
+/// individual scans on this channel while the app only needs to know that one finished.
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) enum ScanEvent {
+    Progress(ScanStatus),
+    Finished { added: usize, removed: usize },
+    Failed(String),
+}
+
 /// Where a cover request gets its image.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum CoverKey {
@@ -128,6 +138,8 @@ struct ScanContext {
     store: Store,
     folders: Mutex<Folders>,
     status: Mutex<ScanStatus>,
+    #[cfg(test)]
+    scan_events: Sender<ScanEvent>,
     library: Mutex<Arc<Library>>,
     replay_gain: Mutex<Arc<GainMap>>,
     cache_dir: PathBuf,
@@ -221,6 +233,8 @@ struct CoverContext {
 struct Inner {
     scan: Arc<ScanContext>,
     cover: Arc<CoverContext>,
+    #[cfg(test)]
+    scan_events_rx: Receiver<ScanEvent>,
 }
 
 /// Owns the music folders, the published library and the cover loader. Clone it to share one set
@@ -245,11 +259,15 @@ impl LibraryService {
         let cache_dir = cache_dir.into();
         let subscribers = Arc::new(Mutex::new(Vec::<Sender<LibraryEvent>>::new()));
         let (rescan_tx, rescan_rx) = unbounded();
+        #[cfg(test)]
+        let (scan_events_tx, scan_events_rx) = unbounded();
         let folders = load_folders(&store)?;
         let scan = Arc::new(ScanContext {
             store,
             folders: Mutex::new(folders),
             status: Mutex::new(ScanStatus::default()),
+            #[cfg(test)]
+            scan_events: scan_events_tx.clone(),
             library: Mutex::new(Arc::new(Library::default())),
             replay_gain: Mutex::new(Arc::new(GainMap::new())),
             cache_dir: cache_dir.clone(),
@@ -295,7 +313,12 @@ impl LibraryService {
 
         // Kick off the first scan; screens can start before a folder is added.
         let _ = scan.rescan_tx.send(());
-        Ok(Self(Arc::new(Inner { scan, cover })))
+        Ok(Self(Arc::new(Inner {
+            scan,
+            cover,
+            #[cfg(test)]
+            scan_events_rx,
+        })))
     }
 
     /// A channel that receives every event. Screens drain it each frame.
@@ -323,6 +346,12 @@ impl LibraryService {
     /// The last published scan progress.
     pub fn scan_status(&self) -> ScanStatus {
         self.0.scan.status.lock().clone()
+    }
+
+    /// The scan events with their counts, for tests that follow individual scans.
+    #[cfg(test)]
+    pub(crate) fn scan_events(&self) -> &Receiver<ScanEvent> {
+        &self.0.scan_events_rx
     }
 
     /// Adds a music folder, saves the list and scans it. Overlapping folders are rejected.
@@ -500,6 +529,8 @@ fn emit(subscribers: &Mutex<Vec<Sender<LibraryEvent>>>, event: LibraryEvent) {
 
 fn publish_status(ctx: &ScanContext, status: ScanStatus) {
     *ctx.status.lock() = status.clone();
+    #[cfg(test)]
+    let _ = ctx.scan_events.send(ScanEvent::Progress(status));
     emit(&ctx.subscribers, LibraryEvent::ScanProgress);
 }
 
@@ -726,6 +757,8 @@ fn run_scan(ctx: &ScanContext) {
     status.done = true;
     status.last_scan_at = Some(jiff::Timestamp::now().as_millisecond());
     publish_status(ctx, status);
+    #[cfg(test)]
+    let _ = ctx.scan_events.send(ScanEvent::Finished { added, removed });
     emit(&ctx.subscribers, LibraryEvent::ScanFinished);
     emit(&ctx.subscribers, LibraryEvent::FoldersChanged);
 }
@@ -738,6 +771,8 @@ fn fail(ctx: &ScanContext, status: ScanStatus, reason: String) {
     status.done = true;
     status.fraction = Some(1.0);
     publish_status(ctx, status);
+    #[cfg(test)]
+    let _ = ctx.scan_events.send(ScanEvent::Failed(reason.clone()));
     emit(&ctx.subscribers, LibraryEvent::ScanFailed);
 }
 
@@ -942,10 +977,7 @@ mod tests {
         }
     }
 
-    fn wait_event(
-        rx: &Receiver<LibraryEvent>,
-        mut matches: impl FnMut(&LibraryEvent) -> bool,
-    ) -> LibraryEvent {
+    fn wait_event<T>(rx: &Receiver<T>, mut matches: impl FnMut(&T) -> bool) -> T {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -963,28 +995,23 @@ mod tests {
     /// when the event is read.
     fn wait_for_scan(
         service: &LibraryService,
-        rx: &Receiver<LibraryEvent>,
+        _rx: &Receiver<LibraryEvent>,
         mut accept: impl FnMut(usize, usize) -> bool,
     ) -> ScanStatus {
+        let events = service.scan_events();
+        let mut status = ScanStatus::default();
         loop {
-            let event = wait_event(rx, |event| {
+            let event = wait_event(events, |event| {
                 matches!(
                     event,
-                    LibraryEvent::ScanProgress
-                        | LibraryEvent::ScanFinished
-                        | LibraryEvent::ScanFailed
+                    ScanEvent::Progress(_) | ScanEvent::Finished { .. } | ScanEvent::Failed(_)
                 )
             });
             match event {
-                LibraryEvent::ScanProgress => {}
-                LibraryEvent::ScanFinished => {
-                    let status = service.scan_status();
-                    if accept(status.songs_added, status.songs_removed) {
-                        return status;
-                    }
-                }
-                LibraryEvent::ScanFailed => panic!("the scan failed"),
-                _ => unreachable!("wait_event only returns scan events"),
+                ScanEvent::Progress(progress) => status = progress,
+                ScanEvent::Finished { added, removed } if accept(added, removed) => return status,
+                ScanEvent::Finished { .. } => continue,
+                ScanEvent::Failed(reason) => panic!("the scan failed: {reason}"),
             }
         }
     }
