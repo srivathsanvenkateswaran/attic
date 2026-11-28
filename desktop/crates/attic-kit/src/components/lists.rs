@@ -878,6 +878,7 @@ fn put_in_box(ui: &mut Ui, box_rect: Rect, glyph_rect: Rect, widget: impl egui::
 pub(crate) fn measure_trailing(ui: &mut Ui, rect: Rect, add: &mut impl FnMut(&mut Ui)) -> f32 {
     let mut measure = ui.new_child(
         UiBuilder::new()
+            .id_salt("attic_kit::trailing_sizing")
             .max_rect(rect)
             .layout(Layout::left_to_right(Align::Center))
             .invisible()
@@ -898,6 +899,7 @@ pub(crate) fn trailing_rect(content: Rect, width: f32) -> Rect {
 pub(crate) fn place_trailing(ui: &mut Ui, rect: Rect, add: &mut impl FnMut(&mut Ui)) {
     ui.scope_builder(
         UiBuilder::new()
+            .id_salt("attic_kit::trailing")
             .max_rect(rect)
             .layout(Layout::left_to_right(Align::Center)),
         |ui| {
