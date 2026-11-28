@@ -122,6 +122,19 @@ pub(crate) fn column(width: f32) -> (f32, f32) {
     (inset, (width - 2.0 * inset).max(0.0))
 }
 
+/// Draws a card block on the column, inset by the same 16 points the kit's headers and rows use.
+fn inset_block(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        ui.add_space(space::COMPONENT_MARGIN);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            ui.set_width((width - 2.0 * space::COMPONENT_MARGIN).max(0.0));
+            add(ui);
+        });
+    });
+}
+
 /// Draw the Recap page into the content area.
 pub fn show(ui: &mut Ui, model: &RecapModel, covers: &dyn ScreenCovers) -> Vec<RecapIntent> {
     let mut intents = Vec::new();
@@ -249,8 +262,8 @@ fn loaded(
     width: f32,
 ) {
     let Some(data) = &model.data else { return };
-    hero(ui, model, covers, intents, width);
-    stats(ui, data, &model.stats, width);
+    inset_block(ui, width, |ui| hero(ui, model, covers, intents, width));
+    inset_block(ui, width, |ui| stats(ui, data, &model.stats, width));
     cards(ui, model, covers, intents, width);
     if !model.top_songs.is_empty() {
         let playing = model.top_songs_playing;
@@ -324,23 +337,23 @@ fn loaded(
     }
     if !model.languages.is_empty() {
         section_header(ui, &model.languages_label, None, None::<fn(&mut Ui)>);
-        languages(ui, model, width);
+        inset_block(ui, width, |ui| languages(ui, model, width));
     }
     section_header(ui, &model.when_you_listen_label, None, None::<fn(&mut Ui)>);
-    when(ui, model, width);
+    inset_block(ui, width, |ui| when(ui, model, width));
     if let Some(footnote) = &data.footnote {
         ui.add_space(20.0);
+        let side = 2.0 * space::COMPONENT_MARGIN;
         let rect = ui
-            .allocate_exact_size(vec2(width - 64.0, 20.0), Sense::hover())
+            .allocate_exact_size(vec2(width - 2.0 * side, 20.0), Sense::hover())
             .0;
-        put(
+        put_centered(
             ui,
-            rect,
+            Rect::from_min_size(rect.min + vec2(side, 0.0), rect.size()),
             TextStyle::BodySmall,
             footnote,
             scheme(ui).on_surface_variant,
             2,
-            false,
         );
         ui.add_space(12.0);
     }
@@ -506,44 +519,48 @@ fn stat_cell(ui: &mut Ui, cell: StatCell<'_>) {
     );
 }
 
+/// The stat row's cell widths, from DESIGN.md's two thirds and one third of the row.
+fn stat_widths(inner: f32) -> (f32, f32) {
+    let rest = (inner - space::CHIP_GAP).max(0.0);
+    (rest * 2.0 / 3.0, rest / 3.0)
+}
+
 fn stats(ui: &mut Ui, data: &crate::model::recap::RecapData, labels: &RecapStatLabels, width: f32) {
     let colors = scheme(ui);
     let inner = width - 32.0;
     ui.add_space(8.0);
-    let gap = 8.0;
-    let wide = (inner - gap) * 2.0 / 3.0;
-    let narrow = (inner - gap) / 3.0;
-    // The wide cell keeps the card's 57-point figure, aligned to its start.
-    let minutes_rect = ui.allocate_exact_size(vec2(wide, 114.0), Sense::hover()).0;
-    let outline = rounded_rect_outline(minutes_rect, CornerRadii::same(28.0));
-    attic_kit::shapes::paint_filled(ui.painter(), &outline, colors.secondary_container);
-    let x = minutes_rect.min.x + 24.0;
-    fit_text(
-        ui,
-        Rect::from_min_size(
-            pos2(x, minutes_rect.center().y - 42.0),
-            vec2(wide - 48.0, 60.0),
-        ),
-        RecapStyle::PageMinutesStat.type_style(),
-        &grouped(data.minutes()),
-        colors.on_surface,
-        false,
-    );
-    put(
-        ui,
-        Rect::from_min_size(
-            pos2(x, minutes_rect.center().y + 20.0),
-            vec2(wide - 48.0, 24.0),
-        ),
-        TextStyle::BodyMedium,
-        &labels.minutes,
-        colors.on_secondary_container,
-        1,
-        false,
-    );
-    ui.add_space(gap);
+    let gap = space::CHIP_GAP;
+    let (wide, narrow) = stat_widths(inner);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = vec2(gap, 0.0);
+        // The wide cell keeps the card's 57-point figure, aligned to its start.
+        let minutes_rect = ui.allocate_exact_size(vec2(wide, 114.0), Sense::hover()).0;
+        let outline = rounded_rect_outline(minutes_rect, CornerRadii::same(28.0));
+        attic_kit::shapes::paint_filled(ui.painter(), &outline, colors.secondary_container);
+        let x = minutes_rect.min.x + 24.0;
+        fit_text(
+            ui,
+            Rect::from_min_size(
+                pos2(x, minutes_rect.center().y - 42.0),
+                vec2(wide - 48.0, 60.0),
+            ),
+            RecapStyle::PageMinutesStat.type_style(),
+            &grouped(data.minutes()),
+            colors.on_surface,
+            false,
+        );
+        put(
+            ui,
+            Rect::from_min_size(
+                pos2(x, minutes_rect.center().y + 20.0),
+                vec2(wide - 48.0, 24.0),
+            ),
+            TextStyle::BodyMedium,
+            &labels.minutes,
+            colors.on_secondary_container,
+            1,
+            false,
+        );
         stat_cell(
             ui,
             StatCell {
@@ -685,46 +702,48 @@ fn cards(
     let row_w = (width - 32.0).max(0.0);
     let total = model.cards.len() as f32 * (thumb_w + 8.0) + 32.0;
     let id = ui.scope_id().with("attic_recap_thumbs");
-    horizontal_scroll_area(
-        ui,
-        id,
-        vec2(row_w, thumb_h + 8.0),
-        HorizontalScrollOpts {
-            content_width: total.max(row_w),
-            key_step: thumb_w + 8.0,
-        },
-        |ui| {
-            ui.add_space(16.0);
-            for (index, &card) in model.cards.iter().enumerate() {
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(thumb_w, thumb_h), Sense::click());
-                response.widget_info(|| {
-                    WidgetInfo::labeled(
-                        Role::Button,
-                        true,
-                        format!("{} {}", model.share_a_card_label, index + 1),
-                    )
-                });
-                let card_data = build_card(card, data);
-                // `draw_card` clips the ui it is given; keep that clipping in a child so the
-                // other thumbnails keep the scroller's own clip rect.
-                let mut card_ui = ui.new_child(UiBuilder::new().max_rect(rect));
-                card_ui.spacing_mut().item_spacing = Vec2::ZERO;
-                draw_card(
-                    &mut card_ui,
-                    &card_data,
-                    covers,
-                    rect,
-                    CornerRadii::same(28.0 * thumb_w / 360.0),
-                    None,
-                );
-                if response.clicked() {
-                    intents.push(RecapIntent::OpenStory(index));
+    inset_block(ui, width, |ui| {
+        horizontal_scroll_area(
+            ui,
+            id,
+            vec2(row_w, thumb_h + 8.0),
+            HorizontalScrollOpts {
+                content_width: total.max(row_w),
+                key_step: thumb_w + 8.0,
+            },
+            |ui| {
+                ui.add_space(16.0);
+                for (index, &card) in model.cards.iter().enumerate() {
+                    let (rect, response) =
+                        ui.allocate_exact_size(vec2(thumb_w, thumb_h), Sense::click());
+                    response.widget_info(|| {
+                        WidgetInfo::labeled(
+                            Role::Button,
+                            true,
+                            format!("{} {}", model.share_a_card_label, index + 1),
+                        )
+                    });
+                    let card_data = build_card(card, data);
+                    // `draw_card` clips the ui it is given; keep that clipping in a child so the
+                    // other thumbnails keep the scroller's own clip rect.
+                    let mut card_ui = ui.new_child(UiBuilder::new().max_rect(rect));
+                    card_ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    draw_card(
+                        &mut card_ui,
+                        &card_data,
+                        covers,
+                        rect,
+                        CornerRadii::same(28.0 * thumb_w / 360.0),
+                        None,
+                    );
+                    if response.clicked() {
+                        intents.push(RecapIntent::OpenStory(index));
+                    }
+                    ui.add_space(8.0);
                 }
-                ui.add_space(8.0);
-            }
-        },
-    );
+            },
+        );
+    });
     ui.add_space(8.0);
 }
 
@@ -953,6 +972,48 @@ mod tests {
             });
             assert!(seen.lock().unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn card_blocks_start_on_the_same_edge_as_headers() {
+        let context = ctx();
+        frame(&context, Vec::new(), vec2(1280.0, 800.0), |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                ui.set_width(752.0);
+                let column_x = ui.cursor().min.x;
+                inset_block(ui, 752.0, |ui| {
+                    let rect = ui
+                        .allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover())
+                        .0;
+                    assert_eq!(rect.min.x, column_x + space::COMPONENT_MARGIN);
+                    assert_eq!(rect.width(), 752.0 - 2.0 * space::COMPONENT_MARGIN);
+                });
+                // The next header starts at the same column edge, not the inset block's edge.
+                assert_eq!(ui.cursor().min.x, column_x);
+            });
+        });
+    }
+
+    #[test]
+    fn the_first_stat_row_fits_one_line() {
+        let context = ctx();
+        let model = test_data::page();
+        let data = model.data.as_ref().expect("loaded recap");
+        let labels = model.stats.clone();
+        frame(&context, Vec::new(), vec2(1280.0, 800.0), |ui| {
+            for width in [752.0_f32, 720.0] {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    ui.set_width(width);
+                    let before = ui.cursor().min.y;
+                    stats(ui, data, &labels, width);
+                    // 8 above, three rows of 114, 114 and 72, 8 between them.
+                    let used = ui.cursor().min.y - before;
+                    assert!((used - 324.0).abs() < 0.01, "stats used {used} at {width}");
+                });
+            }
+        });
     }
 
     #[test]

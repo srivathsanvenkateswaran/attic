@@ -1210,6 +1210,30 @@ pub fn draw_dial(
     if rect.width() <= 0.0 {
         return;
     }
+    // The hour labels and the hub go through `ui.put`, which advances the ui it is given.
+    // Keep that in a child so a caller's cursor stays at the bottom of the card it allocated.
+    let mut dial_ui = ui.new_child(UiBuilder::new().max_rect(rect));
+    dial_ui.spacing_mut().item_spacing = Vec2::ZERO;
+    paint_dial(
+        &mut dial_ui,
+        rect,
+        s,
+        hours,
+        busiest,
+        label_size,
+        glyph_size,
+    );
+}
+
+fn paint_dial(
+    ui: &mut Ui,
+    rect: Rect,
+    s: &Scheme,
+    hours: &[i64; 24],
+    busiest: usize,
+    label_size: f32,
+    glyph_size: f32,
+) {
     let scale = rect.width() / 288.0;
     let at = |x: f32, y: f32| -> Pos2 { rect.min + vec2(x, y) * scale };
     let center = at(144.0, 144.0);
@@ -1720,5 +1744,30 @@ pub fn card_painter<'a>(card: &'a RecapCardData, covers: &'a dyn Covers) -> impl
         let width = ui.available_width().max(0.0);
         let rect = Rect::from_min_size(ui.min_rect().min, vec2(width, width * GOLDEN_RATIO));
         draw_card(ui, card, covers, rect, CornerRadii::same(0.0), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drawing_the_dial_leaves_the_callers_cursor_alone() {
+        let context = egui::Context::default();
+        attic_kit::theme::install(&context);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0))),
+            ..Default::default()
+        };
+        context
+            .run_ui(input, |ui| {
+                let rect = ui
+                    .allocate_exact_size(vec2(300.0, 300.0), egui::Sense::hover())
+                    .0;
+                let before = ui.cursor().min;
+                draw_dial(ui, rect, &Scheme::app(false), &[0; 24], 0, 11.0, 20.0);
+                assert_eq!(ui.cursor().min, before, "the dial moved the page cursor");
+            })
+            .drop_without_applying_deltas();
     }
 }
