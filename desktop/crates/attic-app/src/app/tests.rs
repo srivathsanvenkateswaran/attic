@@ -581,6 +581,40 @@ fn save_tamil_lyrics(app: &AtticApp, key: &str) {
 }
 
 #[test]
+fn choosing_a_sleep_timer_posts_its_message() {
+    use crate::screens::dialogs::SleepTimerIntent;
+    use attic_core::sleep_timer::SleepChoice;
+
+    let mut app = test_app();
+    super::intents::apply(
+        &mut app,
+        vec![super::intents::UiEvent::SleepTimer(vec![
+            SleepTimerIntent::Choose(SleepChoice::Minutes30),
+        ])],
+    );
+    assert!(
+        app.actions
+            .iter()
+            .any(|action| matches!(action, AppAction::SetSleepTimer(SleepChoice::Minutes30)))
+    );
+    assert_eq!(
+        Some("Music will pause in 30 minutes"),
+        app.router.snackbars.last().map(|bar| bar.message.as_str())
+    );
+
+    super::intents::apply(
+        &mut app,
+        vec![super::intents::UiEvent::SleepTimer(vec![
+            SleepTimerIntent::Choose(SleepChoice::Off),
+        ])],
+    );
+    assert_eq!(
+        Some("Sleep timer off"),
+        app.router.snackbars.last().map(|bar| bar.message.as_str())
+    );
+}
+
+#[test]
 fn the_song_menu_equaliser_row_shows_the_clicked_songs_own_state() {
     use attic_audio::eq::{EqTarget, preset_by_id};
 

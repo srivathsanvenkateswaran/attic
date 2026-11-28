@@ -1298,6 +1298,8 @@ fn sleep_timer(app: &mut AtticApp, events: Vec<SleepTimerIntent>) {
         match intent {
             SleepTimerIntent::Choose(choice) => {
                 act(app, AppAction::SetSleepTimer(choice));
+                app.router
+                    .snackbar(crate::model::settings::sleep_timer::choice_message(choice));
                 act(app, AppAction::CloseDialog);
             }
             SleepTimerIntent::Cancel => act(app, AppAction::CloseDialog),
