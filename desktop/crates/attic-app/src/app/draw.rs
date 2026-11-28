@@ -512,25 +512,22 @@ fn build_dialog(
         }
         // About is its own viewport, opened by its action; it has no in-shell dialog.
         Dialog::About => return None,
-        Dialog::RestoreConfirm {
-            likes,
-            playlists,
-            plays,
-            ..
-        } => DialogModel::Backup(BackupUiState {
+        Dialog::RestoreConfirm { summary } => DialogModel::Backup(BackupUiState {
+            saving: false,
+            restoring: false,
+            confirm: Some(*summary),
+            restored: None,
+            problem: None,
+            dialog: Some(BackupDialog::Confirm(*summary)),
+        }),
+        Dialog::BackupProgress => DialogModel::Backup(snaps.backup.ui()),
+        Dialog::RestoreResult { report } => DialogModel::Backup(BackupUiState {
             saving: false,
             restoring: false,
             confirm: None,
-            restored: None,
+            restored: Some(report.clone()),
             problem: None,
-            dialog: Some(BackupDialog::Confirm(
-                crate::services::backup::BackupSummary {
-                    likes: *likes,
-                    playlists: *playlists,
-                    plays: *plays,
-                    ..Default::default()
-                },
-            )),
+            dialog: Some(BackupDialog::Restored(report.clone())),
         }),
         Dialog::RestoreProblem(problem) => DialogModel::Backup(BackupUiState {
             saving: false,
@@ -1081,6 +1078,22 @@ pub(crate) fn test_rescan_summary(app: &AtticApp) -> String {
 pub(crate) fn test_backup_rows(app: &AtticApp) -> crate::model::settings::settings::BackupRows {
     let snaps = Snapshots::new(app);
     build_settings(&snaps, &app.views).backup
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn test_backup_dialog(app: &AtticApp) -> Option<BackupUiState> {
+    let snaps = Snapshots::new(app);
+    let dialog = build_dialog(
+        app.router.dialog.as_ref()?,
+        &snaps,
+        &app.views,
+        app.elapsed_ms(),
+    )?;
+    match dialog {
+        DialogModel::Backup(state) => Some(state),
+        _ => None,
+    }
 }
 
 fn draw_dialog(

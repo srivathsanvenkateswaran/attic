@@ -75,11 +75,15 @@ pub enum Dialog {
     SleepTimer,
     Equaliser,
     About,
+    /// A backup job is running. `App::backup_status` says which row and which sentence to draw.
+    BackupProgress,
     RestoreConfirm {
-        file_name: String,
-        likes: i32,
-        playlists: i32,
-        plays: i32,
+        /// The whole summary from the file: date, counts and saved lyrics.
+        summary: crate::services::backup::BackupSummary,
+    },
+    /// What the merge added and how many songs matched.
+    RestoreResult {
+        report: attic_core::backup::RestoreReport,
     },
     /// A backup could not be read or merged. The reason decides which message the dialog shows.
     RestoreProblem(crate::services::backup::RestoreProblem),
@@ -133,6 +137,20 @@ impl Snackbar {
 
     pub fn expired(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.created_at) >= self.duration
+    }
+}
+
+impl Dialog {
+    /// True for the question, progress, result and problem a backup job owns. Closing one of these
+    /// has to move the app's backup status too, not just the router.
+    pub fn is_backup(&self) -> bool {
+        matches!(
+            self,
+            Self::BackupProgress
+                | Self::RestoreConfirm { .. }
+                | Self::RestoreResult { .. }
+                | Self::RestoreProblem(_)
+        )
     }
 }
 

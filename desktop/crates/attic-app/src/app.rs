@@ -33,7 +33,7 @@ use attic_platform::media_controls::{MediaControls, window_hwnd};
 use attic_platform::menus::{AppMenu, MenuAction};
 use attic_platform::tray::Tray;
 use attic_store::settings::ThemeMode;
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::{Pos2, Theme};
 use parking_lot::Mutex;
 
@@ -90,7 +90,10 @@ pub struct AtticApp {
     /// Where backing up or restoring has got to. Lives here, not in a screen, so leaving Settings
     /// keeps the dialog that is due.
     pub backup_status: BackupStatus,
-    pub restore_path: Option<PathBuf>,
+    /// The file read for the question, kept until the person confirms the restore.
+    pub pending_backup: Option<attic_core::backup::Backup>,
+    pub backup_tx: Sender<actions::BackupEvent>,
+    pub backup_rx: Receiver<actions::BackupEvent>,
     pub debug: DebugLaunch,
     pub window: WindowState,
     pub theme: ThemeMode,
@@ -219,6 +222,7 @@ impl AtticApp {
         let lyrics_rx = services.lyrics.subscribe();
         let user_rx = services.user_data.subscribe_snapshots();
         let covers = CoverTextures::new(ctx.clone(), services.library.clone());
+        let (backup_tx, backup_rx) = unbounded();
         Self {
             services,
             covers,
@@ -229,7 +233,9 @@ impl AtticApp {
             media,
             pending: actions::PendingFiles::default(),
             backup_status: BackupStatus::Idle,
-            restore_path: None,
+            pending_backup: None,
+            backup_tx,
+            backup_rx,
             library_rx,
             equaliser_rx,
             analysis_rx,

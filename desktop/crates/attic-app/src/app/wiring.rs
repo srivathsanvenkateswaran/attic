@@ -11,13 +11,14 @@ use attic_core::open_with::ExternalTrack;
 use attic_platform::dialogs::DialogOutcome;
 use attic_store::settings::WindowSize;
 
+use crate::model::settings::backup::BackupStatus;
 use crate::route::{Dialog, PopupMenu, Route};
 use crate::services::library::LibraryEvent;
 use crate::services::lyrics::{DownloadResult, LyricsEvent};
 use crate::services::player::{PlayerCommand, PlayerEvent};
 
 use super::AtticApp;
-use super::actions::AppAction;
+use super::actions::{AppAction, BackupEvent};
 use super::screenshot;
 
 /// Drains everything that arrived since the last frame. Call from `App::logic`.
@@ -107,6 +108,8 @@ pub fn pump(app: &mut AtticApp) {
         ctx.request_repaint();
     }
 
+    drain_backup_events(app, &ctx);
+
     // The Recap worker already watches the listening log. Its snapshot decides whether the menu
     // entry is available, so a listen written by another service reaches the menu without a
     // separate store read on every frame.
@@ -118,6 +121,57 @@ pub fn pump(app: &mut AtticApp) {
 
     poll_native_dialogs(app);
     handle_dropped_files(app);
+}
+
+/// Applies what the backup jobs finished. Each status move is guarded, so a late event cannot
+/// change a status the person has already dismissed.
+fn drain_backup_events(app: &mut AtticApp, ctx: &egui::Context) {
+    let events: Vec<BackupEvent> = app.backup_rx.try_iter().collect();
+    for event in events {
+        match event {
+            BackupEvent::Saved { ok } => {
+                if app.backup_status.clone().finish_save().is_some() {
+                    app.backup_status = BackupStatus::Idle;
+                    app.router.close_dialog();
+                }
+                app.router.snackbar(if ok {
+                    attic_core::strings::BACKUP_SAVED
+                } else {
+                    attic_core::strings::BACKUP_SAVE_FAILED
+                });
+                ctx.request_repaint();
+            }
+            BackupEvent::Ready { backup, summary } => {
+                app.pending_backup = Some(*backup);
+                if let Some(next) = app.backup_status.clone().ready(summary) {
+                    app.backup_status = next;
+                    app.router.open_dialog(Dialog::RestoreConfirm { summary });
+                }
+                ctx.request_repaint();
+            }
+            BackupEvent::ReadFailed(problem) => {
+                if let Some(next) = app.backup_status.clone().fail(problem) {
+                    app.backup_status = next;
+                    app.router.open_dialog(Dialog::RestoreProblem(problem));
+                }
+                ctx.request_repaint();
+            }
+            BackupEvent::Restored { report } => {
+                if let Some(next) = app.backup_status.clone().finish_restore(report.clone()) {
+                    app.backup_status = next;
+                    app.router.open_dialog(Dialog::RestoreResult { report });
+                }
+                ctx.request_repaint();
+            }
+            BackupEvent::RestoreFailed(problem) => {
+                if let Some(next) = app.backup_status.clone().fail(problem) {
+                    app.backup_status = next;
+                    app.router.open_dialog(Dialog::RestoreProblem(problem));
+                }
+                ctx.request_repaint();
+            }
+        }
+    }
 }
 
 fn fill_key(key: &mut String, value: Option<&String>) {
@@ -235,13 +289,7 @@ fn poll_native_dialogs(app: &mut AtticApp) {
 
     if let Some(pending) = app.pending.backup.take() {
         match pending.try_take() {
-            Some(DialogOutcome::Selected(path)) => {
-                if let Err(error) = app.services.backup.write_to(&path) {
-                    log::warn!("cannot save a backup: {error}");
-                } else {
-                    app.router.snackbar(attic_core::strings::BACKUP_SAVED);
-                }
-            }
+            Some(DialogOutcome::Selected(path)) => app.start_backup_save(path),
             Some(DialogOutcome::Cancelled) => {}
             None => app.pending.backup = Some(pending),
         }
@@ -270,25 +318,7 @@ fn poll_native_dialogs(app: &mut AtticApp) {
 
     if let Some(pending) = app.pending.restore.take() {
         match pending.try_take() {
-            Some(DialogOutcome::Selected(path)) => match app.services.backup.read_from(&path) {
-                Ok(backup) => {
-                    let summary = crate::services::backup::BackupSummary::of(&backup);
-                    let file_name = path.file_name().map_or_else(
-                        || path.to_string_lossy().into_owned(),
-                        |name| name.to_string_lossy().into_owned(),
-                    );
-                    app.restore_path = Some(path);
-                    app.router.open_dialog(Dialog::RestoreConfirm {
-                        file_name,
-                        likes: summary.likes,
-                        playlists: summary.playlists,
-                        plays: summary.plays,
-                    });
-                }
-                Err(error) => app
-                    .router
-                    .open_dialog(Dialog::RestoreProblem(error.problem())),
-            },
+            Some(DialogOutcome::Selected(path)) => app.start_backup_read(path),
             Some(DialogOutcome::Cancelled) => {}
             None => app.pending.restore = Some(pending),
         }

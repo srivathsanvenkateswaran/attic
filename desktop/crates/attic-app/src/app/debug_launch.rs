@@ -193,10 +193,13 @@ pub fn screen(name: &str) -> Option<LaunchScreen> {
         "equaliserdialog" => Some(LaunchScreen::Dialog(Dialog::Equaliser)),
         "about" => Some(LaunchScreen::Dialog(Dialog::About)),
         "restore" => Some(LaunchScreen::Dialog(Dialog::RestoreConfirm {
-            file_name: "backup.json".to_owned(),
-            likes: 3,
-            playlists: 2,
-            plays: 42,
+            summary: crate::services::backup::BackupSummary {
+                created_at: 1_795_392_000_000,
+                likes: 3,
+                playlists: 2,
+                plays: 42,
+                lyrics: 7,
+            },
         })),
         "songmenu" => Some(LaunchScreen::Menu(PopupMenu::Track {
             key: key.to_owned(),
