@@ -35,6 +35,12 @@ pub fn start(app_id: &str) -> bool {
 
 /// Wakes egui once the context exists and turns each request into actions.
 pub fn pump(app: &mut AtticApp) {
+    while let Some(error) = attic_platform::reveal::try_take_error() {
+        log::warn!("file manager reported: {error}");
+        app.router
+            .snackbar(strings::DESKTOP_SHOW_IN_FILE_MANAGER_FAILED);
+    }
+
     let mut guard = INSTANCE.lock();
     let Some(files) = guard.as_mut() else {
         return;
