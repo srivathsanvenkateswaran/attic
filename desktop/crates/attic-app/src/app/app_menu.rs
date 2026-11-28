@@ -9,8 +9,10 @@
 use attic_kit::foundation::menu::{
     Menu, MenuAnchor, MenuItem, is_menu_open, menu, menu_position, open_menu,
 };
+use attic_kit::space::Os;
+use attic_kit::tooltip::shortcut_for;
 use attic_platform::menus::{
-    AppMenuRow, AppMenuState, MenuAction, RepeatMode as MenuRepeatMode, menu_rows,
+    AppMenuRow, AppMenuState, MenuAction, Os as MenuOs, RepeatMode as MenuRepeatMode, menu_rows,
 };
 use egui::{Align, Context, Id, Rect, Ui, Vec2, vec2};
 
@@ -47,10 +49,30 @@ pub fn show_app_menu(ui: &mut Ui, rect: Rect, app: &AtticApp) -> Option<AppActio
         open(&ctx, rect);
     }
 
-    let rows = menu_rows(state(app));
+    let os = MenuOs::current();
+    let rows = menu_rows(state(app), os);
+    let labels: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            row.shortcut
+                .map(|raw| shortcut_label(raw, os))
+                .unwrap_or_default()
+        })
+        .collect();
     let viewport = ctx.viewport_rect();
     let page_size = ((viewport.height() - 32.0) / 40.0).floor().max(6.0) as usize;
-    let max_offset = rows.len().saturating_sub(page_size);
+    let slots = rows.len()
+        + rows
+            .iter()
+            .fold((0, ""), |(count, last), row| {
+                if row.section != last {
+                    (count + 1, row.section)
+                } else {
+                    (count, last)
+                }
+            })
+            .0;
+    let max_offset = slots.saturating_sub(page_size);
     let menu_size = vec2(280.0, (page_size * 40 + 16) as f32);
     let menu_origin = menu_position(MenuAnchor::Under(rect, Align::Min), menu_size, viewport);
     let menu_rect = Rect::from_min_size(menu_origin, menu_size);
@@ -81,7 +103,7 @@ pub fn show_app_menu(ui: &mut Ui, rect: Rect, app: &AtticApp) -> Option<AppActio
     let current_key = app.services.player.state().current_key;
     let mut picked = None;
     let response = menu(ui, id(), MenuAnchor::Under(rect, Align::Min), |menu| {
-        add_rows(menu, &rows, offset, page_size, &mut picked);
+        add_rows(menu, &rows, &labels, offset, page_size, &mut picked);
     });
     if response.closed {
         close_scroll(&ctx);
@@ -92,11 +114,20 @@ pub fn show_app_menu(ui: &mut Ui, rect: Rect, app: &AtticApp) -> Option<AppActio
 fn add_rows(
     menu: &mut Menu<'_>,
     rows: &[AppMenuRow],
+    labels: &[String],
     offset: usize,
     page_size: usize,
     picked: &mut Option<MenuAction>,
 ) {
-    for row in rows.iter().skip(offset).take(page_size) {
+    let mut section = "";
+    for (index, row) in rows.iter().enumerate().skip(offset).take(page_size) {
+        if row.section != section {
+            section = row.section;
+            menu.section(section);
+            if row.separator {
+                continue;
+            }
+        }
         if row.separator {
             menu.divider();
             continue;
@@ -111,7 +142,7 @@ fn add_rows(
             row.label
         });
         item.enabled = row.enabled;
-        item.shortcut = row.shortcut.map(shortcut_label);
+        item.shortcut = row.shortcut.map(|_| labels[index].as_str());
         if checkable {
             item.checked = Some(row.checked);
         }
@@ -144,78 +175,13 @@ fn state(app: &AtticApp) -> AppMenuState {
 }
 
 /// Turns muda's accelerator spelling into the shortcut the kit draws beside a row.
-fn shortcut_label(raw: &'static str) -> &'static str {
-    let mac = cfg!(target_os = "macos");
-    match raw {
-        "Ctrl+CmdOrCtrl+F" if mac => "⌃⌘F",
-        "CmdOrCtrl+F" if mac => "⌘F",
-        "CmdOrCtrl+R" if mac => "⌘R",
-        "CmdOrCtrl+," if mac => "⌘,",
-        "CmdOrCtrl+O" if mac => "⌘O",
-        "CmdOrCtrl+N" if mac => "⌘N",
-        "CmdOrCtrl+W" if mac => "⌘W",
-        "CmdOrCtrl+Q" if mac => "⌘Q",
-        "CmdOrCtrl+Z" if mac => "⌘Z",
-        "Shift+CmdOrCtrl+Z" if mac => "⇧⌘Z",
-        "CmdOrCtrl+X" if mac => "⌘X",
-        "CmdOrCtrl+C" if mac => "⌘C",
-        "CmdOrCtrl+V" if mac => "⌘V",
-        "CmdOrCtrl+A" if mac => "⌘A",
-        "CmdOrCtrl+Right" if mac => "⌘→",
-        "CmdOrCtrl+Left" if mac => "⌘←",
-        "CmdOrCtrl+Up" if mac => "⌘↑",
-        "CmdOrCtrl+Down" if mac => "⌘↓",
-        "CmdOrCtrl+S" if mac => "⌘S",
-        "CmdOrCtrl+L" if mac => "⌘L",
-        "CmdOrCtrl+1" if mac => "⌘1",
-        "CmdOrCtrl+2" if mac => "⌘2",
-        "CmdOrCtrl+3" if mac => "⌘3",
-        "CmdOrCtrl+0" if mac => "⌘0",
-        "CmdOrCtrl++" if mac => "⌘+",
-        "CmdOrCtrl+-" if mac => "⌘−",
-        "Alt+CmdOrCtrl+R" if mac => "⌥⌘R",
-        "Alt+CmdOrCtrl+H" if mac => "⌥⌘H",
-        "Alt+CmdOrCtrl+Down" if mac => "⌥⌘↓",
-        "Shift+CmdOrCtrl+Right" if mac => "⇧⌘→",
-        "Shift+CmdOrCtrl+Left" if mac => "⇧⌘←",
-        "Shift+CmdOrCtrl+P" if mac => "⇧⌘P",
-        "Shift+CmdOrCtrl+U" if mac => "⇧⌘U",
-        "Shift+CmdOrCtrl+L" if mac => "⇧⌘L",
-        "Shift+CmdOrCtrl+E" if mac => "⇧⌘E",
-        "Shift+CmdOrCtrl+T" if mac => "⇧⌘T",
-        "Ctrl+CmdOrCtrl+F" => "Ctrl+F",
-        "CmdOrCtrl+F" => "Ctrl+F",
-        "CmdOrCtrl+," => "Ctrl+,",
-        "CmdOrCtrl+O" => "Ctrl+O",
-        "CmdOrCtrl+N" => "Ctrl+N",
-        "CmdOrCtrl+W" => "Ctrl+W",
-        "CmdOrCtrl+Q" => "Ctrl+Q",
-        "CmdOrCtrl+Z" => "Ctrl+Z",
-        "Shift+CmdOrCtrl+Z" => "Shift+Z",
-        "CmdOrCtrl+X" => "Ctrl+X",
-        "CmdOrCtrl+C" => "Ctrl+C",
-        "CmdOrCtrl+V" => "Ctrl+V",
-        "CmdOrCtrl+A" => "Ctrl+A",
-        "CmdOrCtrl+S" => "Ctrl+S",
-        "CmdOrCtrl+L" => "Ctrl+L",
-        "CmdOrCtrl+1" => "Ctrl+1",
-        "CmdOrCtrl+2" => "Ctrl+2",
-        "CmdOrCtrl+3" => "Ctrl+3",
-        "CmdOrCtrl+0" => "Ctrl+0",
-        "CmdOrCtrl++" => "Ctrl++",
-        "CmdOrCtrl+-" => "Ctrl+-",
-        "CmdOrCtrl+Right" => "Ctrl+→",
-        "CmdOrCtrl+Left" => "Ctrl+←",
-        "CmdOrCtrl+Up" => "Ctrl+↑",
-        "CmdOrCtrl+Down" => "Ctrl+↓",
-        "Alt+CmdOrCtrl+R" => "Alt+R",
-        "Shift+CmdOrCtrl+Right" => "Shift+→",
-        "Shift+CmdOrCtrl+Left" => "Shift+←",
-        "Alt+CmdOrCtrl+H" => "Alt+H",
-        "Alt+CmdOrCtrl+Down" => "Alt+↓",
-        "CmdOrCtrl+R" => "Alt+R",
-        other => other,
-    }
+fn shortcut_label(raw: &'static str, os: MenuOs) -> String {
+    let os = match os {
+        MenuOs::Macos => Os::Macos,
+        MenuOs::Windows => Os::Windows,
+        MenuOs::Linux => Os::Linux,
+    };
+    shortcut_for(raw, os)
 }
 
 fn scroll_offset(ctx: &Context) -> usize {
