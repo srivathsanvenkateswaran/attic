@@ -211,6 +211,9 @@ fn find_files(
             log::warn!("skipping missing music folder {}", root.path.display());
             continue;
         }
+        // One device-id comparison per folder, not one per song. A folder below a mount shares its
+        // parent's device, so its own name stays in the key.
+        let mount = library_key::is_mount_point(&root.path);
         // Walkdir detects symlink loops, and entry.path() keeps the link's own name so the key
         // follows the folder the user sees under the root.
         for entry in WalkDir::new(&root.path)
@@ -238,7 +241,7 @@ fn find_files(
             if !AUDIO_EXTENSIONS.contains(&extension.as_str()) {
                 continue;
             }
-            let relative = library_key::relative_path(&root.path, entry.path());
+            let relative = library_key::relative_path_with(&root.path, entry.path(), mount);
             if is_excluded_file(&relative, &extension) {
                 continue;
             }
