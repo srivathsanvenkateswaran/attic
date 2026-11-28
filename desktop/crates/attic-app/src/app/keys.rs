@@ -2,11 +2,9 @@
 //! `AppAction`; the same table drives handling and the duplicate-binding test.
 
 use attic_platform::menus::MenuAction;
-use attic_platform::menus::RepeatMode as MenuRepeatMode;
 use egui::{Event, Key, Modifiers};
 
 use crate::route::Route;
-use crate::services::player::RepeatMode;
 
 use super::actions::AppAction;
 
@@ -369,6 +367,45 @@ impl Command {
     }
 }
 
+/// Which layer owns the keyboard this frame. A dialog traps every key, a menu keeps arrows and
+/// Escape, an overlay keeps playback commands, and the page sees everything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyLayer {
+    Page,
+    Overlay,
+    Menu,
+    Dialog,
+}
+
+impl Command {
+    fn allowed_in(self, layer: KeyLayer) -> bool {
+        match layer {
+            KeyLayer::Page => true,
+            // Escape is read by the frame while an overlay is open; a second close here would
+            // dismiss two layers at once.
+            KeyLayer::Overlay => !matches!(
+                self,
+                Self::CloseTopmost
+                    | Self::Back
+                    | Self::Home
+                    | Self::Search
+                    | Self::Library
+                    | Self::Find
+                    | Self::Settings
+                    | Self::AddFolder
+                    | Self::Rescan
+                    | Self::NewPlaylist
+                    | Self::RemoveRow
+                    | Self::MoveUp
+                    | Self::MoveDown
+                    | Self::ContextMenu
+            ),
+            KeyLayer::Menu => matches!(self, Self::CloseTopmost),
+            KeyLayer::Dialog => false,
+        }
+    }
+}
+
 /// Reads this frame's key events and queues the matching actions.
 pub fn handle_input(
     ctx: &egui::Context,
@@ -377,6 +414,7 @@ pub fn handle_input(
     text_focus: bool,
     current_key: Option<&str>,
     focus_index: Option<usize>,
+    layer: KeyLayer,
 ) {
     let events = ctx.input(|input| input.events.clone());
     for event in events {
@@ -392,6 +430,7 @@ pub fn handle_input(
         if let Some(shortcut) = SHORTCUTS
             .iter()
             .find(|item| item.key == key && item.modifiers.matches_exact(modifiers))
+            .filter(|shortcut| shortcut.command.allowed_in(layer))
         {
             if shortcut
                 .command
@@ -407,15 +446,6 @@ pub fn handle_input(
                 actions.push(action);
             }
         }
-    }
-}
-
-/// Maps a menu command to the repeat mode the player uses.
-pub fn menu_repeat(mode: MenuRepeatMode) -> RepeatMode {
-    match mode {
-        MenuRepeatMode::Off => RepeatMode::Off,
-        MenuRepeatMode::All => RepeatMode::All,
-        MenuRepeatMode::One => RepeatMode::One,
     }
 }
 

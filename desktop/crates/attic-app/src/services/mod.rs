@@ -1,6 +1,9 @@
 //! Long-lived services shared by every screen, ported from the Android app's repositories and
 //! playback service. Each runs its slow work off the UI thread; a screen's model reads them, and a
 //! screen never calls them directly (desktop/DESIGN.md, Rules).
+//!
+//! Methods kept for screens other workstreams still wire are allowed until those screens land.
+#![allow(dead_code)]
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

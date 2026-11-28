@@ -47,8 +47,6 @@ pub enum ShareKind {
 /// What can go wrong while making a share image.
 #[derive(Debug, Error)]
 pub enum ShareError {
-    #[error("the Recap has no card to share")]
-    NoCard,
     #[error("offscreen rendering: {0}")]
     Render(String),
     #[error("PNG encoding: {0}")]
@@ -66,6 +64,7 @@ struct PendingShare {
 static PENDING: Mutex<Option<PendingShare>> = Mutex::new(None);
 
 /// Renders one card to PNG bytes. `covers` is the source for art and cover seeds.
+#[cfg(test)]
 pub fn render_card_png(card: &RecapCardData, covers: &dyn Covers) -> Result<Vec<u8>, ShareError> {
     render_with(card, covers, None)
 }

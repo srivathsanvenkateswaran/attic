@@ -10,7 +10,7 @@ use attic_core::backup::Interests;
 use attic_core::open_with::ExternalTrack;
 use attic_core::sleep_timer::SleepChoice;
 use attic_platform::dialogs::PendingDialog;
-use attic_store::settings::ThemeMode;
+use attic_store::settings::{ThemeMode, TransitionMode};
 
 use crate::route::{Dialog, Overlay, PopupMenu, Route, Tab};
 use crate::services::player::{PlayerCommand, RadioSeed, RepeatMode};
@@ -31,6 +31,11 @@ pub enum AppAction {
         start_index: usize,
         context: Option<String>,
     },
+    /// Play a collection shuffled, keeping its first song in place.
+    PlayShuffled {
+        keys: Vec<String>,
+        context: Option<String>,
+    },
     /// Audio files opened from another app or dropped on the window.
     PlayExternal {
         paths: Vec<PathBuf>,
@@ -48,6 +53,10 @@ pub enum AppAction {
         index: usize,
     },
     RemoveAt {
+        index: usize,
+    },
+    /// Put a queue entry directly after the song playing.
+    MoveToPlayNext {
         index: usize,
     },
     Move {
@@ -70,9 +79,6 @@ pub enum AppAction {
     VolumeDown,
     ToggleMute,
     ToggleShuffle,
-    SetShuffle {
-        on: bool,
-    },
     CycleRepeat,
     SetRepeat {
         mode: RepeatMode,
@@ -85,6 +91,11 @@ pub enum AppAction {
     },
     CreatePlaylist {
         name: String,
+    },
+    /// Create a playlist and put the picked songs in it in one step.
+    CreatePlaylistWithSongs {
+        name: String,
+        keys: Vec<String>,
     },
     RenamePlaylist {
         id: i64,
@@ -118,7 +129,6 @@ pub enum AppAction {
         seed: RadioSeed,
         first_keys: Vec<String>,
     },
-    StopRadio,
     SmartShuffle {
         base_keys: Vec<String>,
         pick_keys: Vec<String>,
@@ -166,7 +176,12 @@ pub enum AppAction {
         id: i64,
     },
     SetLevelling(bool),
+    SetTransitions(TransitionMode),
+    SetCrossfadeSeconds(i32),
+    SetAutoplay(bool),
     SetTheme(ThemeMode),
+    /// Finish the first run and open the app.
+    FinishOnboarding,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -206,8 +221,18 @@ pub enum AppAction {
     CloseWindow,
     Quit,
     OpenUrl(String),
+
+    // Files and images handed to the operating system.
     /// Select a file or folder in the system's file manager.
     RevealInFolder(PathBuf),
+    /// Put a file on the clipboard as a file, not as text.
+    CopyFile(PathBuf),
+    /// Write a copy of a file to a location the user picks.
+    SaveFileCopy(PathBuf),
+    /// Copy the Recap story's current card as a PNG.
+    CopyRecapImage,
+    /// Save the Recap story's current card as a PNG.
+    SaveRecapImage,
 }
 
 impl AtticApp {
@@ -229,6 +254,17 @@ impl AtticApp {
                     });
                 }
             }
+            AppAction::PlayShuffled { keys, context } => {
+                if !keys.is_empty() {
+                    self.services.player.send(PlayerCommand::Play {
+                        keys,
+                        start_index: 0,
+                        context_name: context,
+                        position_ms: 0,
+                        shuffle: Some(true),
+                    });
+                }
+            }
             AppAction::PlayExternal { paths } => {
                 for path in paths {
                     self.services.player.send(PlayerCommand::PlayExternal {
@@ -243,8 +279,9 @@ impl AtticApp {
                 self.services
                     .player
                     .send(PlayerCommand::AddToQueue { keys });
-                self.router
-                    .snackbar(attic_core::strings::MESSAGE_ADDED_TO_QUEUE);
+                self.dispatch(AppAction::Snackbar(
+                    attic_core::strings::MESSAGE_ADDED_TO_QUEUE.to_owned(),
+                ));
             }
             AppAction::TogglePlayPause => self.services.player.send(PlayerCommand::PlayPause),
             AppAction::Next => self.services.player.send(PlayerCommand::Next),
@@ -254,6 +291,15 @@ impl AtticApp {
             }
             AppAction::RemoveAt { index } => {
                 self.services.player.send(PlayerCommand::RemoveAt { index })
+            }
+            AppAction::MoveToPlayNext { index } => {
+                let keys = self.services.player.state().keys;
+                if let Some(key) = keys.get(index).cloned() {
+                    self.services.player.send(PlayerCommand::RemoveAt { index });
+                    self.services
+                        .player
+                        .send(PlayerCommand::PlayNext { keys: vec![key] });
+                }
             }
             AppAction::Move { from, to } => {
                 self.services.player.send(PlayerCommand::Move { from, to })
@@ -295,9 +341,6 @@ impl AtticApp {
                 }
             }
             AppAction::ToggleShuffle => self.services.player.send(PlayerCommand::ToggleShuffle),
-            AppAction::SetShuffle { on } => {
-                self.services.player.send(PlayerCommand::SetShuffle(on))
-            }
             AppAction::CycleRepeat => self.services.player.send(PlayerCommand::CycleRepeat),
             AppAction::SetRepeat { mode } => {
                 self.services.player.send(PlayerCommand::SetRepeat(mode))
@@ -315,6 +358,17 @@ impl AtticApp {
             AppAction::CreatePlaylist { name } => {
                 match self.services.user_data.create_playlist(&name) {
                     Ok(id) => self.router.go(Route::Playlist(id)),
+                    Err(error) => log::warn!("cannot create a playlist: {error}"),
+                }
+            }
+            AppAction::CreatePlaylistWithSongs { name, keys } => {
+                match self.services.user_data.create_playlist(&name) {
+                    Ok(id) => {
+                        if let Err(error) = self.services.user_data.add_to_playlist(id, &keys) {
+                            log::warn!("cannot add songs to the new playlist: {error}");
+                        }
+                        self.router.go(Route::Playlist(id));
+                    }
                     Err(error) => log::warn!("cannot create a playlist: {error}"),
                 }
             }
@@ -376,7 +430,6 @@ impl AtticApp {
                     .player
                     .send(PlayerCommand::StartRadio { seed, first_keys });
             }
-            AppAction::StopRadio => self.services.player.send(PlayerCommand::StopRadio),
             AppAction::SmartShuffle {
                 base_keys,
                 pick_keys,
@@ -397,16 +450,30 @@ impl AtticApp {
             AppAction::Back => {
                 self.router.back();
             }
-            AppAction::OpenOverlay(overlay) => self.router.open_overlay(overlay),
+            AppAction::OpenOverlay(overlay) => {
+                self.router.open_overlay(overlay);
+                follow_overlay_panel(self, overlay);
+            }
             AppAction::CloseOverlay(overlay) => self.router.close_overlay(overlay),
-            AppAction::ToggleOverlay(overlay) => self.router.toggle_overlay(overlay),
+            AppAction::ToggleOverlay(overlay) => {
+                self.router.toggle_overlay(overlay);
+                if self.router.has_overlay(overlay) {
+                    follow_overlay_panel(self, overlay);
+                }
+            }
             AppAction::CloseTopmost => {
                 self.router.close_topmost();
             }
-            AppAction::OpenDialog(Dialog::About) => self.about_window = true,
+            AppAction::OpenDialog(Dialog::About) => super::about_window::open(self),
             AppAction::OpenDialog(dialog) => self.router.open_dialog(dialog),
             AppAction::CloseDialog => self.router.close_dialog(),
-            AppAction::OpenMenu(menu) => self.router.open_menu(menu),
+            AppAction::OpenMenu(menu) => {
+                if let Some(anchor) = menu_anchor(&menu, &self.ctx) {
+                    self.views.song_menu.anchor = anchor;
+                    attic_kit::open_menu(&self.ctx, crate::screens::song_menu::menu_id(), anchor);
+                }
+                self.router.open_menu(menu);
+            }
             AppAction::CloseMenu => self.router.close_menu(),
             AppAction::ConfirmRestore { apply_settings } => {
                 self.confirm_restore(apply_settings);
@@ -448,6 +515,24 @@ impl AtticApp {
                     log::warn!("cannot switch volume levelling: {error}");
                 }
             }
+            AppAction::SetTransitions(mode) => {
+                if let Err(error) = self.services.store.set_transition_mode(mode) {
+                    log::warn!("cannot save the transition mode: {error}");
+                }
+                self.services.player.send(PlayerCommand::SettingsChanged);
+            }
+            AppAction::SetCrossfadeSeconds(seconds) => {
+                if let Err(error) = self.services.store.set_crossfade_seconds(seconds) {
+                    log::warn!("cannot save the crossfade length: {error}");
+                }
+                self.services.player.send(PlayerCommand::SettingsChanged);
+            }
+            AppAction::SetAutoplay(on) => {
+                if let Err(error) = self.services.store.set_autoplay(on) {
+                    log::warn!("cannot save autoplay: {error}");
+                }
+                self.services.player.send(PlayerCommand::SettingsChanged);
+            }
             AppAction::SetTheme(mode) => {
                 if let Err(error) = self.services.store.set_theme_mode(mode) {
                     log::warn!("cannot save the theme: {error}");
@@ -469,6 +554,12 @@ impl AtticApp {
                 self.search_focus = true;
             }
             AppAction::TextFieldFocus(focused) => self.text_field_focused = focused,
+            AppAction::FinishOnboarding => {
+                if let Err(error) = self.services.store.set_onboarding_done(true) {
+                    log::warn!("cannot save the first-run decision: {error}");
+                }
+                self.router.pop_to_root();
+            }
 
             AppAction::AddMusicFolder => {
                 self.pending.folders = Some(attic_platform::dialogs::pick_music_folders());
@@ -538,7 +629,36 @@ impl AtticApp {
                         "cannot show {} in the file manager: {error}",
                         path.display()
                     );
+                    self.router
+                        .snackbar(attic_core::strings::DESKTOP_SHOW_IN_FILE_MANAGER_FAILED);
                 }
+            }
+            AppAction::CopyFile(path) => match attic_platform::clipboard::copy_file(&path) {
+                Ok(()) => self
+                    .router
+                    .snackbar(attic_core::strings::DESKTOP_MESSAGE_FILE_COPIED),
+                Err(error) => {
+                    log::warn!("cannot copy {}: {error}", path.display());
+                    self.router
+                        .snackbar(attic_core::strings::DESKTOP_MESSAGE_COPY_FAILED);
+                }
+            },
+            AppAction::SaveFileCopy(path) => {
+                let name = path.file_name().map_or_else(
+                    || path.to_string_lossy().into_owned(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                let dialog = attic_platform::dialogs::save_file_copy(
+                    name.clone(),
+                    attic_core::strings::DESKTOP_SHARE_SAVE_COPY,
+                );
+                self.pending.save_copy = Some((path, dialog));
+            }
+            AppAction::CopyRecapImage => {
+                super::share_image::share_recap_card(self, super::share_image::ShareKind::Copy);
+            }
+            AppAction::SaveRecapImage => {
+                super::share_image::share_recap_card(self, super::share_image::ShareKind::Save);
             }
         }
     }
@@ -573,10 +693,35 @@ impl AtticApp {
             Err(error) => {
                 log::warn!("cannot restore a backup: {error}");
                 self.router
-                    .open_dialog(Dialog::RestoreProblem(error.to_string()));
+                    .open_dialog(Dialog::RestoreProblem(error.problem()));
             }
         }
     }
+}
+
+/// Where a keyboard or shell command opens the song menu.
+fn menu_anchor(menu: &PopupMenu, ctx: &egui::Context) -> Option<attic_kit::MenuAnchor> {
+    let at = ctx.input(|input| input.pointer.latest_pos().unwrap_or(egui::Pos2::ZERO));
+    match menu {
+        PopupMenu::Track { .. } | PopupMenu::NowPlaying | PopupMenu::QueueRow { .. } => {
+            Some(attic_kit::MenuAnchor::AtPointer(at))
+        }
+        PopupMenu::Rail => Some(attic_kit::MenuAnchor::AtPointer(egui::pos2(48.0, 108.0))),
+        PopupMenu::Sort | PopupMenu::FolderSort => None,
+    }
+}
+
+/// Now Playing shows the queue or lyrics in its end half when both are open.
+fn follow_overlay_panel(app: &mut AtticApp, overlay: Overlay) {
+    use crate::model::now_playing::NowPlayingPanel;
+    if !app.router.has_overlay(Overlay::NowPlaying) {
+        return;
+    }
+    app.views.now_playing_panel = match overlay {
+        Overlay::Queue => NowPlayingPanel::UpNext,
+        Overlay::Lyrics => NowPlayingPanel::Lyrics,
+        Overlay::NowPlaying | Overlay::Recap => return,
+    };
 }
 
 fn open_url(url: &str) {
@@ -596,6 +741,8 @@ pub(crate) struct PendingFiles {
     pub folders: Option<PendingDialog<Vec<PathBuf>>>,
     pub backup: Option<PendingDialog<PathBuf>>,
     pub restore: Option<PendingDialog<PathBuf>>,
+    /// The source file and its save dialog, while the user picks a destination.
+    pub save_copy: Option<(PathBuf, PendingDialog<PathBuf>)>,
 }
 
 #[cfg(test)]

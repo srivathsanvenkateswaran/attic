@@ -722,6 +722,34 @@ pub fn add_songs(
     intents
 }
 
+/// The confirmation for removing a music folder from the library.
+pub fn remove_folder(ui: &mut Ui, name: &str) -> Vec<DeletePlaylistIntent> {
+    let body = strings::fmt(strings::DESKTOP_FOLDER_REMOVE_BODY, &[&name]);
+    let title = strings::fmt(strings::DESKTOP_FOLDER_REMOVE_TITLE, &[&name]);
+    let response = dialog(
+        ui,
+        dialog_id("remove_folder"),
+        DialogOpts {
+            width: 400.0,
+            body: Some(&body),
+            confirm: strings::DESKTOP_FOLDER_REMOVE_CONFIRM,
+            dismiss: Some(strings::CANCEL),
+            destructive: true,
+            content_height: None,
+        },
+        DialogHead::Title(&title),
+        |_| {},
+        |_| {},
+    );
+    if response.confirmed {
+        vec![DeletePlaylistIntent::Confirm]
+    } else if response.dismissed {
+        vec![DeletePlaylistIntent::Cancel]
+    } else {
+        Vec::new()
+    }
+}
+
 /// The restore question. Its body is the summary's date and counts.
 pub fn backup_confirm(
     ui: &mut Ui,
