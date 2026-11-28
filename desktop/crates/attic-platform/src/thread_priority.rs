@@ -62,7 +62,8 @@ fn apply_windows(level: Priority) {
 fn apply_linux(level: Priority) {
     if level == Priority::Background {
         // Nice 10 keeps the worker runnable on a loaded machine, unlike a large nice value.
-        // SAFETY: setpriority with PRIO_PROCESS and who 0 addresses the calling process.
+        // SAFETY: with PRIO_PROCESS and who 0, setpriority lowers the calling thread. Linux keeps
+        // nice values per thread.
         unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 10) };
     }
 }
