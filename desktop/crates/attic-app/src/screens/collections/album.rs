@@ -134,3 +134,105 @@ pub fn album(ui: &mut Ui, model: &AlbumModel, covers: &dyn Covers, back: bool) -
     ));
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use attic_core::Library;
+
+    use super::*;
+    use crate::screens::{
+        collections::test_support::{
+            self, album_model, back_center, header_geometry, no_covers, right_click, row_centers,
+            seen, sink,
+        },
+        shots,
+    };
+
+    const SIZE: egui::Vec2 = egui::vec2(1280.0, 800.0);
+
+    fn draw(model: AlbumModel) -> impl FnMut(&mut Ui) -> Vec<AlbumIntent> + 'static {
+        move |ui| album(ui, &model, &no_covers(), true)
+    }
+
+    #[test]
+    fn album_reports_back_controls_byline_and_rows() {
+        let lib: Library = test_support::library();
+        let model = album_model(&lib);
+        let geo = header_geometry(
+            SIZE,
+            true,
+            model.header.clone(),
+            model.controls.clone(),
+            false,
+            false,
+        );
+        let mut harness = sink(SIZE, draw(model.clone()));
+        harness.run();
+        assert!(seen(&harness).is_empty());
+
+        for (at, expected) in [
+            (geo.play.center(), AlbumIntent::Play),
+            (geo.shuffle.center(), AlbumIntent::Shuffle),
+            (geo.add.center(), AlbumIntent::AddToPlaylist),
+            (back_center(), AlbumIntent::Back),
+        ] {
+            test_support::click(&mut harness, at);
+            assert!(
+                seen(&harness).contains(&expected),
+                "no {expected:?} at {at:?}"
+            );
+        }
+
+        let artist_key = model
+            .header
+            .byline
+            .as_ref()
+            .and_then(|byline| byline.open_artist_key.clone())
+            .expect("the invented album's artist link");
+        test_support::click(&mut harness, geo.byline.expect("byline").center());
+        assert!(seen(&harness).contains(&AlbumIntent::OpenArtist(artist_key)));
+
+        let rows = row_centers(model.songs.len(), true);
+        test_support::click(&mut harness, rows[0]);
+        assert!(seen(&harness).contains(&AlbumIntent::PlayRow {
+            keys: model.controls.keys.clone(),
+            index: 0,
+            context: model.controls.context_name.clone(),
+        }));
+        right_click(&mut harness, rows[1]);
+        assert!(
+            seen(&harness)
+                .iter()
+                .any(|intent| matches!(intent, AlbumIntent::RowMenu { .. })),
+            "intents: {:?}",
+            seen(&harness)
+        );
+    }
+
+    #[test]
+    fn album_drawn_beside_the_library_has_no_back() {
+        let lib: Library = test_support::library();
+        let model = album_model(&lib);
+        let mut harness = sink(SIZE, move |ui| album(ui, &model, &no_covers(), false));
+        harness.run();
+        assert!(seen(&harness).is_empty());
+    }
+
+    #[test]
+    fn album_screenshots() {
+        let lib: Library = test_support::library();
+        let model = album_model(&lib);
+        for (width, height, dark, name) in [
+            (1280.0, 800.0, false, "album"),
+            (1280.0, 800.0, true, "album"),
+            (960.0, 640.0, false, "album-960"),
+        ] {
+            match shots::shoot(name, width, height, dark, |ui| {
+                let _ = album(ui, &model, &no_covers(), true);
+            }) {
+                Ok(path) => assert!(path.exists(), "{path:?}"),
+                Err(message) => eprintln!("no GPU for album screenshots here: {message}"),
+            }
+        }
+    }
+}

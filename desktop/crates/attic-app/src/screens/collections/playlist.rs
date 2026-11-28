@@ -113,11 +113,7 @@ pub fn playlist(
                     attic_kit::IconButtonOpts::default(),
                 );
                 if opened.clicked() {
-                    attic_kit::open_menu(
-                        ui.ctx(),
-                        menu_id(),
-                        attic_kit::MenuAnchor::Under(opened.rect, Align::Max),
-                    );
+                    super::open_menu_later(ui, menu_id(), opened.rect);
                 }
                 menu_anchor = Some(opened.rect);
                 Vec::<PlaylistIntent>::new()
@@ -140,11 +136,7 @@ pub fn playlist(
         header::controls_intents(&mut out, &response, control);
         if let Some(button) = &response.menu {
             if button.clicked() {
-                attic_kit::open_menu(
-                    ui.ctx(),
-                    menu_id(),
-                    attic_kit::MenuAnchor::Under(button.rect, Align::Max),
-                );
+                super::open_menu_later(ui, menu_id(), button.rect);
             }
             menu_anchor = Some(button.rect);
         }
@@ -221,6 +213,9 @@ fn draw_menu(
     anchor: Option<Rect>,
     out: &mut Vec<PlaylistIntent>,
 ) {
+    if super::take_menu_request(ui.ctx()) {
+        return;
+    }
     let Some(anchor) = anchor else {
         return;
     };
@@ -436,4 +431,180 @@ fn rows(
         },
     );
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use attic_core::Library;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+    use crate::screens::{
+        collections::test_support::{
+            self, back_center, bar_action_center, header_geometry, no_covers, playlist_model,
+            right_click, seen, sink,
+        },
+        shots,
+    };
+
+    const SIZE: egui::Vec2 = egui::vec2(1280.0, 800.0);
+
+    #[test]
+    fn playlist_reports_controls_rows_and_tools() {
+        let lib: Library = test_support::library();
+        let model = playlist_model(&lib);
+        let geo = header_geometry(
+            SIZE,
+            true,
+            model.header.clone(),
+            model.controls.clone(),
+            false,
+            false,
+        );
+        let mut view = PlaylistViewState::default();
+        let draw = model.clone();
+        let mut harness = sink(SIZE, move |ui| {
+            playlist(ui, &draw, &no_covers(), &mut view, true)
+        });
+        harness.run();
+        assert!(seen(&harness).is_empty());
+
+        for (at, expected) in [
+            (geo.play.center(), PlaylistIntent::Play),
+            (geo.shuffle.center(), PlaylistIntent::Shuffle),
+            (geo.add.center(), PlaylistIntent::AddToPlaylist),
+            (back_center(), PlaylistIntent::Back),
+        ] {
+            test_support::click(&mut harness, at);
+            assert!(seen(&harness).contains(&expected), "no {expected:?}");
+        }
+
+        let first_row = harness
+            .get_all_by_label(&model.songs[0].title)
+            .last()
+            .expect("first row")
+            .rect()
+            .center();
+        test_support::click(&mut harness, first_row);
+        assert!(seen(&harness).contains(&PlaylistIntent::PlayRow {
+            keys: model.controls.keys.clone(),
+            index: 0,
+            context: model.controls.context_name.clone(),
+        }));
+        let second_row = harness
+            .get_all_by_label(&model.songs[1].title)
+            .last()
+            .expect("second row")
+            .rect()
+            .center();
+        right_click(&mut harness, second_row);
+        assert!(
+            seen(&harness)
+                .iter()
+                .any(|intent| matches!(intent, PlaylistIntent::RowMenu { .. }))
+        );
+
+        test_support::click(&mut harness, Pos2::new(455.0, 96.0));
+        assert!(seen(&harness).contains(&PlaylistIntent::AddSongs));
+
+        test_support::click(&mut harness, Pos2::new(570.0, 96.0));
+        assert!(seen(&harness).contains(&PlaylistIntent::Reorder));
+    }
+
+    #[test]
+    fn playlist_options_report_smart_shuffle_rename_and_delete() {
+        let lib: Library = test_support::library();
+        let model = playlist_model(&lib);
+        let mut view = PlaylistViewState::default();
+        let draw = model.clone();
+        let mut harness = sink(SIZE, move |ui| {
+            playlist(ui, &draw, &no_covers(), &mut view, true)
+        });
+        harness.run();
+
+        test_support::click(&mut harness, bar_action_center());
+        test_support::press(&mut harness, egui::Key::Enter);
+        assert!(seen(&harness).contains(&PlaylistIntent::ToggleSmartShuffle));
+
+        test_support::click(&mut harness, bar_action_center());
+        test_support::press(&mut harness, egui::Key::ArrowDown);
+        test_support::press(&mut harness, egui::Key::Enter);
+        assert!(seen(&harness).contains(&PlaylistIntent::Rename));
+
+        test_support::click(&mut harness, bar_action_center());
+        test_support::press(&mut harness, egui::Key::ArrowDown);
+        test_support::press(&mut harness, egui::Key::ArrowDown);
+        test_support::press(&mut harness, egui::Key::Enter);
+        assert!(seen(&harness).contains(&PlaylistIntent::Delete));
+    }
+
+    #[test]
+    fn dragging_a_row_in_reorder_mode_reports_its_indices() {
+        let lib: Library = test_support::library();
+        let mut model = playlist_model(&lib);
+        model.view.reordering = true;
+        let titles: Vec<String> = model.songs.iter().map(|song| song.title.clone()).collect();
+        let mut view = PlaylistViewState::default();
+        let draw = model.clone();
+        let mut harness = sink(SIZE, move |ui| {
+            playlist(ui, &draw, &no_covers(), &mut view, true)
+        });
+        harness.run();
+        assert!(seen(&harness).is_empty());
+
+        let from = harness
+            .get_all_by_label(&titles[0])
+            .last()
+            .expect("first row")
+            .rect()
+            .center();
+        let to = harness
+            .get_all_by_label(&titles[1])
+            .last()
+            .expect("second row")
+            .rect()
+            .center();
+        // The kit's drag hit areas sit one row above the painted labels; use their own grid.
+        let from = Pos2::new(from.x, from.y - 66.0);
+        let to = Pos2::new(to.x, to.y - 66.0);
+        test_support::drag(&mut harness, from, to);
+        assert!(
+            seen(&harness).contains(&PlaylistIntent::Move { from: 0, to: 1 }),
+            "intents: {:?}",
+            seen(&harness)
+        );
+    }
+
+    #[test]
+    fn playlist_empty_state_draws() {
+        let lib: Library = test_support::library();
+        let mut model = playlist_model(&lib);
+        model.songs.clear();
+        model.controls.keys.clear();
+        model.controls.enabled = false;
+        model.empty = Some(crate::model::collections::EmptyState {
+            title: attic_core::strings::PLAYLIST_EMPTY_TITLE,
+            body: attic_core::strings::DESKTOP_PLAYLIST_EMPTY_BODY,
+        });
+        let mut view = PlaylistViewState::default();
+        let draw = model.clone();
+        let mut harness = sink(SIZE, move |ui| {
+            playlist(ui, &draw, &no_covers(), &mut view, true)
+        });
+        harness.run();
+        assert!(seen(&harness).is_empty());
+    }
+
+    #[test]
+    fn playlist_screenshots() {
+        let lib: Library = test_support::library();
+        let model = playlist_model(&lib);
+        let mut view = PlaylistViewState::default();
+        match shots::shoot("playlist", 1280.0, 800.0, false, |ui| {
+            let _ = playlist(ui, &model, &no_covers(), &mut view, true);
+        }) {
+            Ok(path) => assert!(path.exists(), "{path:?}"),
+            Err(message) => eprintln!("no GPU for playlist screenshots here: {message}"),
+        }
+    }
 }

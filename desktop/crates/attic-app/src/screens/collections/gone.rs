@@ -97,3 +97,33 @@ pub(crate) fn gone_with(
     });
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use egui::Pos2;
+
+    use super::*;
+    use crate::screens::{collections::test_support, shots};
+
+    #[test]
+    fn missing_collection_reports_back_from_the_button() {
+        let state = test_support::gone_model();
+        let mut harness =
+            test_support::sink(egui::vec2(1280.0, 800.0), move |ui| gone(ui, &state, true));
+        harness.run();
+        assert!(test_support::seen(&harness).is_empty());
+        test_support::click(&mut harness, Pos2::new(36.0, 32.0));
+        assert!(test_support::seen(&harness).contains(&GoneIntent::Back));
+    }
+
+    #[test]
+    fn missing_collection_screenshots() {
+        let state = test_support::gone_model();
+        match shots::shoot("a-missing-collection", 1280.0, 800.0, false, |ui| {
+            let _ = gone(ui, &state, true);
+        }) {
+            Ok(path) => assert!(path.exists(), "{path:?}"),
+            Err(message) => eprintln!("no GPU for missing-collection screenshots here: {message}"),
+        }
+    }
+}

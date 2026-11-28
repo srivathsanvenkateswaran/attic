@@ -96,11 +96,7 @@ pub fn favourites(
                     attic_kit::IconButtonOpts::default(),
                 );
                 if opened.clicked() {
-                    attic_kit::open_menu(
-                        ui.ctx(),
-                        menu_id(),
-                        attic_kit::MenuAnchor::Under(opened.rect, Align::Max),
-                    );
+                    super::open_menu_later(ui, menu_id(), opened.rect);
                 }
                 menu_anchor = Some(opened.rect);
                 Vec::<LikedIntent>::new()
@@ -124,11 +120,7 @@ pub fn favourites(
         header::controls_intents(&mut out, &response, control);
         if show_menu && let Some(button) = &response.menu {
             if button.clicked() {
-                attic_kit::open_menu(
-                    ui.ctx(),
-                    menu_id(),
-                    attic_kit::MenuAnchor::Under(button.rect, Align::Max),
-                );
+                super::open_menu_later(ui, menu_id(), button.rect);
             }
             menu_anchor = Some(button.rect);
         }
@@ -182,6 +174,9 @@ fn draw_menu(
     anchor: Option<egui::Rect>,
     out: &mut Vec<LikedIntent>,
 ) {
+    if super::take_menu_request(ui.ctx()) {
+        return;
+    }
     let Some(anchor) = anchor else {
         return;
     };
@@ -203,4 +198,96 @@ fn draw_menu(
             }
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use attic_core::Library;
+
+    use super::*;
+    use crate::screens::{
+        collections::test_support::{
+            self, back_center, bar_action_center, header_geometry, liked_model, no_covers,
+            right_click, row_centers, seen, sink,
+        },
+        shots,
+    };
+
+    const SIZE: egui::Vec2 = egui::vec2(1280.0, 800.0);
+
+    #[test]
+    fn favourites_reports_controls_rows_and_smart_shuffle() {
+        let lib: Library = test_support::library();
+        let model = liked_model(&lib);
+        let geo = header_geometry(
+            SIZE,
+            true,
+            model.header.clone(),
+            model.controls.clone(),
+            false,
+            true,
+        );
+        let draw = model.clone();
+        let mut harness = sink(SIZE, move |ui| favourites(ui, &draw, &no_covers(), true));
+        harness.run();
+        assert!(seen(&harness).is_empty());
+
+        for (at, expected) in [
+            (geo.play.center(), LikedIntent::Play),
+            (geo.shuffle.center(), LikedIntent::Shuffle),
+            (geo.add.center(), LikedIntent::AddToPlaylist),
+            (back_center(), LikedIntent::Back),
+        ] {
+            test_support::click(&mut harness, at);
+            assert!(seen(&harness).contains(&expected), "no {expected:?}");
+        }
+
+        let rows = row_centers(model.songs.len(), true);
+        test_support::click(&mut harness, rows[0]);
+        assert!(seen(&harness).contains(&LikedIntent::PlayRow {
+            keys: model.controls.keys.clone(),
+            index: 0,
+            context: model.controls.context_name.clone(),
+        }));
+        right_click(&mut harness, rows[1]);
+        assert!(
+            seen(&harness)
+                .iter()
+                .any(|intent| matches!(intent, LikedIntent::RowMenu { .. }))
+        );
+
+        test_support::click(&mut harness, bar_action_center());
+        test_support::press(&mut harness, egui::Key::Enter);
+        assert!(seen(&harness).contains(&LikedIntent::ToggleSmartShuffle));
+    }
+
+    #[test]
+    fn favourites_reports_the_empty_state() {
+        let lib: Library = test_support::library();
+        let mut model = liked_model(&lib);
+        model.songs.clear();
+        model.controls.keys.clear();
+        model.controls.enabled = false;
+        model.menu_available = false;
+        model.empty = Some(crate::model::collections::EmptyState {
+            title: attic_core::strings::FAVOURITES_EMPTY_TITLE,
+            body: attic_core::strings::DESKTOP_FAVOURITES_EMPTY_BODY,
+        });
+        let draw = model.clone();
+        let mut harness = sink(SIZE, move |ui| favourites(ui, &draw, &no_covers(), true));
+        harness.run();
+        assert!(seen(&harness).is_empty());
+    }
+
+    #[test]
+    fn favourites_screenshots() {
+        let lib: Library = test_support::library();
+        let model = liked_model(&lib);
+        match shots::shoot("favourites", 1280.0, 800.0, false, |ui| {
+            let _ = favourites(ui, &model, &no_covers(), true);
+        }) {
+            Ok(path) => assert!(path.exists(), "{path:?}"),
+            Err(message) => eprintln!("no GPU for favourites screenshots here: {message}"),
+        }
+    }
 }

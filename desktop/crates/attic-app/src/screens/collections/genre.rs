@@ -210,3 +210,127 @@ fn rows(
     );
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use attic_core::{Library, strings};
+    use egui::Pos2;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+    use crate::{
+        model::collections::{GoneKind, GoneState},
+        screens::{
+            collections::test_support::{
+                self, album_tile, back_center, bar_action_center, genre_model, header_geometry,
+                no_covers, right_click, seen, sink,
+            },
+            shots,
+        },
+    };
+
+    const SIZE: egui::Vec2 = egui::vec2(1280.0, 800.0);
+
+    fn model(lib: &Library) -> GenreModel {
+        let mut model = genre_model(lib);
+        model.albums = vec![album_tile(lib)];
+        model
+    }
+
+    #[test]
+    fn genre_reports_controls_radio_rows_and_an_album() {
+        let lib: Library = test_support::library();
+        let model = model(&lib);
+        let radio = model.radio.as_ref();
+        let geo = header_geometry(
+            SIZE,
+            true,
+            model.header.clone(),
+            model.controls.clone(),
+            radio.is_some(),
+            false,
+        );
+        let draw = model.clone();
+        let mut harness = sink(SIZE, move |ui| genre(ui, &draw, &no_covers(), true));
+        harness.run();
+        assert!(seen(&harness).is_empty());
+
+        for (at, expected) in [
+            (geo.play.center(), GenreIntent::Play),
+            (geo.shuffle.center(), GenreIntent::Shuffle),
+            (geo.radio.expect("radio").center(), GenreIntent::Radio),
+            (bar_action_center(), GenreIntent::AddToPlaylist),
+            (back_center(), GenreIntent::Back),
+        ] {
+            test_support::click(&mut harness, at);
+            assert!(seen(&harness).contains(&expected), "no {expected:?}");
+        }
+
+        let first_row = harness
+            .get_all_by_label(&model.songs[0].title)
+            .last()
+            .expect("first row")
+            .rect()
+            .center();
+        test_support::click(&mut harness, first_row);
+        assert!(seen(&harness).contains(&GenreIntent::PlayRow {
+            keys: model.controls.keys.clone(),
+            index: 0,
+            context: model.controls.context_name.clone(),
+        }));
+        let second_row = harness
+            .get_all_by_label(&model.songs[1].title)
+            .last()
+            .expect("second row")
+            .rect()
+            .center();
+        right_click(&mut harness, second_row);
+        assert!(
+            seen(&harness)
+                .iter()
+                .any(|intent| matches!(intent, GenreIntent::RowMenu { .. }))
+        );
+
+        test_support::click(&mut harness, Pos2::new(430.0, 260.0));
+        assert!(
+            seen(&harness)
+                .iter()
+                .any(|intent| matches!(intent, GenreIntent::OpenAlbum(_)))
+        );
+    }
+
+    #[test]
+    fn genre_loading_and_gone_states_draw() {
+        let lib: Library = test_support::library();
+        let mut model = model(&lib);
+        model.state = CollectionState::Loading;
+        let loading = model.clone();
+        let mut harness = sink(SIZE, move |ui| genre(ui, &loading, &no_covers(), true));
+        harness.run();
+        assert!(seen(&harness).is_empty());
+
+        model.state = CollectionState::Gone(GoneState {
+            kind: GoneKind::Playlist,
+            title: strings::COLLECTION_GENRE_GONE,
+            body: strings::DESKTOP_COLLECTION_GONE_BODY,
+            back: strings::BACK,
+        });
+        let draw = model.clone();
+        let mut harness = sink(SIZE, move |ui| genre(ui, &draw, &no_covers(), true));
+        harness.run();
+        test_support::click(&mut harness, Pos2::new(36.0, 32.0));
+        assert!(seen(&harness).contains(&GenreIntent::Back));
+    }
+
+    #[test]
+    fn genre_screenshots() {
+        let lib: Library = test_support::library();
+        let model = model(&lib);
+        match shots::shoot("genre", 1280.0, 800.0, false, |ui| {
+            let _ = genre(ui, &model, &no_covers(), true);
+        }) {
+            Ok(path) => assert!(path.exists(), "{path:?}"),
+            Err(message) => eprintln!("no GPU for genre screenshots here: {message}"),
+        }
+    }
+}

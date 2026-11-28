@@ -672,7 +672,7 @@ pub(crate) fn start<T>(
     let mut pressed_back = false;
     if frame.two_panes && back {
         let bar_rect = Rect::from_min_max(
-            Pos2::new(left + frame.start, top),
+            Pos2::new(left + frame.start - 16.0, top),
             Pos2::new(left + frame.pane, top + attic_kit::space::DETAIL_BAR),
         );
         let mut bar_ui = ui.new_child(UiBuilder::new().max_rect(bar_rect));
@@ -682,7 +682,7 @@ pub(crate) fn start<T>(
         pressed_back = bar.back;
     } else if frame.two_panes {
         let bar_rect = Rect::from_min_max(
-            Pos2::new(left + frame.start, top),
+            Pos2::new(left + frame.start - 16.0, top),
             Pos2::new(left + frame.pane, top + attic_kit::space::DETAIL_BAR),
         );
         let mut bar_ui = ui.new_child(UiBuilder::new().max_rect(bar_rect));

@@ -217,3 +217,99 @@ fn rows(
     );
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use attic_core::Library;
+    use egui::Pos2;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+    use crate::screens::{
+        collections::test_support::{
+            self, album_tile, artist_model, back_center, header_geometry, no_covers, right_click,
+            seen, sink,
+        },
+        shots,
+    };
+
+    const SIZE: egui::Vec2 = egui::vec2(1280.0, 800.0);
+
+    fn model(lib: &Library) -> ArtistModel {
+        let mut model = artist_model(lib);
+        model.albums = vec![album_tile(lib)];
+        model
+    }
+
+    #[test]
+    fn artist_reports_controls_rows_and_an_album() {
+        let lib: Library = test_support::library();
+        let model = model(&lib);
+        let geo = header_geometry(
+            SIZE,
+            true,
+            model.header.clone(),
+            model.controls.clone(),
+            false,
+            false,
+        );
+        let draw = model.clone();
+        let mut harness = sink(SIZE, move |ui| artist(ui, &draw, &no_covers(), true));
+        harness.run();
+        assert!(seen(&harness).is_empty());
+
+        for (at, expected) in [
+            (geo.play.center(), ArtistIntent::Play),
+            (geo.shuffle.center(), ArtistIntent::Shuffle),
+            (geo.add.center(), ArtistIntent::AddToPlaylist),
+            (back_center(), ArtistIntent::Back),
+        ] {
+            test_support::click(&mut harness, at);
+            assert!(seen(&harness).contains(&expected), "no {expected:?}");
+        }
+
+        let first_row = harness
+            .get_all_by_label(&model.songs[0].title)
+            .last()
+            .expect("first row")
+            .rect()
+            .center();
+        test_support::click(&mut harness, first_row);
+        assert!(seen(&harness).contains(&ArtistIntent::PlayRow {
+            keys: model.controls.keys.clone(),
+            index: 0,
+            context: model.controls.context_name.clone(),
+        }));
+        let second_row = harness
+            .get_all_by_label(&model.songs[1].title)
+            .last()
+            .expect("second row")
+            .rect()
+            .center();
+        right_click(&mut harness, second_row);
+        assert!(
+            seen(&harness)
+                .iter()
+                .any(|intent| matches!(intent, ArtistIntent::RowMenu { .. }))
+        );
+
+        test_support::click(&mut harness, Pos2::new(430.0, 520.0));
+        assert!(
+            seen(&harness)
+                .iter()
+                .any(|intent| matches!(intent, ArtistIntent::OpenAlbum(_)))
+        );
+    }
+
+    #[test]
+    fn artist_screenshots() {
+        let lib: Library = test_support::library();
+        let model = model(&lib);
+        match shots::shoot("artist", 1280.0, 800.0, false, |ui| {
+            let _ = artist(ui, &model, &no_covers(), true);
+        }) {
+            Ok(path) => assert!(path.exists(), "{path:?}"),
+            Err(message) => eprintln!("no GPU for artist screenshots here: {message}"),
+        }
+    }
+}

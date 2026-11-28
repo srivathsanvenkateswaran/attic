@@ -154,6 +154,41 @@ pub(crate) fn push_controls<T>(
     }
 }
 
+/// Open a page's menu on the frame after its button was clicked.
+///
+/// The kit's `menu` treats a click outside itself as dismissive. Opening during the click frame
+/// would let that same click close the menu at once, so the request is held until the next frame.
+#[derive(Clone, Default)]
+struct PendingMenu(Option<(egui::Id, egui::Rect)>);
+
+pub(crate) fn open_menu_later(ui: &mut egui::Ui, id: egui::Id, anchor: egui::Rect) {
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            egui::Id::NULL.with("collections::pending_menu"),
+            PendingMenu(Some((id, anchor))),
+        );
+    });
+    ui.ctx().request_repaint();
+}
+
+/// Take a pending menu request and open it. Returns true on the frame it was opened.
+pub(crate) fn take_menu_request(ctx: &egui::Context) -> bool {
+    let pending: PendingMenu = ctx
+        .data_mut(|data| data.remove_temp(egui::Id::NULL.with("collections::pending_menu")))
+        .unwrap_or_default();
+    match pending.0 {
+        Some((id, anchor)) => {
+            attic_kit::open_menu(
+                ctx,
+                id,
+                attic_kit::MenuAnchor::Under(anchor, egui::Align::Max),
+            );
+            true
+        }
+        None => false,
+    }
+}
+
 /// Put a collection's end pane into one scrolling column with the kit's overlay bar.
 pub(crate) fn list_scroll<T>(
     ui: &mut egui::Ui,
@@ -161,8 +196,15 @@ pub(crate) fn list_scroll<T>(
     id: egui::Id,
     add: impl FnOnce(&mut egui::Ui) -> Vec<T>,
 ) -> Vec<T> {
-    let top = ui.cursor().top();
-    let bottom = ui.min_rect().bottom();
+    // In two panes the list starts under the detail bar, level with the card, not below it: the
+    // card occupies the start pane and can be taller than the bar. In one column it follows the
+    // card, with the kind's gap already added by the page.
+    let top = if frame.two_panes {
+        ui.min_rect().top() + if frame.back { space::DETAIL_BAR } else { 0.0 } + frame.gap()
+    } else {
+        ui.cursor().top()
+    };
+    let bottom = ui.max_rect().bottom();
     let left = ui.min_rect().left();
     let region = egui::Rect::from_min_max(
         egui::pos2(left + frame.cells.min.x, top),
@@ -255,8 +297,7 @@ pub(crate) fn song_rect(frame: &Frame, top: f32, index: usize, count: usize) -> 
     } else {
         0.0
     };
-    let cell_width =
-        ((frame.cells.width() - 32.0 - gap * (columns - 1) as f32) / columns as f32).max(0.0);
+    let cell_width = ((frame.cells.width() - gap * (columns - 1) as f32) / columns as f32).max(0.0);
     let x = frame.cells.min.x + column as f32 * (cell_width + gap);
     Rect::from_min_size(
         egui::pos2(x, top + line as f32 * pitch),
@@ -271,7 +312,7 @@ pub(crate) mod test_support {
     use attic_core::{
         Album, Library, RawTrack, genres::Genre, library_builder, strings::CONTEXT_FAVOURITES,
     };
-    use attic_kit::Scheme;
+    use attic_kit::{Scheme, space};
     use egui::{Event, Key, PointerButton, Pos2, RawInput, Rect};
 
     use crate::{
@@ -599,6 +640,7 @@ pub(crate) mod test_support {
         let intents: Arc<Mutex<Vec<T>>> = Arc::new(Mutex::new(Vec::new()));
         egui_kittest::Harness::builder()
             .with_size(size)
+            .with_max_steps(240)
             .with_context_setup(|ctx| {
                 attic_kit::install(ctx);
                 attic_kit::set_app_scheme(ctx, &Scheme::app(false));
@@ -653,16 +695,20 @@ pub(crate) mod test_support {
 
     /// Drag a row from `from` to `to`, landing with a release.
     pub fn drag<S>(harness: &mut egui_kittest::Harness<'_, S>, from: Pos2, to: Pos2) {
+        // Autoscroll can repaint forever while a drag is held, so step a bounded number of frames.
         harness.hover_at(from);
-        harness.run();
+        harness.run_steps(2);
         harness.drag_at(from);
-        harness.run();
-        harness.hover_at(Pos2::new(from.x, from.y + 8.0));
-        harness.run();
+        harness.run_steps(2);
+        harness.hover_at(Pos2::new(
+            from.x + (to.x - from.x) * 0.25,
+            from.y + (to.y - from.y) * 0.25,
+        ));
+        harness.run_steps(2);
         harness.hover_at(to);
-        harness.run();
+        harness.run_steps(2);
         harness.drop_at(to);
-        harness.run();
+        harness.run_steps(2);
     }
 
     /// Press a key and let the menu handle it.
@@ -677,5 +723,89 @@ pub(crate) mod test_support {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
             ..RawInput::default()
         }
+    }
+
+    /// A harness that collects every intent a page returns, over any number of frames.
+    pub fn sink<T, F>(
+        size: egui::Vec2,
+        mut draw: F,
+    ) -> egui_kittest::Harness<'static, Arc<Mutex<Vec<T>>>>
+    where
+        T: Send + 'static,
+        F: FnMut(&mut egui::Ui) -> Vec<T> + 'static,
+    {
+        let intents = Arc::new(Mutex::new(Vec::new()));
+        egui_kittest::Harness::builder()
+            .with_size(size)
+            .with_max_steps(240)
+            .with_context_setup(|ctx| {
+                attic_kit::install(ctx);
+                attic_kit::set_app_scheme(ctx, &Scheme::app(false));
+            })
+            .build_ui_state(
+                move |ui, state| {
+                    state.lock().expect("intent sink").extend(draw(ui));
+                },
+                intents,
+            )
+    }
+
+    /// The intents collected so far by a [`sink`] harness.
+    pub fn seen<T: Clone + Send + 'static>(
+        harness: &egui_kittest::Harness<'_, Arc<Mutex<Vec<T>>>>,
+    ) -> Vec<T> {
+        harness.state().lock().expect("intents").clone()
+    }
+
+    /// Measure a header in a first frame, so a test can click the same rectangles a page drew.
+    #[allow(clippy::too_many_arguments)]
+    pub fn header_geometry(
+        size: egui::Vec2,
+        back: bool,
+        header: CollectionHeader,
+        controls: PlayControls,
+        radio: bool,
+        menu: bool,
+    ) -> super::header::Geometry {
+        let found = Arc::new(Mutex::new(None));
+        let slot = found.clone();
+        let mut harness = harness(size, move |ui| {
+            let frame = super::Frame::new(ui.available_width(), back);
+            let mut slot = slot.lock().expect("geometry slot");
+            if slot.is_none() {
+                *slot = Some(super::header::geometry(
+                    ui, &frame, &header, &controls, radio, menu,
+                ));
+            }
+        });
+        harness.run();
+        found.lock().expect("geometry").clone().expect("geometry")
+    }
+
+    /// Where a page's song rows sit in its columns, for a frame test's clicks.
+    pub fn row_centers(count: usize, back: bool) -> Vec<Pos2> {
+        let frame = super::Frame::new(1280.0, back);
+        let top = if back && frame.two_panes {
+            space::DETAIL_BAR
+        } else {
+            0.0
+        } + frame.gap();
+        (0..count)
+            .map(|index| {
+                let rect = super::song_rect(&frame, top, index, count);
+                // The kit's trailing button sits after the text; click over the lead and title.
+                Pos2::new(rect.min.x + 100.0, rect.center().y)
+            })
+            .collect()
+    }
+
+    /// Centre of the detail bar's Back button on an own screen.
+    pub fn back_center() -> Pos2 {
+        Pos2::new(super::Frame::new(1280.0, true).start + 20.0, 32.0)
+    }
+
+    /// Centre of the detail bar's trailing action button.
+    pub fn bar_action_center() -> Pos2 {
+        Pos2::new(1280.0 - 8.0 - 12.0 - 24.0, 32.0)
     }
 }

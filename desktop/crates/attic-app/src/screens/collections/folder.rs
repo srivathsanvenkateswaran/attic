@@ -115,3 +115,73 @@ pub fn folder(
     ));
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use attic_core::Library;
+
+    use super::*;
+    use crate::screens::{
+        collections::test_support::{
+            self, back_center, folder_model, header_geometry, no_covers, right_click, row_centers,
+            seen, sink,
+        },
+        shots,
+    };
+
+    const SIZE: egui::Vec2 = egui::vec2(1280.0, 800.0);
+
+    #[test]
+    fn folder_reports_controls_and_rows() {
+        let lib: Library = test_support::library();
+        let model = folder_model(&lib);
+        let geo = header_geometry(
+            SIZE,
+            true,
+            model.header.clone(),
+            model.controls.clone(),
+            false,
+            false,
+        );
+        let draw = model.clone();
+        let mut harness = sink(SIZE, move |ui| folder(ui, &draw, &no_covers(), true));
+        harness.run();
+        assert!(seen(&harness).is_empty());
+
+        for (at, expected) in [
+            (geo.play.center(), FolderIntent::Play),
+            (geo.shuffle.center(), FolderIntent::Shuffle),
+            (geo.add.center(), FolderIntent::AddToPlaylist),
+            (back_center(), FolderIntent::Back),
+        ] {
+            test_support::click(&mut harness, at);
+            assert!(seen(&harness).contains(&expected), "no {expected:?}");
+        }
+
+        let rows = row_centers(model.songs.len(), true);
+        test_support::click(&mut harness, rows[0]);
+        assert!(seen(&harness).contains(&FolderIntent::PlayRow {
+            keys: model.controls.keys.clone(),
+            index: 0,
+            context: model.controls.context_name.clone(),
+        }));
+        right_click(&mut harness, rows[1]);
+        assert!(
+            seen(&harness)
+                .iter()
+                .any(|intent| matches!(intent, FolderIntent::RowMenu { .. }))
+        );
+    }
+
+    #[test]
+    fn folder_screenshots() {
+        let lib: Library = test_support::library();
+        let model = folder_model(&lib);
+        match shots::shoot("folder-playlist", 1280.0, 800.0, false, |ui| {
+            let _ = folder(ui, &model, &no_covers(), true);
+        }) {
+            Ok(path) => assert!(path.exists(), "{path:?}"),
+            Err(message) => eprintln!("no GPU for folder screenshots here: {message}"),
+        }
+    }
+}
