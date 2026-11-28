@@ -476,6 +476,19 @@ pub fn menu(
                         );
                         let response =
                             ui.interact(row, id.with(("item", item_index)), Sense::click());
+                        response.widget_info(|| match item.checked {
+                            Some(checked) => egui::WidgetInfo::selected(
+                                egui::Role::CheckBox,
+                                item.enabled,
+                                checked,
+                                item.label,
+                            ),
+                            None => egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                item.enabled,
+                                item.label,
+                            ),
+                        });
                         let selected = enabled.contains(&item_index)
                             && (Some(item_index) == picked || response.clicked());
                         if selected {
@@ -891,6 +904,51 @@ mod tests {
         crate::install(&ctx);
         crate::set_app_scheme(&ctx, &crate::Scheme::app(false));
         ctx
+    }
+
+    #[test]
+    fn menu_items_expose_their_labels_and_checked_state() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+
+        let id = Id::NULL.with("accessible-menu");
+        let at = pos2(200.0, 100.0);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .with_context_setup(move |ctx| {
+                crate::install(ctx);
+                crate::set_app_scheme(ctx, &crate::Scheme::app(false));
+                open_context_menu(ctx, id, at);
+            })
+            .build_ui(move |ui| {
+                let _ = menu(ui, id, MenuAnchor::AtPointer(at), |items| {
+                    items.item(MenuItem::new("Artist"));
+                    items.item(MenuItem {
+                        label: "Smart shuffle",
+                        checked: Some(true),
+                        ..MenuItem::new("")
+                    });
+                    items.item(MenuItem {
+                        label: "Equaliser",
+                        checked: Some(false),
+                        ..MenuItem::new("")
+                    });
+                });
+            });
+        harness.run_steps(2);
+
+        let artist = harness.get_by_label("Artist");
+        assert_eq!(artist.accesskit_node().role(), egui::Role::Button);
+        let shuffle = harness.get_by_label("Smart shuffle");
+        assert_eq!(shuffle.accesskit_node().role(), egui::Role::CheckBox);
+        assert_eq!(
+            shuffle.accesskit_node().toggled(),
+            Some(egui::accesskit::Toggled::True)
+        );
+        let equaliser = harness.get_by_label("Equaliser");
+        assert_eq!(
+            equaliser.accesskit_node().toggled(),
+            Some(egui::accesskit::Toggled::False)
+        );
     }
 
     fn text_shapes(shapes: &[egui::epaint::Shape], text: &str) -> Vec<egui::epaint::TextShape> {
