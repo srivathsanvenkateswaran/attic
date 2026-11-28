@@ -11,7 +11,7 @@ Windows and Linux round, which starts when macOS is done.
 |---|---|---|---|
 | Window chrome | transparent title bar, 28 pt title strip | system title bar, title strip 0 tall | system title bar, title strip 0 tall |
 | App menu | menu bar (muda `init_for_nsapp`) | opened from the rail's mark | opened from the rail's mark |
-| Now Playing and media keys | MPNowPlayingInfoCenter (souvlaki) | SMTC (souvlaki, needs the HWND) | MPRIS over D-Bus (souvlaki, zbus) |
+| Now Playing and media keys | MPNowPlayingInfoCenter (souvlaki) | SMTC (souvlaki, needs the HWND) | Attic's MPRIS service on zbus: live Position, Seeked, per-song trackid |
 | Menu-bar or tray mini player | status item, template icon | tray icon, coloured 32 px | AppIndicator, GTK 3 |
 | Audio output | CoreAudio (cpal) | WASAPI shared mode (cpal) | ALSA, PulseAudio or PipeWire through ALSA (cpal) |
 | Power for analysis | `pmset -g batt` | GetSystemPowerStatus | /sys/class/power_supply |

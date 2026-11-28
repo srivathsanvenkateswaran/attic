@@ -6,7 +6,7 @@ The Linux port is assembled on macOS from the same workspace as the macOS app. I
 
 | Crate | Choice | Effect on Linux |
 | --- | --- | --- |
-| `souvlaki` 0.9 | `default-features = false` in `desktop/Cargo.toml`, `use_zbus` in `desktop/crates/attic-platform/Cargo.toml` under `cfg(target_os = "linux")` | MPRIS runs on zbus, written in pure Rust. The `dbus` and `dbus-crossroads` crates, which need libdbus headers, are not built. The default features are off on macOS too, but souvlaki's macOS backend has no features, so that build is unchanged. |
+| `zbus` 5 | Linux dependency of `attic-platform` | Attic runs its own MPRIS service: live `Position`, `Seeked`, per-song `mpris:trackid`, cover art from the cache. Pure Rust, so no libdbus headers are needed. souvlaki stays on macOS and Windows. |
 | `rfd` 0.18 | left at its defaults, `xdg-portal` and `wayland` | File dialogs go through the XDG Desktop Portal, not GTK. This version of `rfd` does not use `ashpd`; it declares the portal D-Bus calls itself, loads libdbus at runtime and falls back to Zenity. A GTK build dependency is avoided, but a portal backend and Zenity are still needed at runtime. |
 | `tray-icon` 0.27 | left at its default, `libappindicator` | The tray needs GTK 3 development files at build time and either `libayatana-appindicator3.so.1` or `libappindicator3.so.1` at runtime. Its `libappindicator` feature turns on `muda/gtk3`, so the native menus need GTK as well. The alternative `ksni` backend removes GTK, but it delivers tray click events and would change the click behaviour this app relies on, so it was not chosen. |
 | `eframe` 0.37, `winit` 0.30 | defaults: `wgpu`, `x11`, `wayland` | winit loads X11 and Wayland libraries at runtime. wgpu needs a Vulkan loader and driver, or Mesa. Checking `attic-platform` on its own makes `rfd` ask pkg-config for `wayland-client`; a full app build also enables winit's `wayland-dlopen` and skips that probe. |
@@ -79,6 +79,14 @@ winit picks Wayland when `WAYLAND_DISPLAY` is set and X11 otherwise. Starting At
 The tray is the part that depends on the desktop. On KDE Plasma the Status Notifier Item is built in. On GNOME the shell needs the AppIndicator / KStatusNotifierItem extension (`gnome-shell-extension-appindicator`, or the same extension from GNOME Extensions); without it the tray icon does not appear. Other Wayland compositors need a panel with Status Notifier Item support, such as a recent Waybar. On X11 a classic system tray works with the same AppIndicator library.
 
 Dialogs work on both display servers through the portal. The wlroots portal backend does not implement the file chooser interface that `rfd` uses, so a GNOME, KDE or GTK portal backend has to be present. Zenity shows message dialogs and covers file dialogs when the portal is unavailable.
+
+### What Wayland cannot do yet
+
+winit 0.30 has no implementation of `focus_window` on Wayland, so `ViewportCommand::Focus` does nothing there. A click on the tray icon or a media key cannot raise Attic's window. Click the app's window or its icon in the dock or taskbar instead; there the compositor handles focus. Adding a window to the front needs `xdg_activation_v1`, which winit 0.30 does not expose through eframe.
+
+winit 0.30 also has no drag and drop on Wayland. Dropping a folder or audio file onto Attic's window does nothing. Use **Add Music Folder…** (Ctrl+O, or the application menu from the rail's mark) for folders, and open audio files from the file manager or the command line. Drag and drop works on X11.
+
+The mini player uses the tray icon's reported rect when it has one. GNOME needs the AppIndicator / KStatusNotifierItem extension before the icon appears, and the extension does not always report a rect. With no rect the pop-over goes to the top-end corner of the primary monitor's work area, clear of GNOME Shell's top bar and any dash; on KDE and Windows, where the panel is at the bottom, it goes to the bottom-end corner. eframe exposes the current monitor's size but not its position or the panel's insets, so Attic queries winit for monitor positions and takes the panel thickness from the tray rect. A GNOME panel with no reported rect uses a 48-point inset.
 
 ## Build and bundle
 

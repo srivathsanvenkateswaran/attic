@@ -1,13 +1,13 @@
-//! System Now Playing metadata, media keys and transport commands, wrapped around souvlaki.
+//! System Now Playing metadata, media keys and transport commands.
 //!
-//! macOS registers remote commands against the app's run loop. Create [`MediaControls`] on the main
-//! thread in eframe's creation callback, after the window exists, and keep it in the app struct for
-//! as long as the app runs. Dropping it detaches the handlers. Linux uses MPRIS over D-Bus; Windows
-//! registers SMTC against the window's HWND. Get that handle from eframe with [`window_hwnd`],
-//! passing `&cc` in the app creator or `&frame` in `update`.
+//! macOS and Windows use souvlaki. Create [`MediaControls`] on the main thread in eframe's creation
+//! callback, after the window exists, and keep it in the app struct for as long as the app runs.
+//! Dropping it detaches the handlers. Linux runs Attic's own MPRIS service on zbus: it holds a
+//! position anchor and answers `Position` with anchor + elapsed while playing, and emits `Seeked`
+//! when the app publishes a seek.
 //!
-//! Position is published as an anchor when playback state changes or the user seeks. The system
-//! advances the elapsed time itself, so routine progress reports do not need to be sent again.
+//! When there is no session bus, the Linux service logs once and leaves the app running without
+//! media controls. The command channel stays usable.
 
 use std::ffi::c_void;
 use std::fmt::Write as _;
@@ -15,6 +15,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Receiver;
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 use souvlaki::{MediaControlEvent, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig};
 
 /// How far a reported position may drift before it counts as a seek.
@@ -115,14 +117,22 @@ pub struct TrackMetadata<'a> {
 #[derive(Debug, thiserror::Error)]
 pub enum MediaControlsError {
     /// The platform backend refused a registration or update.
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
     #[error("system media controls refused the request: {0}")]
     System(#[from] souvlaki::Error),
+    /// The MPRIS thread stopped, usually because there is no session bus.
+    #[cfg(target_os = "linux")]
+    #[error("MPRIS is not running")]
+    Unavailable,
 }
 
 /// A handle to the system's media controls. Commands arrive on a crossbeam channel.
 #[derive(Debug)]
 pub struct MediaControls {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
     inner: souvlaki::MediaControls,
+    #[cfg(target_os = "linux")]
+    inner: crate::mpris::MprisControls,
     commands: Receiver<MediaCommand>,
     state: PlaybackState,
     position: Duration,
@@ -134,19 +144,31 @@ impl MediaControls {
     /// Register with the system. Only Windows uses `hwnd`: pass [`window_hwnd`] of the eframe
     /// `CreationContext`, and `None` elsewhere.
     pub fn new(app_name: &str, hwnd: Option<*mut c_void>) -> Result<Self, MediaControlsError> {
-        let dbus = dbus_name(app_name);
-        let config = PlatformConfig {
-            display_name: app_name,
-            dbus_name: &dbus,
-            hwnd,
-        };
-        let mut inner = souvlaki::MediaControls::new(config)?;
         let (tx, rx) = crossbeam_channel::unbounded();
-        inner.attach(move |event| {
-            if let Some(command) = command_from_event(event) {
-                let _ = tx.send(command);
-            }
-        })?;
+
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
+        let inner = {
+            let dbus = dbus_name(app_name);
+            let config = PlatformConfig {
+                display_name: app_name,
+                dbus_name: &dbus,
+                hwnd,
+            };
+            let mut inner = souvlaki::MediaControls::new(config)?;
+            inner.attach(move |event| {
+                if let Some(command) = command_from_event(event) {
+                    let _ = tx.send(command);
+                }
+            })?;
+            inner
+        };
+
+        #[cfg(target_os = "linux")]
+        let inner = {
+            let _ = (app_name, hwnd);
+            crate::mpris::MprisControls::new(tx)
+        };
+
         Ok(Self {
             inner,
             commands: rx,
@@ -169,15 +191,24 @@ impl MediaControls {
 
     /// Publish the song's title, artist, album, length and local cover art.
     pub fn set_metadata(&mut self, metadata: TrackMetadata<'_>) -> Result<(), MediaControlsError> {
-        let cover = metadata.cover.map(cover_url);
         self.duration = metadata.duration;
-        self.inner.set_metadata(MediaMetadata {
-            title: metadata.title,
-            artist: metadata.artist,
-            album: metadata.album,
-            duration: metadata.duration,
-            cover_url: cover.as_deref(),
-        })?;
+
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
+        {
+            let cover = metadata.cover.map(cover_url);
+            self.inner.set_metadata(MediaMetadata {
+                title: metadata.title,
+                artist: metadata.artist,
+                album: metadata.album,
+                duration: metadata.duration,
+                cover_url: cover.as_deref(),
+            })?;
+        }
+
+        #[cfg(target_os = "linux")]
+        self.inner
+            .set_metadata(metadata_entries(&metadata_from(metadata)))?;
+
         Ok(())
     }
 
@@ -189,7 +220,7 @@ impl MediaControls {
     }
 
     /// Report an absolute position. Only a real seek is published; ordinary progress is left to the
-    /// system's clock.
+    /// system's clock. On Linux the publication also emits `Seeked`.
     pub fn set_position(&mut self, position: Duration) -> Result<(), MediaControlsError> {
         let now = Instant::now();
         if self.state == PlaybackState::Stopped {
@@ -200,7 +231,10 @@ impl MediaControls {
         if drift(position, self.position_at(now)) < SEEK_TOLERANCE {
             return Ok(());
         }
-        self.publish(self.state, position, now)
+        self.publish(self.state, position, now)?;
+        #[cfg(target_os = "linux")]
+        self.inner.set_seeked(position)?;
+        Ok(())
     }
 
     /// Publish the shuffle state after accepting a [`MediaCommand::SetShuffle`]. Available where
@@ -212,23 +246,19 @@ impl MediaControls {
     }
 
     /// Confirm a volume change. Only MPRIS emits volume commands.
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(target_os = "linux")]
     pub fn set_volume(&mut self, volume: f64) -> Result<(), MediaControlsError> {
         self.inner.set_volume(volume)?;
         Ok(())
     }
 
     fn position_at(&self, now: Instant) -> Duration {
-        let mut position = if self.state == PlaybackState::Playing {
-            self.position
-                .saturating_add(now.saturating_duration_since(self.anchored_at))
-        } else {
-            self.position
-        };
-        if let Some(duration) = self.duration {
-            position = position.min(duration);
-        }
-        position
+        position_at(
+            self.state,
+            self.position,
+            now.saturating_duration_since(self.anchored_at),
+            self.duration,
+        )
     }
 
     fn publish(
@@ -237,16 +267,23 @@ impl MediaControls {
         position: Duration,
         now: Instant,
     ) -> Result<(), MediaControlsError> {
-        let playback = match state {
-            PlaybackState::Stopped => MediaPlayback::Stopped,
-            PlaybackState::Paused => MediaPlayback::Paused {
-                progress: Some(MediaPosition(position)),
-            },
-            PlaybackState::Playing => MediaPlayback::Playing {
-                progress: Some(MediaPosition(position)),
-            },
-        };
-        self.inner.set_playback(playback)?;
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
+        {
+            let playback = match state {
+                PlaybackState::Stopped => MediaPlayback::Stopped,
+                PlaybackState::Paused => MediaPlayback::Paused {
+                    progress: Some(MediaPosition(position)),
+                },
+                PlaybackState::Playing => MediaPlayback::Playing {
+                    progress: Some(MediaPosition(position)),
+                },
+            };
+            self.inner.set_playback(playback)?;
+        }
+
+        #[cfg(target_os = "linux")]
+        self.inner.set_playback(state, position)?;
+
         self.state = state;
         self.position = position;
         self.anchored_at = now;
@@ -254,6 +291,148 @@ impl MediaControls {
     }
 }
 
+/// Position from an anchor and the time since it was published. Clamped to the song's length.
+/// This is what Linux answers `org.mpris.MediaPlayer2.Player.Position` with.
+pub fn position_at(
+    state: PlaybackState,
+    anchor: Duration,
+    elapsed: Duration,
+    duration: Option<Duration>,
+) -> Duration {
+    let position = if state == PlaybackState::Playing {
+        anchor.saturating_add(elapsed)
+    } else {
+        anchor
+    };
+    match duration {
+        Some(length) => position.min(length),
+        None => position,
+    }
+}
+
+/// Position in the microseconds MPRIS uses, clamped to non-negative and to the song's length.
+pub fn position_micros(
+    state: PlaybackState,
+    anchor_micros: i64,
+    elapsed: Duration,
+    duration: Option<Duration>,
+) -> i64 {
+    let anchor = Duration::from_micros(anchor_micros.max(0) as u64);
+    let micros = position_at(state, anchor, elapsed, duration).as_micros();
+    micros.min(i64::MAX as u128) as i64
+}
+
+/// A value in the `a{sv}` metadata dictionary MPRIS publishes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MetadataValue {
+    /// `s`
+    Text(String),
+    /// `as`
+    List(Vec<String>),
+    /// `x`
+    Integer(i64),
+    /// `o`
+    Path(String),
+}
+
+/// The metadata MPRIS publishes for the current song.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MprisMetadata {
+    /// Object path unique to the song.
+    pub track_id: String,
+    /// Length in microseconds.
+    pub length: Option<i64>,
+    /// `file://` URL of the cached cover.
+    pub art_url: Option<String>,
+    /// Song title.
+    pub title: Option<String>,
+    /// Artist, published as a one-element list.
+    pub artist: Option<String>,
+    /// Album.
+    pub album: Option<String>,
+}
+
+/// Builds the `a{sv}` metadata dictionary. Kept free of zbus types so the contents can be tested
+/// on every platform.
+pub fn metadata_entries(metadata: &MprisMetadata) -> Vec<(&'static str, MetadataValue)> {
+    let mut entries = vec![(
+        "mpris:trackid",
+        MetadataValue::Path(metadata.track_id.clone()),
+    )];
+    if let Some(length) = metadata.length {
+        entries.push(("mpris:length", MetadataValue::Integer(length)));
+    }
+    if let Some(url) = &metadata.art_url {
+        entries.push(("mpris:artUrl", MetadataValue::Text(url.clone())));
+    }
+    if let Some(title) = &metadata.title {
+        entries.push(("xesam:title", MetadataValue::Text(title.clone())));
+    }
+    if let Some(artist) = &metadata.artist {
+        entries.push(("xesam:artist", MetadataValue::List(vec![artist.clone()])));
+    }
+    if let Some(album) = &metadata.album {
+        entries.push(("xesam:album", MetadataValue::Text(album.clone())));
+    }
+    entries
+}
+
+/// Builds the MPRIS metadata from the player's view of a song.
+pub fn metadata_from(metadata: TrackMetadata<'_>) -> MprisMetadata {
+    MprisMetadata {
+        track_id: track_id(&metadata),
+        length: metadata
+            .duration
+            .and_then(|duration| i64::try_from(duration.as_micros()).ok().or(Some(i64::MAX))),
+        art_url: metadata.cover.map(cover_url),
+        title: metadata.title.map(str::to_owned),
+        artist: metadata.artist.map(str::to_owned),
+        album: metadata.album.map(str::to_owned),
+    }
+}
+
+/// Stable object path for a song. Tags and the cover path identify it; the FNV hash keeps the path
+/// valid no matter what characters or length those strings have.
+pub fn track_id(metadata: &TrackMetadata<'_>) -> String {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut hash = OFFSET;
+    let mut mix = |bytes: &[u8]| {
+        for byte in bytes {
+            hash = (hash ^ u64::from(*byte)).wrapping_mul(PRIME);
+        }
+        hash = (hash ^ 0xff).wrapping_mul(PRIME);
+    };
+    for part in [metadata.title, metadata.artist, metadata.album] {
+        mix(part.unwrap_or("").as_bytes());
+    }
+    mix(&metadata
+        .duration
+        .unwrap_or_default()
+        .as_micros()
+        .to_le_bytes());
+    if let Some(cover) = metadata.cover {
+        mix(cover.as_os_str().as_encoded_bytes());
+    } else {
+        mix(b"");
+    }
+    format!("/attic/track/{hash:016x}")
+}
+
+/// MIME types MPRIS advertises for the formats Attic plays.
+pub fn mime_types(extensions: &[&str]) -> Vec<String> {
+    extensions
+        .iter()
+        .map(|extension| match *extension {
+            "m4a" => "audio/mp4".to_owned(),
+            "aif" | "aiff" => "audio/aiff".to_owned(),
+            "oga" => "audio/ogg".to_owned(),
+            other => format!("audio/{other}"),
+        })
+        .collect()
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 /// Translate a souvlaki event into a player command. Unknown future events are ignored.
 pub fn command_from_event(event: MediaControlEvent) -> Option<MediaCommand> {
     let command = match event {
@@ -281,6 +460,7 @@ pub fn command_from_event(event: MediaControlEvent) -> Option<MediaCommand> {
     Some(command)
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 fn map_direction(direction: souvlaki::SeekDirection) -> SeekDirection {
     match direction {
         souvlaki::SeekDirection::Forward => SeekDirection::Forward,
@@ -293,6 +473,7 @@ fn drift(a: Duration, b: Duration) -> Duration {
 }
 
 // D-Bus names are reverse-domain style; souvlaki uses this to register `org.mpris.MediaPlayer2.*`.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 fn dbus_name(app_name: &str) -> String {
     let mut name = String::from("app.attic");
     let mut pending_separator = true;
@@ -335,48 +516,199 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    use souvlaki::{MediaControlEvent, MediaPosition, SeekDirection as SouvlakiDirection};
-
-    use super::{MediaCommand, SeekDirection, command_from_event, cover_url, dbus_name, drift};
+    use super::{
+        MetadataValue, MprisMetadata, PlaybackState, TrackMetadata, cover_url, drift,
+        metadata_entries, metadata_from, mime_types, position_at, position_micros, track_id,
+    };
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
+    use super::{command_from_event, dbus_name};
 
     #[test]
+    fn position_advances_only_while_playing() {
+        let elapsed = Duration::from_secs(7);
+        assert_eq!(
+            position_at(
+                PlaybackState::Playing,
+                Duration::from_secs(10),
+                elapsed,
+                None
+            ),
+            Duration::from_secs(17)
+        );
+        assert_eq!(
+            position_at(
+                PlaybackState::Paused,
+                Duration::from_secs(10),
+                elapsed,
+                None
+            ),
+            Duration::from_secs(10)
+        );
+        assert_eq!(
+            position_at(
+                PlaybackState::Stopped,
+                Duration::from_secs(10),
+                elapsed,
+                None
+            ),
+            Duration::from_secs(10)
+        );
+    }
+
+    #[test]
+    fn position_stops_at_the_end_of_the_song() {
+        let duration = Some(Duration::from_secs(15));
+        assert_eq!(
+            position_at(
+                PlaybackState::Playing,
+                Duration::from_secs(10),
+                Duration::from_secs(9),
+                duration
+            ),
+            Duration::from_secs(15)
+        );
+        assert_eq!(
+            position_micros(
+                PlaybackState::Playing,
+                -5,
+                Duration::ZERO,
+                Some(Duration::from_millis(900))
+            ),
+            0
+        );
+        assert_eq!(
+            position_micros(
+                PlaybackState::Playing,
+                1_000_000,
+                Duration::from_millis(250),
+                Some(Duration::from_secs(2))
+            ),
+            1_250_000
+        );
+    }
+
+    #[test]
+    fn metadata_dictionary_has_the_song_identity() {
+        let metadata = MprisMetadata {
+            track_id: "/attic/track/1".to_owned(),
+            length: Some(180_000_000),
+            art_url: Some("file:///tmp/cover.jpg".to_owned()),
+            title: Some("Song".to_owned()),
+            artist: Some("Artist".to_owned()),
+            album: Some("Album".to_owned()),
+        };
+        assert_eq!(
+            metadata_entries(&metadata),
+            vec![
+                (
+                    "mpris:trackid",
+                    MetadataValue::Path("/attic/track/1".into())
+                ),
+                ("mpris:length", MetadataValue::Integer(180_000_000)),
+                (
+                    "mpris:artUrl",
+                    MetadataValue::Text("file:///tmp/cover.jpg".into())
+                ),
+                ("xesam:title", MetadataValue::Text("Song".into())),
+                ("xesam:artist", MetadataValue::List(vec!["Artist".into()])),
+                ("xesam:album", MetadataValue::Text("Album".into())),
+            ]
+        );
+
+        let sparse = MprisMetadata {
+            track_id: "/attic/track/2".to_owned(),
+            ..metadata
+        };
+        let sparse = MprisMetadata {
+            length: None,
+            art_url: None,
+            title: None,
+            artist: None,
+            album: None,
+            ..sparse
+        };
+        assert_eq!(metadata_entries(&sparse).len(), 1);
+    }
+
+    #[test]
+    fn track_id_is_stable_and_song_specific() {
+        let first = TrackMetadata {
+            title: Some("Song/one"),
+            artist: Some("Årtist"),
+            album: Some("Album"),
+            duration: Some(Duration::from_secs(180)),
+            cover: Some(Path::new("/tmp/My Music/cover.jpg")),
+        };
+        let same = first;
+        let other = TrackMetadata {
+            title: Some("Song/two"),
+            ..first
+        };
+        let id = track_id(&first);
+        assert_eq!(id, track_id(&same));
+        assert_ne!(id, track_id(&other));
+        assert!(id.starts_with("/attic/track/"));
+        assert!(id.chars().all(|c| c.is_ascii_alphanumeric() || c == '/'));
+
+        let from_player = metadata_from(first);
+        assert_eq!(from_player.track_id, id);
+        assert_eq!(from_player.length, Some(180_000_000));
+        assert_eq!(
+            from_player.art_url.as_deref(),
+            Some("file:///tmp/My%20Music/cover.jpg")
+        );
+    }
+
+    #[test]
+    fn advertised_mime_types_come_from_the_audio_extensions() {
+        let types = mime_types(attic_library::AUDIO_EXTENSIONS);
+        assert!(types.contains(&"audio/mp3".to_owned()));
+        assert!(types.contains(&"audio/mp4".to_owned()));
+        assert!(types.contains(&"audio/aiff".to_owned()));
+        assert_eq!(types.len(), attic_library::AUDIO_EXTENSIONS.len());
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
+    #[test]
     fn transport_events_become_commands() {
+        use souvlaki::{MediaControlEvent, MediaPosition, SeekDirection as SouvlakiDirection};
+
         let cases = [
-            (MediaControlEvent::Play, MediaCommand::Play),
-            (MediaControlEvent::Pause, MediaCommand::Pause),
-            (MediaControlEvent::Toggle, MediaCommand::Toggle),
-            (MediaControlEvent::Next, MediaCommand::Next),
-            (MediaControlEvent::Previous, MediaCommand::Previous),
-            (MediaControlEvent::Stop, MediaCommand::Stop),
+            (MediaControlEvent::Play, super::MediaCommand::Play),
+            (MediaControlEvent::Pause, super::MediaCommand::Pause),
+            (MediaControlEvent::Toggle, super::MediaCommand::Toggle),
+            (MediaControlEvent::Next, super::MediaCommand::Next),
+            (MediaControlEvent::Previous, super::MediaCommand::Previous),
+            (MediaControlEvent::Stop, super::MediaCommand::Stop),
             (
                 MediaControlEvent::Seek(SouvlakiDirection::Backward),
-                MediaCommand::Seek(SeekDirection::Backward),
+                super::MediaCommand::Seek(super::SeekDirection::Backward),
             ),
             (
                 MediaControlEvent::SeekBy(SouvlakiDirection::Forward, Duration::from_secs(5)),
-                MediaCommand::SeekBy {
-                    direction: SeekDirection::Forward,
+                super::MediaCommand::SeekBy {
+                    direction: super::SeekDirection::Forward,
                     offset: Duration::from_secs(5),
                 },
             ),
             (
                 MediaControlEvent::SetPosition(MediaPosition(Duration::from_millis(1_500))),
-                MediaCommand::SetPosition(Duration::from_millis(1_500)),
+                super::MediaCommand::SetPosition(Duration::from_millis(1_500)),
             ),
             (
                 MediaControlEvent::SetVolume(0.5),
-                MediaCommand::SetVolume(0.5),
+                super::MediaCommand::SetVolume(0.5),
             ),
             (
                 MediaControlEvent::SetShuffle(true),
-                MediaCommand::SetShuffle(true),
+                super::MediaCommand::SetShuffle(true),
             ),
             (
                 MediaControlEvent::OpenUri("file:///song.mp3".to_owned()),
-                MediaCommand::OpenUri("file:///song.mp3".to_owned()),
+                super::MediaCommand::OpenUri("file:///song.mp3".to_owned()),
             ),
-            (MediaControlEvent::Raise, MediaCommand::Raise),
-            (MediaControlEvent::Quit, MediaCommand::Quit),
+            (MediaControlEvent::Raise, super::MediaCommand::Raise),
+            (MediaControlEvent::Quit, super::MediaCommand::Quit),
         ];
         for (event, expected) in cases {
             assert_eq!(command_from_event(event), Some(expected));
@@ -396,6 +728,7 @@ mod tests {
         assert_eq!(drift(Duration::ZERO, Duration::ZERO), Duration::ZERO);
     }
 
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
     #[test]
     fn dbus_names_are_valid_identifiers() {
         assert_eq!(dbus_name("Attic"), "app.attic.attic");

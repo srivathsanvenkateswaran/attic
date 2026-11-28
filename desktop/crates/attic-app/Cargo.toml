@@ -33,6 +33,7 @@ log.workspace = true
 env_logger.workspace = true
 anyhow.workspace = true
 jiff.workspace = true
+url = "2"
 winit = "0.30"
 
 [target.'cfg(windows)'.build-dependencies]

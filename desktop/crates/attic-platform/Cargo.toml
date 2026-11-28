@@ -6,8 +6,8 @@ license.workspace = true
 
 [dependencies]
 attic-core.workspace = true
+attic-library.workspace = true
 arboard = "3.7"
-souvlaki.workspace = true
 tray-icon.workspace = true
 muda.workspace = true
 rfd.workspace = true
@@ -24,6 +24,10 @@ dunce = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))'.dependencies]
+# SMTC and the macOS/iOS remote commands. Linux runs Attic's own MPRIS service on zbus.
+souvlaki.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Versions already in the lockfile alongside winit's objc2 0.5, so no new copy is added.
@@ -44,7 +48,6 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # MPRIS over zbus: pure Rust, so no libdbus headers are needed to build the media controls.
-souvlaki = { workspace = true, features = ["use_zbus"] }
 zbus = "5"
 # KSNI runs its D-Bus service on a worker thread; GTK and libappindicator are not needed.
 tray-icon = { workspace = true, features = ["ksni"] }
