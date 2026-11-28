@@ -552,6 +552,27 @@ fn paint_text(
     ui.painter().galley(pos2(rect.min.x, top), galley, color);
 }
 
+/// Paint kit text centred in an exact rect. `LayoutJob::halign` only applies to a `Label`, so a
+/// galley painted directly needs its x set from the laid-out width.
+fn paint_text_centered(
+    ui: &Ui,
+    style: TextStyle,
+    text: &str,
+    color: Color32,
+    rect: Rect,
+    max_lines: usize,
+) {
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let job = foundation::text_job(style, text, color, rect.width(), max_lines, Align::Center);
+    let galley = ui.painter().layout_job(job);
+    // egui places a centred job's glyphs around x = 0, so the paint position is the target centre.
+    let x = rect.center().x;
+    let y = rect.center().y - galley.rect.height() * 0.5;
+    ui.painter().galley(pos2(x, y), galley, color);
+}
+
 /// Draw an art closure at an exact rect without moving the caller's cursor.
 fn place_art(ui: &mut Ui, rect: Rect, art: impl FnOnce(&mut Ui, f32)) {
     let _ = ui.place(rect, |ui: &mut Ui| {
@@ -1054,16 +1075,15 @@ pub fn favourites_pill(
         pos2(rect.min.x + 4.0, rect.max.y - 16.0 - 40.0),
         pos2(rect.max.x - 4.0, rect.max.y - 16.0),
     );
-    paint_text(
+    paint_text_centered(
         ui,
         TextStyle::FavouritesCount,
         count,
         scheme.on_tertiary_container,
         Rect::from_min_size(text_rect.min, vec2(text_rect.width(), 24.0)),
-        Align::Center,
         1,
     );
-    paint_text(
+    paint_text_centered(
         ui,
         TextStyle::LabelSmall,
         unit,
@@ -1072,7 +1092,6 @@ pub fn favourites_pill(
             pos2(text_rect.min.x, text_rect.min.y + 24.0),
             vec2(text_rect.width(), 16.0),
         ),
-        Align::Center,
         1,
     );
     foundation::tooltip(&response, description, None);
@@ -2174,6 +2193,48 @@ mod tests {
         });
         assert!(clicked);
         assert_eq!(bounds.size(), vec2(64.0, 248.0));
+    }
+
+    #[test]
+    fn favourites_pill_centres_its_label_inside_the_pill() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let draw = |ui: &mut Ui, count: &str| {
+            ui.allocate_ui_with_layout(vec2(64.0, 248.0), Layout::top_down(Align::LEFT), |ui| {
+                favourites_pill(ui, count, "songs", "Favourites", 248.0);
+            });
+        };
+        let painted = painted_text(&ctx, vec2(200.0, 300.0), |ui| draw(ui, "42"));
+        let count = painted
+            .iter()
+            .find(|(_, text, _)| text == "42")
+            .expect("the count is painted");
+        let unit = painted
+            .iter()
+            .find(|(_, text, _)| text == "songs")
+            .expect("the unit is painted");
+        assert!(
+            (count.0.center().x - 32.0).abs() <= 1.0,
+            "count at {:?}",
+            count.0
+        );
+        assert!(
+            (unit.0.center().x - 32.0).abs() <= 1.0,
+            "unit at {:?}",
+            unit.0
+        );
+        for (rect, _, _) in &painted {
+            assert!(rect.min.x >= 3.0 && rect.max.x <= 61.0, "text at {rect:?}");
+        }
+
+        let painted = painted_text(&ctx, vec2(200.0, 300.0), |ui| draw(ui, "1,234,567"));
+        assert!(
+            painted.iter().any(|(_, _, elided)| *elided),
+            "a count wider than the pill is elided"
+        );
+        for (rect, _, _) in &painted {
+            assert!(rect.min.x >= 3.0 && rect.max.x <= 61.0, "text at {rect:?}");
+        }
     }
 
     #[test]
