@@ -37,14 +37,14 @@ pub fn symbol_job(
 }
 
 /// Draw the mark `size` tall, `size · 36 / 51.5` wide, in one colour.
+///
+/// A justified layout may hand the mark more space than it asked for. The mesh keeps its own size
+/// and is centred in that space; only the response covers the whole slot.
 pub fn mark(ui: &mut Ui, size: f32, tint: Color32) -> Response {
-    let rect = ui.allocate_response(
-        vec2(size * MARK_WIDTH / MARK_HEIGHT, size),
-        egui::Sense::hover(),
-    );
-    let mesh = tinted_mark_mesh(rect.rect, tint);
-    ui.painter().add(mesh);
-    rect
+    let desired_size = vec2(size * MARK_WIDTH / MARK_HEIGHT, size);
+    let (rect, response) = ui.allocate_exact_size(desired_size, egui::Sense::hover());
+    ui.painter().add(tinted_mark_mesh(rect, tint));
+    response
 }
 
 /// The mark's even-odd mesh in its own 36 by 51.5 units, coloured white.
@@ -193,6 +193,43 @@ mod tests {
             assert!(vertex.pos.x >= -0.01 && vertex.pos.x <= MARK_WIDTH + 0.01);
             assert!(vertex.pos.y >= -0.01 && vertex.pos.y <= MARK_HEIGHT + 0.01);
         }
+    }
+
+    #[test]
+    fn mark_keeps_its_ratio_in_a_justified_layout() {
+        let ctx = egui::Context::default();
+        let slot = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 120.0));
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(slot),
+                ..Default::default()
+            },
+            |ui| {
+                ui.scope_builder(
+                    egui::UiBuilder::new().max_rect(slot).layout(
+                        egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                    ),
+                    |ui| {
+                        let response = mark(ui, 48.0, Color32::WHITE);
+                        assert_eq!(slot, response.rect);
+                    },
+                );
+            },
+        );
+        let bounds = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Mesh(mesh) => Some(mesh.calc_bounds()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(1, bounds.len());
+        let bounds = bounds[0];
+        assert!((bounds.width() / bounds.height() - MARK_WIDTH / MARK_HEIGHT).abs() < 0.001);
+        assert!((bounds.height() - 48.0).abs() < 0.001);
+        assert!((bounds.center() - slot.center()).length() < 0.001);
+        output.drop_without_applying_deltas();
     }
 
     #[test]

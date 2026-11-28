@@ -8,10 +8,10 @@ use attic_core::strings;
 use attic_kit::{
     ButtonOpts, ButtonSize, ButtonVariant, CornerRadii, CoverShape, IconButtonOpts,
     IconButtonVariant, LayerShape, PlayLabels, PlaySize, Symbol, TextStyle, button, cover,
-    from_art, heart_button, icon_button, linear_progress, mark, scheme, secondary_text,
+    from_art, heart_button, icon_button, linear_progress, mark, scheme, secondary_text, space,
     state_layer, text_colored, text_width, tooltip,
 };
-use egui::{Id, Pos2, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{Id, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 
 use crate::model::shell::{MiniAlbum, MiniPlayer};
 use crate::screens::Covers;
@@ -20,8 +20,6 @@ const PANEL_WIDTH: f32 = 320.0;
 const PANEL_HEIGHT: f32 = 273.0;
 const EMPTY_PANEL_HEIGHT: f32 = 208.0;
 const PAD: f32 = 16.0;
-const ALBUM_SIDE: f32 = 51.2;
-const ALBUM_GAP: f32 = 8.0;
 const ALBUM_COUNT: usize = 5;
 
 /// What a person did in the mini player.
@@ -56,14 +54,13 @@ pub fn show(ui: &mut Ui, model: &MiniPlayer, covers: &dyn Covers) -> Vec<MiniPla
             CornerRadii::same(attic_kit::shapes::EXTRA_LARGE).to_egui(),
             colors.surface_container_high,
         );
-        let top = panel.min;
-        header(ui, top, model, covers, &mut intents);
-        controls(ui, top, model, &mut intents);
-        progress(ui, top, model);
+        header(ui, panel, model, covers, &mut intents);
+        controls(ui, panel, model, &mut intents);
+        progress(ui, panel, model);
         if !model.albums.is_empty() {
-            albums(ui, top, model, covers, &mut intents);
+            albums(ui, panel, model, covers, &mut intents);
         }
-        open_button(ui, top, model, &mut intents);
+        open_button(ui, panel, model, &mut intents);
     };
     match seed {
         Some(seed) => from_art(ui, seed, draw),
@@ -76,12 +73,13 @@ pub fn show(ui: &mut Ui, model: &MiniPlayer, covers: &dyn Covers) -> Vec<MiniPla
 /// controls below them.
 fn header(
     ui: &mut Ui,
-    top: Pos2,
+    panel: Rect,
     model: &MiniPlayer,
     covers: &dyn Covers,
     intents: &mut Vec<MiniPlayerIntent>,
 ) {
     let colors = scheme(ui);
+    let top = panel.min;
     let art_rect = Rect::from_min_size(top + vec2(PAD, PAD), Vec2::splat(96.0));
     let art = model
         .cover
@@ -94,7 +92,7 @@ fn header(
 
     let titles = Rect::from_min_max(
         top + vec2(PAD + 112.0, PAD),
-        top + vec2(PAD + 288.0, PAD + 44.0),
+        pos2(panel.max.x - PAD, top.y + PAD + 44.0),
     );
     at(ui, titles, |ui| {
         ui.scope_builder(
@@ -145,11 +143,20 @@ fn art_rect_clicked(ui: &mut Ui, rect: Rect, id: Id) -> bool {
 }
 
 /// The widget's transport: two tonal circles, the play control and the heart.
-fn controls(ui: &mut Ui, top: Pos2, model: &MiniPlayer, intents: &mut Vec<MiniPlayerIntent>) {
+fn controls(ui: &mut Ui, panel: Rect, model: &MiniPlayer, intents: &mut Vec<MiniPlayerIntent>) {
+    let top = panel.min;
+    let right = panel.max.x - PAD;
     let queued = model.current_key.is_some();
+    // The heart ends at the page's right inset. The transport keeps its 4 point gap to it, so the
+    // whole row fits the inner width whenever the pop-over is narrower than 320.
+    let previous_x = if model.can_like {
+        right - top.x - 176.0
+    } else {
+        128.0
+    };
     at(
         ui,
-        Rect::from_min_size(top + vec2(128.0, 68.0), Vec2::splat(40.0)),
+        Rect::from_min_size(top + vec2(previous_x, 68.0), Vec2::splat(40.0)),
         |ui| {
             let previous = icon_button(
                 ui,
@@ -170,7 +177,7 @@ fn controls(ui: &mut Ui, top: Pos2, model: &MiniPlayer, intents: &mut Vec<MiniPl
     );
     at(
         ui,
-        Rect::from_min_size(top + vec2(168.0, 62.0), Vec2::splat(52.0)),
+        Rect::from_min_size(top + vec2(previous_x + 40.0, 62.0), Vec2::splat(52.0)),
         |ui| {
             let play = attic_kit::play_button_with_labels(
                 ui,
@@ -191,7 +198,7 @@ fn controls(ui: &mut Ui, top: Pos2, model: &MiniPlayer, intents: &mut Vec<MiniPl
     );
     at(
         ui,
-        Rect::from_min_size(top + vec2(220.0, 68.0), Vec2::splat(40.0)),
+        Rect::from_min_size(top + vec2(previous_x + 92.0, 68.0), Vec2::splat(40.0)),
         |ui| {
             let next = icon_button(
                 ui,
@@ -213,7 +220,7 @@ fn controls(ui: &mut Ui, top: Pos2, model: &MiniPlayer, intents: &mut Vec<MiniPl
     if model.can_like {
         at(
             ui,
-            Rect::from_min_size(top + vec2(260.0, 64.0), Vec2::splat(48.0)),
+            Rect::from_min_max(pos2(right - 40.0, top.y + 68.0), pos2(right, top.y + 108.0)),
             |ui| {
                 let heart = heart_button(ui, model.liked, true);
                 if heart.clicked() {
@@ -225,19 +232,21 @@ fn controls(ui: &mut Ui, top: Pos2, model: &MiniPlayer, intents: &mut Vec<MiniPl
 }
 
 /// The elapsed time, a read-only progress line and the length.
-fn progress(ui: &mut Ui, top: Pos2, model: &MiniPlayer) {
+fn progress(ui: &mut Ui, panel: Rect, model: &MiniPlayer) {
     let colors = scheme(ui);
+    let top = panel.min;
+    let right = panel.max.x - PAD;
     let elapsed_width = text_width(ui, TextStyle::Figures, &model.elapsed);
     let length_width = text_width(ui, TextStyle::Figures, &model.length);
-    let gap = attic_kit::space::CHIP_GAP;
-    let line_width = (PANEL_WIDTH - 2.0 * PAD - elapsed_width - length_width - 2.0 * gap).max(0.0);
+    let gap = space::CHIP_GAP;
+    let line_width = (right - (top.x + PAD) - elapsed_width - length_width - 2.0 * gap).max(0.0);
     let elapsed = Rect::from_min_size(top + vec2(PAD, 124.0), vec2(elapsed_width, 16.0));
     let line = Rect::from_min_size(
         top + vec2(PAD + elapsed_width + gap, 124.0),
         vec2(line_width, 16.0),
     );
     let length = Rect::from_min_size(
-        top + vec2(PANEL_WIDTH - PAD - length_width, 124.0),
+        pos2(right - length_width, top.y + 124.0),
         vec2(length_width, 16.0),
     );
     at(ui, elapsed, |ui| {
@@ -282,14 +291,17 @@ fn seconds(text: &str) -> Option<f32> {
 /// Five square album shortcuts, or empty placeholders.
 fn albums(
     ui: &mut Ui,
-    top: Pos2,
+    panel: Rect,
     model: &MiniPlayer,
     covers: &dyn Covers,
     intents: &mut Vec<MiniPlayerIntent>,
 ) {
+    let top = panel.min;
+    let inner = panel.width() - 2.0 * PAD;
+    let side = (inner - (ALBUM_COUNT - 1) as f32 * space::CHIP_GAP) / ALBUM_COUNT as f32;
     for index in 0..ALBUM_COUNT {
-        let x = PAD + index as f32 * (ALBUM_SIDE + ALBUM_GAP);
-        let rect = Rect::from_min_size(top + vec2(x, 154.0), Vec2::splat(ALBUM_SIDE));
+        let x = PAD + index as f32 * (side + space::CHIP_GAP);
+        let rect = Rect::from_min_size(top + vec2(x, 154.0), Vec2::splat(side));
         at(ui, rect, |ui| {
             album_slot(ui, model.albums.get(index), index, covers, intents);
         });
@@ -307,7 +319,7 @@ fn album_slot(
     let colors = scheme(ui);
     match album {
         Some(album) => {
-            let art = covers.texture(&album.cover, ALBUM_SIDE);
+            let art = covers.texture(&album.cover, rect.width());
             cover_slot(ui, art, 24.0, 12);
             let response = ui.interact(
                 rect,
@@ -341,13 +353,14 @@ fn album_slot(
     }
 }
 
-fn open_button(ui: &mut Ui, top: Pos2, model: &MiniPlayer, intents: &mut Vec<MiniPlayerIntent>) {
+fn open_button(ui: &mut Ui, panel: Rect, model: &MiniPlayer, intents: &mut Vec<MiniPlayerIntent>) {
+    let top = panel.min;
     let y = if model.albums.is_empty() {
         EMPTY_PANEL_HEIGHT - PAD - 40.0
     } else {
         217.0
     };
-    let rect = Rect::from_min_size(top + vec2(PAD, y), vec2(PANEL_WIDTH - 2.0 * PAD, 40.0));
+    let rect = Rect::from_min_size(top + vec2(PAD, y), vec2(panel.width() - 2.0 * PAD, 40.0));
     at(ui, rect, |ui| {
         let open = button(
             ui,
@@ -410,7 +423,7 @@ fn at(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui)) {
 mod tests {
     use attic_core::models::Library;
     use attic_kit::Scheme;
-    use egui::{Event, PointerButton, RawInput};
+    use egui::{Event, PointerButton, Pos2, RawInput};
 
     use super::*;
     use crate::model::shell::{MiniAlbum, build_mini_player};

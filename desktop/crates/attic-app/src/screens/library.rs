@@ -195,7 +195,7 @@ fn draw_pane(
             container,
         );
     }
-    chip_row(ui, |ui| {
+    inset_chips(ui, |ui| {
         for chip in &model.chips {
             if filter_chip(ui, chip.label, chip.selected, ChipOpts::default()).clicked() {
                 intents.push(LibraryIntent::Filter(
@@ -230,6 +230,20 @@ fn draw_pane(
         );
     }
     intents
+}
+
+/// Draw the chip band in a child shifted to the page margin. The kit's row carries 16 points at
+/// each end, so 8 more lines its first chip up with the title and the list rows at 24.
+fn inset_chips(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let outer = ui.available_rect_before_wrap();
+    let inner = Rect::from_min_max(
+        pos2(outer.min.x + shapes::SMALL, outer.min.y),
+        pos2(outer.max.x - shapes::SMALL, outer.max.y),
+    );
+    let mut child = ui.new_child(UiBuilder::new().max_rect(inner));
+    chip_row(&mut child, add);
+    let used = (child.cursor().min.y - outer.min.y).max(0.0);
+    ui.add_space(used);
 }
 
 /// Draw `add` in a child shifted to the page margin, then carry only its used height back to the
@@ -740,6 +754,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn chips_start_at_the_page_margin() {
+        let ctx = egui::Context::default();
+        attic_kit::install(&ctx);
+        attic_kit::set_app_scheme(&ctx, &Scheme::app(false));
+        let mut first = None;
+        ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0))),
+                ..RawInput::default()
+            },
+            |ui| {
+                inset_chips(ui, |ui| {
+                    first = Some(filter_chip(ui, "Playlists", false, ChipOpts::default()).rect);
+                });
+            },
+        )
+        .drop_without_applying_deltas();
+        assert_eq!(space::PAGE_MARGIN, first.unwrap().min.x);
     }
 
     #[test]
