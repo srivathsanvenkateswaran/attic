@@ -4,10 +4,12 @@
 //! no track. The thumb is 8 wide, fully round and 2 from the area's end edge.
 
 use egui::containers::scroll_area::ScrollBarVisibility;
-use egui::{Color32, Id, Rect, Sense, Ui, Vec2};
+use egui::{Color32, Id, Key, Rect, Response, Role, Sense, Ui, UiBuilder, Vec2, WidgetInfo};
 
+use crate::foundation::focus::{focus_ring, keyboard_focus};
 use crate::foundation::motion::SCROLLBAR_FADE_MS;
 use crate::foundation::scheme_scope::scheme;
+use crate::shapes::{CornerRadii, SMALL};
 
 const EDGE_PROXIMITY: f32 = 16.0;
 const BAR_WIDTH: f32 = 8.0;
@@ -204,6 +206,100 @@ pub fn scroll_area(
     }
 }
 
+/// Options for [`horizontal_scroll_area`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HorizontalScrollOpts {
+    /// The full width of the content, including padding at either end.
+    pub content_width: f32,
+    /// How far ← and → move when the strip has keyboard focus.
+    pub key_step: f32,
+}
+
+/// What [`horizontal_scroll_area`] reports back.
+#[derive(Clone, Debug)]
+pub struct HorizontalScrollOutput {
+    /// The scroll offset in points.
+    pub offset: f32,
+    /// The strip itself, focusable so arrows can step it.
+    pub response: Response,
+}
+
+fn horizontal_offset_id(id: Id) -> Id {
+    id.with("attic_horizontal_offset")
+}
+
+/// A horizontal scroller that clips its content to its own rect.
+///
+/// The content ui is given a max rect offset by the scroll amount and a clip rect equal to the
+/// strip's rect, so items wider than the strip cannot paint over the page. A pointer drag, a
+/// horizontal wheel (or shift + wheel), and ← / → while the strip has focus all move it.
+pub fn horizontal_scroll_area(
+    ui: &mut Ui,
+    id: Id,
+    size: Vec2,
+    opts: HorizontalScrollOpts,
+    add: impl FnOnce(&mut Ui),
+) -> HorizontalScrollOutput {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let response = ui.interact(rect, id, Sense::focusable_noninteractive());
+    response.widget_info(|| WidgetInfo::new(Role::ScrollView));
+
+    let max_offset = (opts.content_width - rect.width()).max(0.0);
+    let ctx = ui.ctx().clone();
+    let mut offset = ctx
+        .data(|data| data.get_temp::<f32>(horizontal_offset_id(id)))
+        .unwrap_or(0.0);
+    let before = offset;
+    let wheel = ui.input(|input| {
+        input.smooth_scroll_delta.x
+            + if input.modifiers.shift {
+                input.smooth_scroll_delta.y
+            } else {
+                0.0
+            }
+    });
+    offset += wheel;
+    let drag = ui.interact(rect, id.with("attic_horizontal_drag"), Sense::drag());
+    offset -= drag.drag_delta().x;
+    if response.has_focus() {
+        let (right, left) = ui.input(|input| {
+            (
+                input.key_pressed(Key::ArrowRight),
+                input.key_pressed(Key::ArrowLeft),
+            )
+        });
+        offset += opts.key_step * f32::from(right) - opts.key_step * f32::from(left);
+    }
+    offset = offset.clamp(0.0, max_offset);
+    if (offset - before).abs() > 0.01 {
+        ctx.data_mut(|data| data.insert_temp(horizontal_offset_id(id), offset));
+        ctx.request_repaint();
+    }
+
+    let content_rect = Rect::from_min_size(
+        rect.min - Vec2::new(offset, 0.0),
+        Vec2::new(opts.content_width.max(rect.width()), rect.height()),
+    );
+    let mut content_ui = ui.new_child(
+        UiBuilder::new()
+            .max_rect(content_rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Min)),
+    );
+    content_ui.spacing_mut().item_spacing = Vec2::ZERO;
+    content_ui.shrink_clip_rect(rect);
+    add(&mut content_ui);
+
+    if response.has_focus() && keyboard_focus(&ctx) {
+        focus_ring(
+            ui.painter(),
+            rect,
+            CornerRadii::same(SMALL),
+            scheme(ui).secondary,
+        );
+    }
+    HorizontalScrollOutput { offset, response }
+}
+
 /// Paint only a scrollbar thumb at a position, for callers that manage their own scroller.
 pub fn paint_scrollbar(painter: &egui::Painter, thumb: Rect, color: Color32, alpha: f32) {
     painter.rect_filled(
@@ -247,6 +343,80 @@ mod tests {
         let track = Rect::from_min_size(Pos2::ZERO, Vec2::new(8.0, 100.0));
         let thumb = scrollbar_thumb(track, 200.0, 100.0, 0.0, MIN_THUMB);
         assert_eq!(thumb.height(), 100.0);
+    }
+
+    #[test]
+    fn horizontal_scroller_clips_its_content_to_its_rect() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 200.0))),
+            ..Default::default()
+        };
+        let mut observed = None;
+        let mut offset = None;
+        ctx.run_ui(input, |ui| {
+            offset = Some(
+                horizontal_scroll_area(
+                    ui,
+                    Id::NULL.with("clipped-strip"),
+                    Vec2::new(100.0, 50.0),
+                    HorizontalScrollOpts {
+                        content_width: 300.0,
+                        key_step: 24.0,
+                    },
+                    |ui| {
+                        observed = Some((ui.clip_rect(), ui.max_rect()));
+                    },
+                )
+                .offset,
+            );
+        })
+        .drop_without_applying_deltas();
+        assert_eq!(offset, Some(0.0));
+        let (clip, content) = observed.expect("content drawn");
+        assert_eq!(
+            clip,
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(100.0, 50.0)),
+            "content must not paint outside the strip"
+        );
+        assert_eq!(content.min.x, 0.0);
+        assert_eq!(content.width(), 300.0);
+    }
+
+    #[test]
+    fn horizontal_scroller_steps_with_the_arrow_keys_when_focused() {
+        let ctx = egui::Context::default();
+        let id = Id::NULL.with("focused-strip");
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 200.0))),
+            events: vec![egui::Event::Key {
+                key: Key::ArrowRight,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let mut offset = None;
+        ctx.run_ui(input, |ui| {
+            offset = Some(
+                horizontal_scroll_area(
+                    ui,
+                    id,
+                    Vec2::new(100.0, 50.0),
+                    HorizontalScrollOpts {
+                        content_width: 300.0,
+                        key_step: 24.0,
+                    },
+                    |_| {},
+                )
+                .offset,
+            );
+        })
+        .drop_without_applying_deltas();
+        assert_eq!(offset, Some(24.0));
     }
 
     #[test]

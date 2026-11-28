@@ -741,6 +741,303 @@ pub const TYPE_SCALE: TypeScale = TypeScale {
     label_small_emphasized: style("labelSmallEmphasized", 11, 16, 700, 0.0, 100),
 };
 
+/// The nearest shipped cut for a set of card-text axes.
+///
+/// The Recap cut list in DESIGN.md asks for weight 800, tabular figures and widths down to 50.
+/// Those instances are not shipped, so the nearest face is used: the requested optical size,
+/// then weight, roundness and width. The returned name is the egui family to load.
+pub const fn nearest_cut(weight: u16, width: u16, round: u16, optical_size: u16) -> &'static str {
+    let opsz = [optical_size, 45, 36, 28, 22, 16, 14, 12];
+    let weights = [weight, 700, 600, 500, 400];
+    let rounds = [round, 100, 0];
+    let widths = [width, 100, 75, 50];
+    let mut a = 0;
+    while a < opsz.len() {
+        let mut b = 0;
+        while b < weights.len() {
+            let mut c = 0;
+            while c < rounds.len() {
+                let mut d = 0;
+                while d < widths.len() {
+                    if let Some(name) = font_name_for(weights[b], widths[d], rounds[c], opsz[a]) {
+                        return name;
+                    }
+                    d += 1;
+                }
+                c += 1;
+            }
+            b += 1;
+        }
+        a += 1;
+    }
+    TYPE_SCALE.body_medium.font
+}
+
+/// `cardText` from `ExpressiveRecapCards.kt`: a style at card axes, before the canvas scales it.
+///
+/// `tracking` is in em, as in the Kotlin helper. Dynamic card text (a dial's labels) builds its
+/// style here; fixed roles use [`RecapStyle`].
+pub const fn recap_text(
+    size: f32,
+    line: f32,
+    weight: u16,
+    width: u16,
+    round: u16,
+    tracking: f32,
+) -> TypeStyle {
+    let optical_size = optical_size_for(size);
+    TypeStyle {
+        name: "cardText",
+        font: nearest_cut(weight, width, round, optical_size),
+        size,
+        line_height: line,
+        letter_spacing: tracking * size,
+        weight,
+        width,
+        round,
+        optical_size,
+    }
+}
+
+/// The named card and Recap-page text roles from DESIGN.md's Recap sections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecapStyle {
+    /// `card_text(18, 24, 600, round = false)`.
+    CardLabel,
+    /// `card_text(16, 23, 500, round = false)`.
+    CardBody,
+    /// The period pill at the card's foot.
+    CardFooterPeriod,
+    /// "Attic" beside the mark.
+    CardFooterName,
+    /// Intro's headline.
+    CardIntroHeadline,
+    /// Intro's body line.
+    CardIntroBody,
+    /// One digit in Intro's grid.
+    CardIntroDigit,
+    /// Minutes' closing line.
+    CardMinutesDetail,
+    /// "minutes" under the figure.
+    CardMinutesUnit,
+    /// The large Minutes figure.
+    CardMinutesFigure,
+    /// A ranked song or artist's rank.
+    CardRank,
+    /// A play-count figure in the sunny badge.
+    CardBadgeFigure,
+    /// "plays" in the sunny badge.
+    CardBadgeWord,
+    /// The Top song card's title.
+    CardTopSongTitle,
+    /// The Top song card's artist.
+    CardTopSongArtist,
+    /// The Top songs and Top artists headlines.
+    CardListHeadline,
+    /// The first row's title in a ranked list.
+    CardListFirstTitle,
+    /// A later row's title in a ranked list.
+    CardListTitle,
+    /// A ranked row's artist or minutes line.
+    CardListSubtitle,
+    /// A ranked row's play count.
+    CardPlayCount,
+    /// The word under a play count.
+    CardPlayCountWord,
+    /// The Top artist card's name.
+    CardTopArtistName,
+    /// The first name on the Top artists card.
+    CardTopArtistsName,
+    /// The minutes on the Top artists card.
+    CardTopArtistsMinutes,
+    /// Percent figures in the languages treemap, largest first.
+    CardLanguagesPercent1,
+    CardLanguagesPercent2,
+    CardLanguagesPercent3,
+    CardLanguagesPercent4,
+    CardLanguagesPercent5,
+    /// Language names in the treemap, largest first.
+    CardLanguagesName1,
+    CardLanguagesName2,
+    CardLanguagesName3,
+    CardLanguagesName4,
+    CardLanguagesName5,
+    /// The listening clock's headline.
+    CardClockHeadline,
+    /// The Highlights headline.
+    CardHighlightsHeadline,
+    /// A Highlights figure.
+    CardHighlightsFigure,
+    /// A Highlights line.
+    CardHighlightsLine,
+    /// The Summary headline.
+    CardSummaryHeadline,
+    /// A small label on the Summary card.
+    CardSummaryLabel,
+    /// A title on the Summary card.
+    CardSummaryTitle,
+    /// The Summary card's Minutes figure.
+    CardSummaryMinutes,
+    /// The Summary card's "Mostly in" name.
+    CardSummaryMostlyIn,
+    /// The page's wide Minutes tile.
+    PageMinutesStat,
+}
+
+impl RecapStyle {
+    /// Every named Recap style, in the order they appear on the cards and page.
+    pub const ALL: [Self; 44] = [
+        Self::CardLabel,
+        Self::CardBody,
+        Self::CardFooterPeriod,
+        Self::CardFooterName,
+        Self::CardIntroHeadline,
+        Self::CardIntroBody,
+        Self::CardIntroDigit,
+        Self::CardMinutesDetail,
+        Self::CardMinutesUnit,
+        Self::CardMinutesFigure,
+        Self::CardRank,
+        Self::CardBadgeFigure,
+        Self::CardBadgeWord,
+        Self::CardTopSongTitle,
+        Self::CardTopSongArtist,
+        Self::CardListHeadline,
+        Self::CardListFirstTitle,
+        Self::CardListTitle,
+        Self::CardListSubtitle,
+        Self::CardPlayCount,
+        Self::CardPlayCountWord,
+        Self::CardTopArtistName,
+        Self::CardTopArtistsName,
+        Self::CardTopArtistsMinutes,
+        Self::CardLanguagesPercent1,
+        Self::CardLanguagesPercent2,
+        Self::CardLanguagesPercent3,
+        Self::CardLanguagesPercent4,
+        Self::CardLanguagesPercent5,
+        Self::CardLanguagesName1,
+        Self::CardLanguagesName2,
+        Self::CardLanguagesName3,
+        Self::CardLanguagesName4,
+        Self::CardLanguagesName5,
+        Self::CardClockHeadline,
+        Self::CardHighlightsHeadline,
+        Self::CardHighlightsFigure,
+        Self::CardHighlightsLine,
+        Self::CardSummaryHeadline,
+        Self::CardSummaryLabel,
+        Self::CardSummaryTitle,
+        Self::CardSummaryMinutes,
+        Self::CardSummaryMostlyIn,
+        Self::PageMinutesStat,
+    ];
+
+    /// This role's Kotlin-ish name, for the style's `name` field.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::CardLabel => "cardLabel",
+            Self::CardBody => "cardBody",
+            Self::CardFooterPeriod => "cardFooterPeriod",
+            Self::CardFooterName => "cardFooterName",
+            Self::CardIntroHeadline => "cardIntroHeadline",
+            Self::CardIntroBody => "cardIntroBody",
+            Self::CardIntroDigit => "cardIntroDigit",
+            Self::CardMinutesDetail => "cardMinutesDetail",
+            Self::CardMinutesUnit => "cardMinutesUnit",
+            Self::CardMinutesFigure => "cardMinutesFigure",
+            Self::CardRank => "cardRank",
+            Self::CardBadgeFigure => "cardBadgeFigure",
+            Self::CardBadgeWord => "cardBadgeWord",
+            Self::CardTopSongTitle => "cardTopSongTitle",
+            Self::CardTopSongArtist => "cardTopSongArtist",
+            Self::CardListHeadline => "cardListHeadline",
+            Self::CardListFirstTitle => "cardListFirstTitle",
+            Self::CardListTitle => "cardListTitle",
+            Self::CardListSubtitle => "cardListSubtitle",
+            Self::CardPlayCount => "cardPlayCount",
+            Self::CardPlayCountWord => "cardPlayCountWord",
+            Self::CardTopArtistName => "cardTopArtistName",
+            Self::CardTopArtistsName => "cardTopArtistsName",
+            Self::CardTopArtistsMinutes => "cardTopArtistsMinutes",
+            Self::CardLanguagesPercent1 => "cardLanguagesPercent1",
+            Self::CardLanguagesPercent2 => "cardLanguagesPercent2",
+            Self::CardLanguagesPercent3 => "cardLanguagesPercent3",
+            Self::CardLanguagesPercent4 => "cardLanguagesPercent4",
+            Self::CardLanguagesPercent5 => "cardLanguagesPercent5",
+            Self::CardLanguagesName1 => "cardLanguagesName1",
+            Self::CardLanguagesName2 => "cardLanguagesName2",
+            Self::CardLanguagesName3 => "cardLanguagesName3",
+            Self::CardLanguagesName4 => "cardLanguagesName4",
+            Self::CardLanguagesName5 => "cardLanguagesName5",
+            Self::CardClockHeadline => "cardClockHeadline",
+            Self::CardHighlightsHeadline => "cardHighlightsHeadline",
+            Self::CardHighlightsFigure => "cardHighlightsFigure",
+            Self::CardHighlightsLine => "cardHighlightsLine",
+            Self::CardSummaryHeadline => "cardSummaryHeadline",
+            Self::CardSummaryLabel => "cardSummaryLabel",
+            Self::CardSummaryTitle => "cardSummaryTitle",
+            Self::CardSummaryMinutes => "cardSummaryMinutes",
+            Self::CardSummaryMostlyIn => "cardSummaryMostlyIn",
+            Self::PageMinutesStat => "pageMinutesStat",
+        }
+    }
+
+    /// The face and metrics for this role.
+    pub const fn type_style(self) -> TypeStyle {
+        let axes = match self {
+            Self::CardLabel => (18.0, 24.0, 600, 100, 0, 0.0),
+            Self::CardBody => (16.0, 23.0, 500, 100, 0, 0.0),
+            Self::CardFooterPeriod => (13.0, 16.0, 600, 100, 0, 0.0),
+            Self::CardFooterName => (16.0, 20.0, 700, 100, 100, 0.0),
+            Self::CardIntroHeadline => (54.0, 52.0, 800, 100, 100, -0.02),
+            Self::CardIntroBody => (17.0, 24.0, 500, 100, 0, 0.0),
+            Self::CardIntroDigit => (104.0, 104.0, 800, 100, 100, 0.0),
+            Self::CardMinutesDetail => (18.0, 26.0, 500, 100, 0, 0.0),
+            Self::CardMinutesUnit => (49.0, 52.0, 800, 100, 100, 0.0),
+            Self::CardMinutesFigure => (156.0, 128.0, 800, 50, 100, -0.01),
+            Self::CardRank => (22.0, 22.0, 800, 100, 100, 0.0),
+            Self::CardBadgeFigure => (36.0, 34.0, 800, 100, 100, 0.0),
+            Self::CardBadgeWord => (13.0, 16.0, 700, 100, 100, 0.0),
+            Self::CardTopSongTitle => (34.0, 36.0, 800, 100, 100, -0.02),
+            Self::CardTopSongArtist => (15.0, 20.0, 500, 100, 0, 0.0),
+            Self::CardListHeadline => (36.0, 38.0, 800, 100, 100, -0.02),
+            Self::CardListFirstTitle => (20.0, 23.0, 800, 100, 100, 0.0),
+            Self::CardListTitle => (16.0, 21.0, 700, 100, 0, 0.0),
+            Self::CardListSubtitle => (13.0, 17.0, 500, 100, 0, 0.0),
+            Self::CardPlayCount => (19.0, 20.0, 800, 100, 0, 0.0),
+            Self::CardPlayCountWord => (10.0, 12.0, 600, 100, 0, 0.0),
+            Self::CardTopArtistName => (52.0, 60.0, 800, 100, 100, -0.02),
+            Self::CardTopArtistsName => (24.0, 28.0, 800, 100, 100, 0.0),
+            Self::CardTopArtistsMinutes => (14.0, 20.0, 500, 100, 0, 0.0),
+            Self::CardLanguagesPercent1 => (68.0, 66.0, 800, 50, 100, 0.0),
+            Self::CardLanguagesPercent2 => (60.0, 56.0, 800, 72, 100, 0.0),
+            Self::CardLanguagesPercent3 => (44.0, 42.0, 800, 72, 100, 0.0),
+            Self::CardLanguagesPercent4 => (24.0, 26.0, 800, 72, 100, 0.0),
+            Self::CardLanguagesPercent5 => (24.0, 26.0, 800, 72, 100, 0.0),
+            Self::CardLanguagesName1 => (28.0, 34.0, 800, 100, 100, 0.0),
+            Self::CardLanguagesName2 => (20.0, 26.0, 700, 100, 100, 0.0),
+            Self::CardLanguagesName3 => (16.0, 22.0, 700, 100, 100, 0.0),
+            Self::CardLanguagesName4 => (12.0, 16.0, 600, 100, 100, 0.0),
+            Self::CardLanguagesName5 => (10.5, 16.0, 600, 50, 100, 0.0),
+            Self::CardClockHeadline => (56.0, 58.0, 800, 100, 100, -0.02),
+            Self::CardHighlightsHeadline => (48.0, 48.0, 800, 100, 100, -0.02),
+            Self::CardHighlightsFigure => (40.0, 42.0, 800, 80, 100, 0.0),
+            Self::CardHighlightsLine => (14.0, 19.0, 500, 100, 0, 0.0),
+            Self::CardSummaryHeadline => (33.0, 38.0, 800, 100, 100, -0.02),
+            Self::CardSummaryLabel => (13.0, 16.0, 600, 100, 0, 0.0),
+            Self::CardSummaryTitle => (19.0, 24.0, 800, 100, 100, 0.0),
+            Self::CardSummaryMinutes => (56.0, 58.0, 800, 66, 100, 0.0),
+            Self::CardSummaryMostlyIn => (30.0, 34.0, 800, 100, 100, 0.0),
+            Self::PageMinutesStat => (57.0, 60.0, 800, 88, 100, -0.0175),
+        };
+        let (size, line, weight, width, round, tracking) = axes;
+        let mut style = recap_text(size, line, weight, width, round, tracking);
+        style.name = self.name();
+        style
+    }
+}
+
 /// egui's built-in text styles and a named style for each Expressive role.
 pub fn text_styles() -> BTreeMap<TextStyle, FontId> {
     let mut styles = BTreeMap::new();
@@ -810,6 +1107,42 @@ mod tests {
             assert_eq!(role.optical_size, opsz, "{name} optical size");
             assert!(!role.font.is_empty(), "{name} has no cut font");
         }
+    }
+
+    #[test]
+    fn every_recap_style_resolves_to_a_shipped_cut() {
+        let mut names = std::collections::BTreeSet::new();
+        for role in RecapStyle::ALL {
+            let style = role.type_style();
+            assert!(
+                names.insert(style.name),
+                "duplicate style name {}",
+                style.name
+            );
+            assert!(
+                FONTS.iter().any(|font| font.name == style.font),
+                "{} has no cut font {}",
+                role.name(),
+                style.font
+            );
+            assert_eq!(style.optical_size, optical_size_for(style.size));
+        }
+    }
+
+    #[test]
+    fn recap_substitutions_use_the_nearest_shipped_cut() {
+        // DESIGN.md asks for weight 800, which has no shipped instance; the heavy card roles
+        // take the weight-700 rounded cut at the same optical size.
+        let digit = RecapStyle::CardIntroDigit.type_style();
+        assert_eq!(digit.weight, 800);
+        assert_eq!(digit.font, "gsf-w700-wd100-r100-o45");
+        // Narrow widths take the nearest of 50, 75 and 100.
+        let percent = RecapStyle::CardLanguagesPercent1.type_style();
+        assert_eq!(percent.width, 50);
+        assert_eq!(percent.font, "gsf-w700-wd50-r100-o45");
+        let highlights = RecapStyle::CardHighlightsFigure.type_style();
+        assert_eq!(highlights.width, 80);
+        assert_eq!(highlights.font, "gsf-w700-wd100-r100-o36");
     }
 
     #[test]

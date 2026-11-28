@@ -3,8 +3,7 @@
 //! 640; [`Canvas`] scales them to the rect it is given.
 
 use attic_kit::shapes::{COOKIE, CornerRadii, PUFF, SUNNY, Wave, rounded_rect_outline};
-use attic_kit::typography::{font_name_for, optical_size_for};
-use attic_kit::{CoverShape, Scheme, Symbol, TypeStyle, with_scheme};
+use attic_kit::{CoverShape, RecapStyle, Scheme, Symbol, TypeStyle, recap_text, with_scheme};
 use attic_radio::recap::ListenerType;
 use egui::epaint::text::{LayoutJob, TextFormat};
 use egui::{Align, Color32, Pos2, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
@@ -25,66 +24,6 @@ const GOLDEN_RATIO: f32 = CARD_H / CARD_W;
 /// The fixed seed a card takes when its cover has no art (DESIGN.md, Recap cards).
 fn fallback_seed() -> Color32 {
     Color32::from_rgb(0x67, 0x50, 0xA4)
-}
-
-/// A font face for a card style. The card's cut instances are not in the kit yet, so the nearest
-/// cut the kit ships is used: width and roundness first, then weight, then optical size.
-fn face(weight: u16, width: u16, round: u16, opsz: u16) -> &'static str {
-    for candidate_opsz in [opsz, 45, 36, 28, 22, 16, 14, 12] {
-        for candidate_weight in [weight, 700, 500, 400] {
-            for candidate_round in [round, 100, 0] {
-                for candidate_width in [width, 100, 75, 50] {
-                    if let Some(name) = font_name_for(
-                        candidate_weight,
-                        candidate_width,
-                        candidate_round,
-                        candidate_opsz,
-                    ) {
-                        return name;
-                    }
-                }
-            }
-        }
-    }
-    attic_kit::TYPE_SCALE.body_medium.font
-}
-
-/// `cardText` from `ExpressiveRecapCards.kt`: Google Sans Flex at a card size and axes.
-fn card_style(
-    size: f32,
-    line: f32,
-    weight: u16,
-    width: u16,
-    round: u16,
-    tracking: f32,
-) -> TypeStyle {
-    let opsz = optical_size_for(size);
-    TypeStyle {
-        name: "cardText",
-        font: face(weight, width, round, opsz),
-        size,
-        line_height: line,
-        letter_spacing: tracking * size,
-        weight,
-        width,
-        round,
-        optical_size: opsz,
-    }
-}
-
-/// A card's display line: heavy, rounded, tracked in a little.
-fn headline(size: f32, line: f32) -> TypeStyle {
-    card_style(size, line, 800, 100, 100, -0.02)
-}
-
-/// A card's label.
-fn label() -> TypeStyle {
-    card_style(18.0, 24.0, 600, 100, 0, 0.0)
-}
-
-/// The default card body.
-fn body() -> TypeStyle {
-    card_style(16.0, 23.0, 500, 100, 0, 0.0)
 }
 
 /// Mix two scheme roles. Android's `lerp` on sRGB channels.
@@ -174,6 +113,12 @@ impl Canvas {
             .height()
     }
 
+    /// Paint a galley at a point. `ui.put` centres the label in its child layout.
+    fn galley(self, ui: &Ui, at: Pos2, job: LayoutJob, color: Color32) {
+        let galley = ui.painter().layout_job(job);
+        ui.painter().galley(at, galley, color);
+    }
+
     /// Text at the rect's top, wrapping up to `lines`.
     fn text(
         self,
@@ -188,10 +133,29 @@ impl Canvas {
             return;
         }
         let job = self.job(style, text, color, rect.width(), lines);
-        ui.put(rect, egui::Label::new(job).selectable(false));
+        self.galley(ui, rect.min, job, color);
     }
 
-    /// Text centred vertically in the rect.
+    /// Text starting at the rect's edge, centred vertically.
+    fn text_vcenter(
+        self,
+        ui: &mut Ui,
+        rect: Rect,
+        style: TypeStyle,
+        text: &str,
+        color: Color32,
+        lines: usize,
+    ) {
+        if rect.width() <= 0.0 {
+            return;
+        }
+        let job = self.job(style, text, color, rect.width(), lines);
+        let galley = ui.painter().layout_job(job);
+        let at = pos2(rect.min.x, rect.center().y - galley.rect.height() * 0.5);
+        ui.painter().galley(at, galley, color);
+    }
+
+    /// Text centred in the rect.
     fn text_center(
         self,
         ui: &mut Ui,
@@ -205,12 +169,12 @@ impl Canvas {
             return;
         }
         let job = self.job(style, text, color, rect.width(), lines);
-        let height = ui.painter().layout_job(job.clone()).rect.height();
-        let at = Rect::from_min_size(
-            pos2(rect.min.x, rect.center().y - height * 0.5),
-            vec2(rect.width(), height),
+        let galley = ui.painter().layout_job(job);
+        let at = pos2(
+            rect.center().x - galley.rect.width() * 0.5,
+            rect.center().y - galley.rect.height() * 0.5,
         );
-        ui.put(at, egui::Label::new(job).selectable(false));
+        ui.painter().galley(at, galley, color);
     }
 
     /// One line, shrunk to fit instead of wrapping or eliding.
@@ -240,16 +204,13 @@ impl Canvas {
             job = LayoutJob::single_section(text.to_owned(), format);
             job.wrap.max_width = f32::INFINITY;
         }
-        if center {
-            let height = ui.painter().layout_job(job.clone()).rect.height();
-            let at = Rect::from_min_size(
-                pos2(rect.min.x, rect.center().y - height * 0.5),
-                rect.size(),
-            );
-            ui.put(at, egui::Label::new(job).selectable(false));
+        let galley = ui.painter().layout_job(job);
+        let y = if center {
+            rect.center().y - galley.rect.height() * 0.5
         } else {
-            ui.put(rect, egui::Label::new(job).selectable(false));
-        }
+            rect.min.y
+        };
+        ui.painter().galley(pos2(rect.min.x, y), galley, color);
     }
 
     /// A square cover at a canvas rect. The texture is asked for at the drawn size.
@@ -282,18 +243,6 @@ impl Canvas {
             attic_kit::artist_cover(ui, art, Some(rect.width()));
         });
     }
-}
-
-/// A 360-unit canvas style, for the Recap page's own card-text instances.
-pub(crate) fn card_text_style(
-    size: f32,
-    line: f32,
-    weight: u16,
-    width: u16,
-    round: u16,
-    tracking: f32,
-) -> TypeStyle {
-    card_style(size, line, weight, width, round, tracking)
 }
 
 /// Card text at a page rect, in points rather than canvas units.
@@ -396,7 +345,7 @@ fn footer(ui: &mut Ui, c: Canvas, period: &str, ink: Ink) {
         attic_kit::mark(ui, mark_h, ink.ground);
     });
 
-    let period_style = card_style(13.0, 16.0, 600, 100, 0, 0.0);
+    let period_style = RecapStyle::CardFooterPeriod.type_style();
     let period_w = ui
         .painter()
         .layout_job(c.job(period_style, period, ink.ink, f32::INFINITY, 1))
@@ -428,10 +377,10 @@ fn footer(ui: &mut Ui, c: Canvas, period: &str, ink: Ink) {
     );
     let name_x = mark.max.x + c.pt(8.0);
     let name_w = pill.min.x - c.pt(8.0) - name_x;
-    c.text_center(
+    c.text_vcenter(
         ui,
         Rect::from_min_size(pos2(name_x, c.origin.y + c.pt(y)), vec2(name_w, c.pt(28.0))),
-        card_style(16.0, 20.0, 700, 100, 100, 0.0),
+        RecapStyle::CardFooterName.type_style(),
         attic_core::strings::CARD_FOOTER_NAME,
         ink.ink,
         1,
@@ -470,23 +419,26 @@ fn intro(ui: &mut Ui, c: Canvas, s: &Scheme, data: &IntroCardData, period: &str)
     c.text(
         ui,
         c.rect(24.0, 40.0, 312.0, 160.0),
-        headline(54.0, 52.0),
+        RecapStyle::CardIntroHeadline.type_style(),
         &data.line,
         s.on_surface,
         3,
     );
+    let side = 148.0;
+    let gap = 8.0;
+    let bottom = CARD_H - 74.0;
+    // The second row of digits starts here. Give the body exactly the room above it, so the
+    // bottom line cannot run into the tiles at any card size.
+    let grid_top = bottom - 2.0 * side - gap;
     c.text(
         ui,
-        c.rect(24.0, 214.0, 312.0, 96.0),
-        card_style(17.0, 24.0, 500, 100, 0, 0.0),
+        c.rect(24.0, 214.0, 312.0, grid_top - 214.0),
+        RecapStyle::CardIntroBody.type_style(),
         &data.body,
         s.on_surface_variant,
         4,
     );
 
-    let side = 148.0;
-    let gap = 8.0;
-    let bottom = CARD_H - 74.0;
     for (index, ch) in data.word.chars().enumerate() {
         let row = index / 2;
         let column = index % 2;
@@ -531,7 +483,7 @@ fn intro(ui: &mut Ui, c: Canvas, s: &Scheme, data: &IntroCardData, period: &str)
         c.text_center(
             ui,
             rect,
-            card_style(104.0, 104.0, 800, 100, 100, 0.0),
+            RecapStyle::CardIntroDigit.type_style(),
             &ch.to_string(),
             ink_color,
             1,
@@ -570,13 +522,13 @@ fn minutes(ui: &mut Ui, c: Canvas, s: &Scheme, data: &MinutesCardData, period: &
     }
 
     let bottom = CARD_H - 80.0;
-    let detail_style = card_style(18.0, 26.0, 500, 100, 0, 0.0);
+    let detail_style = RecapStyle::CardMinutesDetail.type_style();
     let detail_h = c.height(ui, detail_style, &data.detail, 312.0, 3);
-    let unit_style = card_style(49.0, 52.0, 800, 100, 100, 0.0);
+    let unit_style = RecapStyle::CardMinutesUnit.type_style();
     let unit_h = c.height(ui, unit_style, &data.unit, 312.0, 1);
-    let figure_style = card_style(156.0, 128.0, 800, 50, 100, -0.01);
+    let figure_style = RecapStyle::CardMinutesFigure.type_style();
     let figure_h = c.height(ui, figure_style, figure, 312.0, 1);
-    let label = label();
+    let label = RecapStyle::CardLabel.type_style();
     let label_h = c.height(ui, label, &data.lead, 312.0, 1);
     let mut y = bottom - detail_h;
     c.text(
@@ -644,7 +596,7 @@ fn song_row(ui: &mut Ui, c: Canvas, covers: &dyn Covers, row: &CardSongRow, opts
     c.text_center(
         ui,
         rank,
-        card_style(22.0, 22.0, 800, 100, 100, 0.0),
+        RecapStyle::CardRank.type_style(),
         &row.rank.to_string(),
         ink,
         1,
@@ -669,7 +621,7 @@ fn song_row(ui: &mut Ui, c: Canvas, covers: &dyn Covers, row: &CardSongRow, opts
         c.text(
             ui,
             c.rect(text_x, y + (height - 52.0) * 0.5, text_w, 26.0),
-            card_style(20.0, 23.0, 800, 100, 100, 0.0),
+            RecapStyle::CardListFirstTitle.type_style(),
             &row.title,
             ink,
             2,
@@ -677,7 +629,7 @@ fn song_row(ui: &mut Ui, c: Canvas, covers: &dyn Covers, row: &CardSongRow, opts
         c.text(
             ui,
             c.rect(text_x, y + (height - 52.0) * 0.5 + 28.0, text_w, 17.0),
-            card_style(13.0, 17.0, 500, 100, 0, 0.0),
+            RecapStyle::CardListSubtitle.type_style(),
             &row.artist,
             faded(ink, 0.76),
             1,
@@ -686,7 +638,7 @@ fn song_row(ui: &mut Ui, c: Canvas, covers: &dyn Covers, row: &CardSongRow, opts
         c.text(
             ui,
             c.rect(text_x, y + (height - 42.0) * 0.5, text_w, 21.0),
-            card_style(16.0, 21.0, 700, 100, 0, 0.0),
+            RecapStyle::CardListTitle.type_style(),
             &row.title,
             ink,
             1,
@@ -694,7 +646,7 @@ fn song_row(ui: &mut Ui, c: Canvas, covers: &dyn Covers, row: &CardSongRow, opts
         c.text(
             ui,
             c.rect(text_x, y + (height - 42.0) * 0.5 + 22.0, text_w, 17.0),
-            card_style(13.0, 17.0, 500, 100, 0, 0.0),
+            RecapStyle::CardListSubtitle.type_style(),
             &row.artist,
             faded(ink, 0.76),
             1,
@@ -709,7 +661,7 @@ fn song_row(ui: &mut Ui, c: Canvas, covers: &dyn Covers, row: &CardSongRow, opts
     c.text_center(
         ui,
         count,
-        card_style(19.0, 20.0, 800, 100, 0, 0.0),
+        RecapStyle::CardPlayCount.type_style(),
         &row.plays_figure,
         ink,
         1,
@@ -717,7 +669,7 @@ fn song_row(ui: &mut Ui, c: Canvas, covers: &dyn Covers, row: &CardSongRow, opts
     c.text_center(
         ui,
         c.rect(count.min.x, count.min.y + c.pt(21.0), 56.0, 12.0),
-        card_style(10.0, 12.0, 600, 100, 0, 0.0),
+        RecapStyle::CardPlayCountWord.type_style(),
         &row.plays_word,
         faded(ink, 0.76),
         1,
@@ -754,7 +706,7 @@ fn top_song(
     c.text(
         ui,
         c.rect(text_x, y + 2.0, text_w, 24.0),
-        label(),
+        RecapStyle::CardLabel.type_style(),
         &data.label,
         s.on_primary_container,
         1,
@@ -762,7 +714,7 @@ fn top_song(
     c.text(
         ui,
         c.rect(text_x, y + 34.0, text_w, 72.0),
-        headline(34.0, 36.0),
+        RecapStyle::CardTopSongTitle.type_style(),
         &data.title,
         s.on_primary_container,
         2,
@@ -770,7 +722,7 @@ fn top_song(
     c.text(
         ui,
         c.rect(text_x, y + 112.0, text_w, 40.0),
-        card_style(15.0, 20.0, 500, 100, 0, 0.0),
+        RecapStyle::CardTopSongArtist.type_style(),
         &data.artist,
         s.on_surface_variant,
         2,
@@ -781,7 +733,7 @@ fn top_song(
             pos2(badge.min.x + c.pt(14.0), badge.center().y - c.pt(20.0)),
             vec2(badge.width() - c.pt(28.0), c.pt(34.0)),
         ),
-        card_style(36.0, 34.0, 800, 100, 100, 0.0),
+        RecapStyle::CardBadgeFigure.type_style(),
         &data.plays_figure,
         s.on_primary,
         false,
@@ -792,7 +744,7 @@ fn top_song(
             pos2(badge.min.x, badge.center().y + c.pt(10.0)),
             vec2(badge.width(), c.pt(16.0)),
         ),
-        card_style(13.0, 16.0, 700, 100, 100, 0.0),
+        RecapStyle::CardBadgeWord.type_style(),
         &data.plays_word,
         s.on_primary,
         1,
@@ -813,7 +765,7 @@ fn top_songs(
     c.text(
         ui,
         c.rect(24.0, 32.0, 312.0, 48.0),
-        headline(36.0, 38.0),
+        RecapStyle::CardListHeadline.type_style(),
         &data.headline,
         s.on_primary,
         2,
@@ -875,7 +827,7 @@ fn top_artist(
     c.text(
         ui,
         c.rect(24.0, 370.0, 312.0, 24.0),
-        label(),
+        RecapStyle::CardLabel.type_style(),
         &data.label,
         s.on_primary_container,
         1,
@@ -883,7 +835,7 @@ fn top_artist(
     c.text(
         ui,
         c.rect(24.0, 400.0, 312.0, 60.0),
-        headline(52.0, 60.0),
+        RecapStyle::CardTopArtistName.type_style(),
         &data.name,
         s.on_primary_container,
         1,
@@ -891,7 +843,7 @@ fn top_artist(
     c.text(
         ui,
         c.rect(24.0, 468.0, 312.0, 96.0),
-        body(),
+        RecapStyle::CardBody.type_style(),
         &data.body,
         s.on_primary_container,
         4,
@@ -932,7 +884,7 @@ fn artist_cell(
             pos2(x, y + side + c.pt(10.0)),
             vec2(rect.width() - c.pt(28.0), c.pt(21.0)),
         ),
-        card_style(16.0, 21.0, 700, 100, 0, 0.0),
+        RecapStyle::CardListTitle.type_style(),
         &row.name,
         s.on_surface,
         1,
@@ -943,7 +895,7 @@ fn artist_cell(
             pos2(x, y + side + c.pt(32.0)),
             vec2(rect.width() - c.pt(28.0), c.pt(17.0)),
         ),
-        card_style(13.0, 17.0, 500, 100, 0, 0.0),
+        RecapStyle::CardListSubtitle.type_style(),
         &row.minutes_label,
         s.on_surface_variant,
         1,
@@ -954,7 +906,7 @@ fn artist_cell(
             pos2(rect.max.x - c.pt(24.0), rect.min.y + c.pt(2.0)),
             vec2(c.pt(20.0), c.pt(22.0)),
         ),
-        card_style(22.0, 22.0, 800, 100, 100, 0.0),
+        RecapStyle::CardRank.type_style(),
         &row.rank.to_string(),
         opts.rank_color,
         1,
@@ -974,7 +926,7 @@ fn top_artists(
     c.text(
         ui,
         c.rect(24.0, 32.0, 312.0, 80.0),
-        headline(36.0, 38.0),
+        RecapStyle::CardListHeadline.type_style(),
         &data.headline,
         s.primary,
         2,
@@ -1011,7 +963,7 @@ fn top_artists(
                 pos2(tx, rect.min.y + c.pt(22.0)),
                 vec2(c.pt(140.0), c.pt(22.0)),
             ),
-            card_style(22.0, 22.0, 800, 100, 100, 0.0),
+            RecapStyle::CardRank.type_style(),
             "1",
             s.on_primary,
             1,
@@ -1022,7 +974,7 @@ fn top_artists(
                 pos2(tx, rect.min.y + c.pt(48.0)),
                 vec2(c.pt(140.0), c.pt(28.0)),
             ),
-            card_style(24.0, 28.0, 800, 100, 100, 0.0),
+            RecapStyle::CardTopArtistsName.type_style(),
             &top.name,
             s.on_primary,
             1,
@@ -1033,7 +985,7 @@ fn top_artists(
                 pos2(tx, rect.min.y + c.pt(82.0)),
                 vec2(c.pt(140.0), c.pt(20.0)),
             ),
-            card_style(14.0, 20.0, 500, 100, 0, 0.0),
+            RecapStyle::CardTopArtistsMinutes.type_style(),
             &top.minutes_label,
             s.on_primary,
             1,
@@ -1113,25 +1065,25 @@ fn languages(ui: &mut Ui, c: Canvas, s: &Scheme, data: &LanguagesCardData, perio
     c.text(
         ui,
         c.rect(24.0, 32.0, 312.0, 24.0),
-        label(),
+        RecapStyle::CardLabel.type_style(),
         &data.label,
         s.on_surface,
         1,
     );
     let tones = [1.0_f32, 0.68, 0.34, 0.21, 0.11];
     let figures = [
-        (68.0_f32, 66.0_f32, 50_u16),
-        (60.0, 56.0, 72),
-        (44.0, 42.0, 72),
-        (24.0, 26.0, 72),
-        (24.0, 26.0, 72),
+        RecapStyle::CardLanguagesPercent1,
+        RecapStyle::CardLanguagesPercent2,
+        RecapStyle::CardLanguagesPercent3,
+        RecapStyle::CardLanguagesPercent4,
+        RecapStyle::CardLanguagesPercent5,
     ];
     let names = [
-        (28.0_f32, 34.0_f32, 800_u16),
-        (20.0, 26.0, 700),
-        (16.0, 22.0, 700),
-        (12.0, 16.0, 600),
-        (10.5, 16.0, 600),
+        RecapStyle::CardLanguagesName1,
+        RecapStyle::CardLanguagesName2,
+        RecapStyle::CardLanguagesName3,
+        RecapStyle::CardLanguagesName4,
+        RecapStyle::CardLanguagesName5,
     ];
     let shares: Vec<f32> = data
         .tiles
@@ -1179,21 +1131,31 @@ fn languages(ui: &mut Ui, c: Canvas, s: &Scheme, data: &LanguagesCardData, perio
         } else {
             (10.0, 10.0, tile.w - 20.0)
         };
-        let (fs, fl, fw) = figures.get(index).copied().unwrap_or(figures[4]);
-        let (ns, nl, nw) = names.get(index).copied().unwrap_or(names[4]);
+        let figure = figures.get(index).copied().unwrap_or(figures[4]);
+        let name = names.get(index).copied().unwrap_or(names[4]);
         let text_y = top + tile.y + py;
         c.fit(
             ui,
-            c.rect(24.0 + tile.x + px, text_y, width, fl),
-            card_style(fs, fl, 800, fw, 100, 0.0),
+            c.rect(
+                24.0 + tile.x + px,
+                text_y,
+                width,
+                figure.type_style().line_height,
+            ),
+            figure.type_style(),
             &lang.percent_label,
             text_ink,
             false,
         );
         c.fit(
             ui,
-            c.rect(24.0 + tile.x + px, text_y + fl + 4.0, width, nl),
-            card_style(ns, nl, nw, if index == 4 { 50 } else { 100 }, 100, 0.0),
+            c.rect(
+                24.0 + tile.x + px,
+                text_y + figure.type_style().line_height + 4.0,
+                width,
+                name.type_style().line_height,
+            ),
+            name.type_style(),
             &lang.name,
             text_ink,
             false,
@@ -1276,21 +1238,17 @@ pub fn draw_dial(
             );
         }
     }
-    let style = |strong: bool| TypeStyle {
-        size: label_size * scale,
-        line_height: label_size * scale,
-        letter_spacing: 0.0,
-        font: face(
+    // The dial's label size follows the dial's size, so this one role is built from the kit's
+    // `cardText` axes rather than a named cut.
+    let style = |strong: bool| {
+        recap_text(
+            label_size * scale,
+            label_size * scale,
             if strong { 800 } else { 600 },
             100,
             0,
-            optical_size_for(label_size * scale),
-        ),
-        name: "cardText",
-        weight: if strong { 800 } else { 600 },
-        width: 100,
-        round: 0,
-        optical_size: optical_size_for(label_size * scale),
+            0.0,
+        )
     };
     let mut label = |text: String, anchor: Pos2, align: Align, strong: bool| {
         let job = LayoutJob::single_section(
@@ -1372,7 +1330,7 @@ fn clock(ui: &mut Ui, c: Canvas, s: &Scheme, data: &ClockCardData, period: &str)
     c.text(
         ui,
         c.rect(24.0, 32.0, 312.0, 24.0),
-        label(),
+        RecapStyle::CardLabel.type_style(),
         &data.label,
         s.primary,
         1,
@@ -1382,7 +1340,7 @@ fn clock(ui: &mut Ui, c: Canvas, s: &Scheme, data: &ClockCardData, period: &str)
     c.text(
         ui,
         c.rect(24.0, 384.0, 312.0, 116.0),
-        headline(56.0, 58.0),
+        RecapStyle::CardClockHeadline.type_style(),
         &data.listener_title,
         s.on_surface,
         2,
@@ -1390,7 +1348,7 @@ fn clock(ui: &mut Ui, c: Canvas, s: &Scheme, data: &ClockCardData, period: &str)
     c.text(
         ui,
         c.rect(24.0, 506.0, 312.0, 70.0),
-        body(),
+        RecapStyle::CardBody.type_style(),
         &data.clock_line,
         s.on_surface_variant,
         3,
@@ -1416,7 +1374,7 @@ fn highlight_cell(ui: &mut Ui, c: Canvas, item: &Highlight, rect: Rect, opts: Hi
     c.fit(
         ui,
         Rect::from_min_size(pos2(x, y), vec2(width, c.pt(42.0))),
-        card_style(40.0, 42.0, 800, 80, 100, 0.0),
+        RecapStyle::CardHighlightsFigure.type_style(),
         &item.value,
         ink,
         false,
@@ -1424,7 +1382,7 @@ fn highlight_cell(ui: &mut Ui, c: Canvas, item: &Highlight, rect: Rect, opts: Hi
     c.text(
         ui,
         Rect::from_min_size(pos2(x, y + c.pt(50.0)), vec2(width, c.pt(95.0))),
-        card_style(14.0, 19.0, 500, 100, 0, 0.0),
+        RecapStyle::CardHighlightsLine.type_style(),
         &item.line,
         ink,
         5,
@@ -1437,7 +1395,7 @@ fn highlights(ui: &mut Ui, c: Canvas, s: &Scheme, data: &HighlightsCardData, per
     c.text(
         ui,
         c.rect(24.0, 34.0, 312.0, 48.0),
-        headline(48.0, 48.0),
+        RecapStyle::CardHighlightsHeadline.type_style(),
         &data.headline,
         s.on_tertiary_container,
         1,
@@ -1548,7 +1506,7 @@ fn summary_block(
     c.text(
         ui,
         Rect::from_min_size(pos2(tx, rect.min.y + c.pt(24.0)), vec2(width, c.pt(16.0))),
-        card_style(13.0, 16.0, 600, 100, 0, 0.0),
+        RecapStyle::CardSummaryLabel.type_style(),
         &block.label,
         s.on_surface_variant,
         1,
@@ -1556,7 +1514,7 @@ fn summary_block(
     c.text(
         ui,
         Rect::from_min_size(pos2(tx, rect.min.y + c.pt(44.0)), vec2(width, c.pt(24.0))),
-        card_style(19.0, 24.0, 800, 100, 100, 0.0),
+        RecapStyle::CardSummaryTitle.type_style(),
         &block.name,
         s.on_surface,
         1,
@@ -1587,7 +1545,7 @@ fn summary(
     c.text(
         ui,
         c.rect(24.0, 28.0, 312.0, 44.0),
-        headline(33.0, 38.0),
+        RecapStyle::CardSummaryHeadline.type_style(),
         &data.headline,
         s.primary,
         1,
@@ -1647,7 +1605,7 @@ fn summary(
             pos2(minutes.min.x + c.pt(18.0), minutes.center().y - c.pt(30.0)),
             vec2(minutes.width() - c.pt(36.0), c.pt(16.0)),
         ),
-        card_style(13.0, 16.0, 600, 100, 0, 0.0),
+        RecapStyle::CardSummaryLabel.type_style(),
         attic_core::strings::CARD_SUMMARY_MINUTES,
         s.on_primary,
         1,
@@ -1658,7 +1616,7 @@ fn summary(
             pos2(minutes.min.x + c.pt(18.0), minutes.center().y - c.pt(12.0)),
             vec2(minutes.width() - c.pt(36.0), c.pt(58.0)),
         ),
-        card_style(56.0, 58.0, 800, 66, 100, 0.0),
+        RecapStyle::CardSummaryMinutes.type_style(),
         &data.minutes_label,
         s.on_primary,
         false,
@@ -1669,7 +1627,7 @@ fn summary(
             pos2(mostly.min.x + c.pt(18.0), mostly.center().y - c.pt(28.0)),
             vec2(mostly.width() - c.pt(36.0), c.pt(16.0)),
         ),
-        card_style(13.0, 16.0, 600, 100, 0, 0.0),
+        RecapStyle::CardSummaryLabel.type_style(),
         attic_core::strings::CARD_SUMMARY_MOSTLY_IN,
         s.on_primary_container,
         1,
@@ -1680,7 +1638,7 @@ fn summary(
             pos2(mostly.min.x + c.pt(18.0), mostly.center().y - c.pt(8.0)),
             vec2(mostly.width() - c.pt(36.0), c.pt(34.0)),
         ),
-        card_style(30.0, 34.0, 800, 100, 100, 0.0),
+        RecapStyle::CardSummaryMostlyIn.type_style(),
         &data.mostly_in,
         s.on_primary_container,
         false,

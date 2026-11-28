@@ -87,7 +87,8 @@ fn previous(model: &StoryModel, state: &mut StoryViewState, intents: &mut Vec<St
     }
 }
 
-/// Text in a kit style at an exact rect.
+/// Text in a kit style at an exact rect. Galleys are painted at the computed position so the
+/// text starts where the layout says, not in the centre of a `ui.put` child layout.
 fn put(
     ui: &mut Ui,
     rect: Rect,
@@ -101,16 +102,13 @@ fn put(
         return;
     }
     let job = text_job(style, text, color, rect.width(), max_lines, Align::LEFT);
-    let height = ui.painter().layout_job(job.clone()).rect.height();
-    let at = if center && height < rect.height() {
-        Rect::from_min_size(
-            pos2(rect.min.x, rect.center().y - height * 0.5),
-            rect.size(),
-        )
+    let galley = ui.painter().layout_job(job);
+    let y = if center {
+        rect.center().y - galley.rect.height() * 0.5
     } else {
-        rect
+        rect.min.y
     };
-    ui.put(at, egui::Label::new(job).selectable(false));
+    ui.painter().galley(pos2(rect.min.x, y), galley, color);
 }
 
 /// The phone frame: as tall as the window allows below the title strip.
