@@ -581,6 +581,42 @@ fn save_tamil_lyrics(app: &AtticApp, key: &str) {
 }
 
 #[test]
+fn the_song_menu_equaliser_row_shows_the_clicked_songs_own_state() {
+    use attic_audio::eq::{EqTarget, preset_by_id};
+
+    let app = test_app();
+    let track = app.services.library.library().tracks[0].clone();
+    let album = track.album_key.clone().expect("the fixture album");
+    app.services.equaliser.set_on(true).expect("switch on");
+    app.services
+        .equaliser
+        .set(
+            EqTarget::Album(album),
+            preset_by_id("vocal").expect("vocal preset").curve,
+        )
+        .expect("album setting");
+
+    let menu = super::draw::test_track_menu(&app, &track.key).expect("song menu");
+    assert_eq!(
+        Some("This album · Vocal".to_owned()),
+        menu.equaliser.map(|eq| eq.value)
+    );
+
+    app.services
+        .equaliser
+        .set(
+            EqTarget::Song(track.key.clone()),
+            preset_by_id("bass_boost").expect("bass preset").curve,
+        )
+        .expect("song setting");
+    let menu = super::draw::test_track_menu(&app, &track.key).expect("song menu");
+    assert_eq!(
+        Some("This song · Bass boost".to_owned()),
+        menu.equaliser.map(|eq| eq.value)
+    );
+}
+
+#[test]
 fn a_song_menu_shows_the_language_guessed_from_lyrics() {
     let app = test_app();
     let key = app.services.library.library().tracks[0].key.clone();

@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use attic_audio::eq::EqScope;
 use attic_core::models::{Library, Track};
 use attic_core::open_with::{ExternalTrack, TrackExt};
 use attic_core::sleep_timer::{SleepChoice, SleepTimerStatus};
@@ -55,24 +56,15 @@ pub enum MenuReplacement {
     Equaliser,
 }
 
-/// The equaliser row's inputs. The service supplies the pill and switch; the preset name comes from
-/// its resolved curve.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EqualiserMenuInfo<'a> {
-    pub on: bool,
-    pub pill: EqPill,
-    pub preset_name: &'a str,
-}
-
-/// Where the menu opened and what else it needs. `language` is the resolved code, `now_elapsed_ms`
-/// is the player's monotonic clock for the sleep timer's countdown.
+/// Where the menu opened and what else it needs. `language` is the resolved code, `equaliser` is
+/// the clicked song's own setting, and `now_elapsed_ms` is the player's clock for the sleep timer.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TrackMenuInput<'a> {
     pub playlist_id: Option<i64>,
     pub from_queue: bool,
     pub from_now_playing: bool,
     pub language: Option<&'a str>,
-    pub equaliser: Option<EqualiserMenuInfo<'a>>,
+    pub equaliser: Option<crate::model::settings::equaliser::EqualiserMenuState>,
     pub replacement: MenuReplacement,
     pub now_elapsed_ms: i64,
 }
@@ -134,22 +126,20 @@ pub struct EqualiserMenuState {
     pub value: String,
 }
 
-/// Builds the equaliser row's text from the service's switch, pill and preset name.
-pub fn build_equaliser_menu(info: &EqualiserMenuInfo<'_>) -> EqualiserMenuState {
-    let value = if !info.on {
-        strings::EQUALISER_OFF.to_owned()
-    } else {
-        match info.pill {
-            EqPill::Song => strings::fmt(strings::EQUALISER_STATE_SONG, &[&info.preset_name]),
-            EqPill::Album => strings::fmt(strings::EQUALISER_STATE_ALBUM, &[&info.preset_name]),
-            EqPill::Default | EqPill::None => info.preset_name.to_owned(),
-        }
+/// Builds the equaliser row from the clicked song's resolved setting.
+pub fn build_equaliser_menu(
+    state: &crate::model::settings::equaliser::EqualiserMenuState,
+) -> EqualiserMenuState {
+    let pill = match state.scope {
+        EqScope::Song => EqPill::Song,
+        EqScope::Album => EqPill::Album,
+        EqScope::Default => EqPill::Default,
     };
     EqualiserMenuState {
-        on: info.on,
-        pill: info.pill,
+        on: state.on,
+        pill,
         label: strings::EQUALISER.to_owned(),
-        value,
+        value: crate::model::settings::equaliser::equaliser_summary(state),
     }
 }
 
@@ -863,10 +853,10 @@ mod tests {
             playlist_id: Some(7),
             from_queue: true,
             from_now_playing: true,
-            equaliser: Some(EqualiserMenuInfo {
+            equaliser: Some(crate::model::settings::equaliser::EqualiserMenuState {
                 on: true,
-                pill: EqPill::Song,
-                preset_name: "Vocal",
+                scope: attic_audio::eq::EqScope::Song,
+                preset_name: "Vocal".to_owned(),
             }),
             ..Default::default()
         };

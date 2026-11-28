@@ -23,8 +23,8 @@ use crate::model::settings::equaliser::{EqualiserPageState, EqualiserSheetState}
 use crate::model::settings::licences::{self, LicenceState, OpenSourceNotice};
 use crate::model::settings::settings::SettingsState;
 use crate::model::sheets::{
-    AddSongsModel, EqualiserMenuInfo, LanguagePickerModel, PlaylistNameModel, ShareModel,
-    TrackMenuInput, TrackMenuModel,
+    AddSongsModel, LanguagePickerModel, PlaylistNameModel, ShareModel, TrackMenuInput,
+    TrackMenuModel,
 };
 use crate::model::shell::{
     Destination, Overlays, ShellInputs, ShellModel, WindowState as AppWindowState,
@@ -36,7 +36,7 @@ use crate::services::equaliser::UserPreset;
 use crate::services::home::Feed;
 use crate::services::library::{FolderState, ScanStatus};
 use crate::services::lyrics::{BulkStatus, LyricsSnapshot};
-use crate::services::player::{EqPill, PlayerState};
+use crate::services::player::PlayerState;
 use crate::services::user_data::UserDataSnapshot;
 use crate::shell::frame::{ShellSlots, ShellSnackbar};
 
@@ -57,7 +57,6 @@ struct Snapshots {
     genres: Option<Arc<Vec<attic_core::genres::Genre>>>,
     equaliser: EqualiserState,
     presets: Vec<UserPreset>,
-    eq_preset_name: String,
     home: Option<PathBuf>,
     recent: Vec<String>,
     radio_seed: Option<String>,
@@ -107,10 +106,6 @@ impl Snapshots {
             genres: app.services.genres.genres(),
             equaliser: app.services.equaliser.state(),
             presets: app.services.equaliser.user_presets(),
-            eq_preset_name: crate::model::settings::equaliser::preset_name_of(
-                app.services.equaliser.default_curve(),
-                &app.services.equaliser.user_presets(),
-            ),
             home: std::env::var_os("HOME").map(PathBuf::from),
             recent: app.services.user_data.recent_keys().unwrap_or_default(),
             radio_seed: app
@@ -577,15 +572,14 @@ fn build_track_menu(app: &AtticApp, snaps: &Snapshots, key: &str) -> Option<Trac
     let track = library.track(key)?;
     let context = &app.views.song_menu_context;
     let language = resolved_language(app, track, key);
-    let eq = &snaps.equaliser;
-    let info = EqualiserMenuInfo {
-        on: eq.on,
-        pill: match snaps.player.eq_pill {
-            EqPill::Song | EqPill::Album => crate::services::equaliser::EqPill::Song,
-            EqPill::Default | EqPill::None => crate::services::equaliser::EqPill::Default,
+    let equaliser = crate::model::settings::equaliser::build_menu_state(
+        &crate::model::settings::equaliser::MenuInput {
+            state: &snaps.equaliser,
+            user_presets: &snaps.presets,
+            track,
+            library,
         },
-        preset_name: &snaps.eq_preset_name,
-    };
+    );
     Some(crate::model::sheets::build_track_menu(
         track,
         library,
@@ -596,7 +590,7 @@ fn build_track_menu(app: &AtticApp, snaps: &Snapshots, key: &str) -> Option<Trac
             from_queue: context.from_queue,
             from_now_playing: context.from_now_playing,
             language: language.as_deref(),
-            equaliser: Some(info),
+            equaliser: Some(equaliser),
             replacement: Default::default(),
             now_elapsed_ms: app.elapsed_ms(),
         },
