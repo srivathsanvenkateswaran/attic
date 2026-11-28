@@ -1335,6 +1335,7 @@ mod tests {
     use crate::screens::shots::shoot;
     use crate::services::library::CoverKey;
     use attic_radio::mood_mixes::Mood;
+    use egui_kittest::{Harness, kittest::Queryable};
 
     fn key(name: &str) -> CoverKey {
         CoverKey::Track(name.to_owned())
@@ -1776,6 +1777,26 @@ mod tests {
         seen
     }
 
+    fn click_label(model: &HomeModel, size: Vec2, label: &str) -> Vec<Intent> {
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_accessibility_check(false)
+            .with_context_setup(|ctx| {
+                attic_kit::theme::install(ctx);
+                attic_kit::set_app_scheme(ctx, &attic_kit::Scheme::app(false));
+            })
+            .build_ui_state(
+                |ui, intents: &mut Vec<Intent>| {
+                    intents.extend(show(ui, model, &crate::screens::NoCovers));
+                },
+                Vec::new(),
+            );
+        harness.run_steps(2);
+        harness.get_by_label(label).click_accesskit();
+        harness.run_steps(2);
+        harness.state().clone()
+    }
+
     fn bare_sections() -> HomeModel {
         let mut model = full_model();
         model.shortcuts.clear();
@@ -1887,13 +1908,8 @@ mod tests {
                 name: strings::MOOD_CHILL.to_owned()
             }]
         );
-        let menu = click_at(
-            &context(),
-            &model,
-            vec2(1280.0, 3200.0),
-            pos2(330.0, 2500.0),
-            primary,
-        );
+        let label = strings::fmt(strings::MORE_OPTIONS_FOR_CD, &[&"Paper Lanterns"]);
+        let menu = click_label(&model, vec2(1280.0, 3200.0), &label);
         assert!(
             menu.iter().any(|intent| matches!(
                 intent,

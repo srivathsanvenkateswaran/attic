@@ -11,7 +11,7 @@ use egui::epaint::{RectShape, Shape, StrokeKind};
 use egui::layers::ShapeIdx;
 use egui::{
     Align, Color32, CursorIcon, Direction, Id, Key, Layout, Pos2, Rect, Response, Sense, TextureId,
-    Ui, UiBuilder, Vec2, pos2, vec2,
+    Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 
 use crate::Symbol;
@@ -1160,8 +1160,8 @@ fn draw_rank(ui: &mut Ui, rank: u32, colors: Scheme) {
 
 /// The kebab at the end of a song row. Ports `RowMoreButton`.
 pub fn row_more_button(ui: &mut Ui, title: &str) -> Response {
-    let description = format!("More options for {title}");
-    standard_icon(
+    let description = attic_core::strings::fmt(attic_core::strings::MORE_OPTIONS_FOR_CD, &[&title]);
+    let response = standard_icon(
         ui,
         Symbol::MoreVert,
         24.0,
@@ -1170,7 +1170,9 @@ pub fn row_more_button(ui: &mut Ui, title: &str) -> Response {
         &description,
         None,
         Sense::click(),
-    )
+    );
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, description.clone()));
+    response
 }
 
 /// A drag handle for a reorderable row. Ports `RowDragHandle`.
