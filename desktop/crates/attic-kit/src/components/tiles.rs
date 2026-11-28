@@ -1512,26 +1512,18 @@ pub fn instant_mixes<T>(
     let cell = instant_mix_cell(ui.available_width());
     let response = ui.allocate_response(Vec2::ZERO, Sense::hover());
     ui.vertical(|ui| {
-        for (row_index, row) in items.chunks(INSTANT_MIX_COLUMNS).enumerate() {
-            ui.horizontal(|ui| {
-                for column in 0..INSTANT_MIX_COLUMNS {
-                    if column > 0 {
-                        ui.add_space(space::CHIP_GAP);
-                    }
-                    ui.allocate_ui_with_layout(
+        for row in items.chunks(INSTANT_MIX_COLUMNS) {
+            // `columns` takes its gaps from the kit's item spacing, so the three cells and their two
+            // gaps add up to the width we were given. egui's `horizontal` would add a second gap.
+            ui.columns(INSTANT_MIX_COLUMNS, |columns| {
+                for (column, item) in columns.iter_mut().zip(row) {
+                    let _ = column.allocate_ui_with_layout(
                         vec2(cell, 56.0),
                         Layout::left_to_right(Align::Center),
-                        |ui| {
-                            if let Some(item) = row.get(column) {
-                                pill(ui, item);
-                            }
-                        },
+                        |ui| pill(ui, item),
                     );
                 }
             });
-            if row_index + 1 < instant_mix_rows(items.len()) {
-                ui.add_space(space::CHIP_GAP);
-            }
         }
     });
     response
@@ -2050,6 +2042,19 @@ mod tests {
         assert_eq!(instant_mix_rows(0), 0);
         let cell = instant_mix_cell(640.0);
         assert!((cell - 208.0).abs() < 0.01, "{cell}");
+        for available in [960.0, 1280.0, 1600.0] {
+            let cell = instant_mix_cell(available);
+            let total = INSTANT_MIX_COLUMNS as f32 * cell
+                + (INSTANT_MIX_COLUMNS as f32 - 1.0) * space::CHIP_GAP;
+            assert!(
+                (total - available).abs() < 0.001,
+                "three cells and two gaps at {available}: {total}"
+            );
+            assert!(
+                total <= available + 0.001,
+                "columns stay inside {available}"
+            );
+        }
     }
 
     #[test]
@@ -2542,5 +2547,29 @@ mod tests {
             });
         });
         assert_eq!(count, 9);
+    }
+
+    #[test]
+    fn instant_mixes_keep_three_columns_inside_the_content_width() {
+        let ctx = egui::Context::default();
+        let mut rects = Vec::new();
+        frame(&ctx, egui::RawInput::default(), |ui| {
+            ui.allocate_ui_with_layout(vec2(640.0, 300.0), Layout::top_down(Align::LEFT), |ui| {
+                instant_mixes(ui, &[0, 1, 2], 1, |ui, _| {
+                    rects.push(instant_mix_pill(ui, "Porch Light", None, false, true).rect);
+                });
+            });
+        });
+        assert_eq!(rects.len(), 3);
+        for pair in rects.windows(2) {
+            let gap = pair[1].min.x - pair[0].max.x;
+            assert!((gap - space::CHIP_GAP).abs() < 0.5, "gap {gap}");
+        }
+        assert!(
+            (rects[2].max.x - 640.0).abs() < 0.5,
+            "the last column ends at {:?}",
+            rects[2]
+        );
+        assert!((rects[0].width() - instant_mix_cell(640.0)).abs() < 0.5);
     }
 }
