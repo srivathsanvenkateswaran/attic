@@ -12,9 +12,23 @@ mod services;
 mod shell;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use app::DebugLaunch;
 use attic_store::settings::WindowSize;
+
+/// The 256 px app icon, decoded to the RGBA bytes egui expects.
+fn window_icon() -> Option<Arc<egui::IconData>> {
+    const PNG: &[u8] =
+        include_bytes!("../../../packaging/linux/icons/hicolor/256x256/apps/attic.png");
+    let image = image::load_from_memory(PNG).ok()?.to_rgba8();
+    let (width, height) = image.dimensions();
+    Some(Arc::new(egui::IconData {
+        rgba: image.into_raw(),
+        width,
+        height,
+    }))
+}
 
 /// Release builds keep a bounded log for bug reports; debug builds keep writing to the terminal.
 fn init_logging(data_dir: Option<&Path>) {
@@ -129,9 +143,14 @@ fn main() -> eframe::Result<()> {
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Attic")
+        // Wayland matches this against attic.desktop; eframe also uses it for storage_dir.
+        .with_app_id("attic")
         .with_inner_size([size.width as f32, size.height as f32])
         .with_min_inner_size([960.0, 640.0])
         .with_drag_and_drop(true);
+    if let Some(icon) = window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     if cfg!(target_os = "macos") {
         // Full-size content, a transparent title bar and no title text leave the 28 point strip to
         // the shell. The traffic lights stay at the start of that strip.
