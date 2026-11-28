@@ -1,6 +1,7 @@
 //! Headless walks through the wired app. These drive the same draw and action path as eframe,
 //! without a native window or a real music library.
 
+use std::fs;
 use std::path::Path;
 use std::sync::Once;
 use std::thread;
@@ -127,6 +128,41 @@ fn press_key(h: &mut Harness<'_, AtticApp>, key: Key) {
 fn dispatch(h: &mut Harness<'_, AtticApp>, action: AppAction) {
     h.state_mut().actions.push(action);
     settle(h);
+}
+
+#[test]
+fn opened_files_in_and_outside_the_library_play_by_the_right_key() {
+    let mut app = test_app();
+    let outside_dir = tempfile::tempdir().expect("a temporary folder outside the library");
+    let outside = outside_dir.path().join("Song.mp3");
+    fs::copy(fixture_folder().join("Artist/Album/01 Sine.mp3"), &outside)
+        .expect("a playable file outside the library");
+
+    let library_key = "Music/Artist/Album/01 Sine.mp3";
+    let external_key = format!("external:{}", outside.display());
+    for (path, expected) in [
+        (
+            fixture_folder().join("Artist/Album/01 Sine.mp3"),
+            library_key,
+        ),
+        (outside.clone(), external_key.as_str()),
+    ] {
+        app.dispatch(AppAction::PlayExternal {
+            paths: vec![path.clone()],
+        });
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until
+            && app.services.player.state().current_key.as_deref() != Some(expected)
+        {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            app.services.player.state().current_key.as_deref(),
+            Some(expected),
+            "{}",
+            path.display()
+        );
+    }
 }
 
 #[test]

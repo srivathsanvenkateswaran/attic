@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use attic_audio::eq::{EqCurve, EqTarget};
 use attic_core::backup::Interests;
-use attic_core::open_with::ExternalTrack;
+use attic_core::open_with::{OpenTarget, OpenWithResolver};
 use attic_core::sleep_timer::SleepChoice;
 use attic_platform::dialogs::PendingDialog;
 use attic_store::settings::{ThemeMode, TransitionMode};
@@ -266,10 +266,34 @@ impl AtticApp {
                 }
             }
             AppAction::PlayExternal { paths } => {
+                let library = self.services.library.library();
+                let folders: Vec<PathBuf> = self
+                    .services
+                    .library
+                    .folders()
+                    .into_iter()
+                    .map(|folder| folder.path)
+                    .collect();
                 for path in paths {
-                    self.services.player.send(PlayerCommand::PlayExternal {
-                        key: ExternalTrack::new(&path).key,
-                    });
+                    match OpenWithResolver::resolve(&path, &folders, &library) {
+                        OpenTarget::InLibrary(track) => {
+                            self.services.player.send(PlayerCommand::Play {
+                                keys: vec![track.key],
+                                start_index: 0,
+                                context_name: None,
+                                position_ms: 0,
+                                shuffle: None,
+                            });
+                        }
+                        OpenTarget::NotInLibrary(file) => {
+                            self.services
+                                .player
+                                .send(PlayerCommand::PlayExternal { key: file.key });
+                        }
+                        OpenTarget::Unsupported => {
+                            log::warn!("cannot open a relative path: {}", path.display())
+                        }
+                    }
                 }
             }
             AppAction::PlayNext { keys } => {

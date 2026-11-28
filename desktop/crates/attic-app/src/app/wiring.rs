@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use attic_core::models::Library;
-use attic_core::open_with::ExternalTrack;
 use attic_platform::dialogs::DialogOutcome;
 use attic_store::settings::WindowSize;
 
@@ -313,11 +312,7 @@ fn handle_dropped_files(app: &mut AtticApp) {
         }
     }
     if !audio.is_empty() {
-        for path in &audio {
-            app.services.player.send(PlayerCommand::PlayExternal {
-                key: ExternalTrack::new(path).key,
-            });
-        }
+        app.actions.push(AppAction::PlayExternal { paths: audio });
     }
 }
 
