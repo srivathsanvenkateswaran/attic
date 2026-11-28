@@ -40,6 +40,11 @@ fn windows_system_folders_and_online_only_files_are_recognised_by_their_flags() 
     let online = attributes_of(0x400000);
     assert!(online.online_only);
     assert!(!online.hidden_or_system);
+    let recall_on_open = attributes_of(0x40000);
+    assert!(recall_on_open.online_only);
+    assert!(!recall_on_open.hidden_or_system);
+    let both = attributes_of(0x400000 | 0x40000);
+    assert!(both.online_only);
     let plain = attributes_of(0);
     assert!(!plain.hidden_or_system);
     assert!(!plain.online_only);

@@ -49,13 +49,14 @@ const TELEGRAM_AUDIO: &str = "telegram audio";
 const VOICE_EXTENSIONS: &[&str] = &["ogg", "oga", "opus"];
 const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
 const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
+const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x4_0000;
 const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
 
 /// The Windows attributes that decide whether an entry is scanned and whether tags may be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FileAttributes {
     pub hidden_or_system: bool,
-    /// OneDrive's online-only files: reading them would download the whole song.
+    /// OneDrive's online-only files: opening or reading them would download the whole song.
     pub online_only: bool,
 }
 
@@ -63,7 +64,8 @@ pub struct FileAttributes {
 pub fn attributes_of(bits: u32) -> FileAttributes {
     FileAttributes {
         hidden_or_system: bits & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0,
-        online_only: bits & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS != 0,
+        online_only: bits & (FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+            != 0,
     }
 }
 
