@@ -75,13 +75,7 @@ pub fn collect(app: &mut AtticApp, ctx: &egui::Context) {
 /// Requests one capture once the app has drawn and the library has settled. Called from `ui`, after
 /// the shell has drawn this frame.
 pub fn tick(app: &mut AtticApp) {
-    // The About viewport is its own window. Capture it while it is open, so a screenshot run for
-    // `--attic-screen about` saves the window the person would see.
-    let ctx = app
-        .about_ctx
-        .clone()
-        .filter(|_| app.about_window)
-        .unwrap_or_else(|| app.ctx.clone());
+    let ctx = app.ctx.clone();
     let Some(shot) = &mut app.screenshot else {
         return;
     };

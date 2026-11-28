@@ -96,8 +96,6 @@ pub struct AtticApp {
     pub menu_seen: Vec<MenuAction>,
     /// True while the separate About window exists.
     pub about_window: bool,
-    /// The About viewport's context, used to capture the window in a screenshot run.
-    pub about_ctx: Option<egui::Context>,
     /// The Recap story the shell draws; the share image reads its current card.
     pub recap_story: Option<StoryModel>,
     pub story_view: StoryViewState,
@@ -239,7 +237,6 @@ impl AtticApp {
             volume_before_mute: None,
             menu_seen: Vec::new(),
             about_window: false,
-            about_ctx: None,
             recap_story: None,
             story_view: StoryViewState::default(),
             recap_available: false,
@@ -344,7 +341,7 @@ impl eframe::App for AtticApp {
             let _ = rect;
         }
         mini_player_viewport::show(self);
-        about_window::show(self);
+        about_window::show(self, ui);
         wiring::drain_actions(self);
         screenshot::tick(self);
     }
