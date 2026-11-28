@@ -460,6 +460,123 @@ fn debug_collection_screens_pick_the_first_items_after_the_scan() {
     }
 }
 
+/// A second launch has the folders and listens saved, so its startup scan finishes from the tag
+/// cache before the app subscribes. No `ScanFinished` reaches the app's channel; every service must
+/// still be fed the library that the library service already published.
+#[test]
+fn a_warm_start_feeds_services_without_a_scan_event() {
+    use super::debug_launch::screen;
+    use crate::model::recap::{RecapLoadState, build_recap_page};
+    use attic_core::listen_tracker::FINISHED;
+    use attic_core::records::ListeningEvent;
+    use attic_radio::recap::RecapPeriod;
+
+    let root = tempfile::tempdir().expect("a temporary data folder");
+    let db = root.path().join("attic.db");
+    let cache = root.path().join("cache");
+    let music = fixture_folder();
+
+    {
+        let store = Store::open(&db).expect("the first store");
+        store
+            .set_music_folders(std::slice::from_ref(&music))
+            .expect("save the music folder");
+        let first =
+            Services::with_store_and_cache(store.clone(), cache.clone()).expect("first services");
+        let until = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < until && first.library.library().tracks.is_empty() {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let library = first.library.library();
+        assert_eq!(6, library.tracks.len(), "the first scan built the library");
+        let now = crate::services::home::now_millis();
+        for (at, track) in library.tracks.iter().enumerate() {
+            for play in 0..2 {
+                store
+                    .insert_event(&ListeningEvent {
+                        id: 0,
+                        track_key: track.key.clone(),
+                        started_at: now - (at as i64 * 2 + play) * 3_600_000,
+                        listened_ms: 180_000,
+                        duration_ms: 240_000,
+                        outcome: FINISHED.to_owned(),
+                        context_name: None,
+                        radio_cross: false,
+                    })
+                    .expect("a saved listen");
+            }
+        }
+    }
+
+    let store = Store::open(&db).expect("the second store");
+    let services =
+        Services::with_store_and_cache(store, cache).expect("services on the warm cache");
+    // Let the cached scan publish and emit before the app subscribes, as it does on a real second
+    // launch. The app must recover the published library without seeing the event.
+    let until = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < until
+        && (!services.library.scan_status().done || services.library.library().tracks.is_empty())
+    {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(6, services.library.library().tracks.len(), "warm library");
+    thread::sleep(Duration::from_millis(100));
+
+    let mut app = AtticApp::assemble(
+        services,
+        egui::Context::default(),
+        super::DebugLaunch {
+            screen: screen("album"),
+            ..Default::default()
+        },
+        WindowState {
+            width: 1280,
+            height: 800,
+            position: None,
+            fullscreen: false,
+            maximized: false,
+        },
+        ThemeMode::Dark,
+        PlatformHandles {
+            menu: None,
+            tray: None,
+            media: None,
+        },
+    );
+    super::wiring::apply_debug_launch(&mut app);
+    super::wiring::pump(&mut app);
+
+    let library = app.services.library.library();
+    let album = library.albums[0].key.clone();
+    assert_eq!(&Route::Album(album.clone()), app.router.current());
+    assert_eq!(
+        Some(6),
+        super::draw::test_page_song_count(&app),
+        "the debug album page lists its songs"
+    );
+
+    let snapshot = app.services.recap.snapshot();
+    assert_eq!(12, snapshot.listen_count, "stored listens reach Recap");
+    let page = build_recap_page(
+        &snapshot,
+        &library,
+        &app.services.player.state(),
+        RecapPeriod::Year,
+        None,
+    );
+    assert_eq!(RecapLoadState::Loaded, page.state);
+    assert!(!page.cards.is_empty(), "Recap has cards");
+    assert_eq!(6, page.top_songs.len());
+
+    let feed = app.services.home.snapshot();
+    assert!(feed.moods_built);
+    assert_eq!(6, feed.shelves.on_repeat.len(), "Home built its shelves");
+
+    wait_for_genres(&mut app);
+    let genres = app.services.genres.genres().expect("the genre index");
+    assert!(genres.iter().any(|genre| genre.name == "Fixture Genre"));
+}
+
 #[test]
 fn debug_genre_screen_lists_the_fixture_genre() {
     use super::debug_launch::screen;

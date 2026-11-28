@@ -333,6 +333,7 @@ fn apply_library(app: &mut AtticApp, library: &Library) {
     app.services.recap.library_changed();
 
     if !app.seeded_listens
+        && !library.tracks.is_empty()
         && let Some(count) = app.debug.seed_listens
     {
         app.seeded_listens = true;
