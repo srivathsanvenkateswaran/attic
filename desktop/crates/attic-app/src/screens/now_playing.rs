@@ -1569,6 +1569,42 @@ mod tests {
     }
 
     #[test]
+    fn the_compact_header_returns_play_and_like() {
+        let m = model(
+            WindowLayout::new(960.0, 1000.0),
+            NowPlayingPanel::UpNext,
+            false,
+            false,
+        );
+        let intents = RefCell::new(Vec::new());
+        let origin = Cell::new(Pos2::ZERO);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(960.0, 1000.0))
+            .with_accessibility_check(false)
+            .with_context_setup(attic_kit::theme::install)
+            .build_ui(|ui| {
+                origin.set(ui.max_rect().min);
+                let rect = Rect::from_min_size(ui.max_rect().min, vec2(ui.available_width(), 72.0));
+                intents.borrow_mut().extend(compact_header(
+                    ui,
+                    &m,
+                    m.track.as_ref().expect("a current song"),
+                    rect,
+                    1.0,
+                ));
+            });
+        harness.run_steps(4);
+        let at = |x, y| origin.get() + vec2(x, y);
+        let column_left = (960.0 - 576.0) * 0.5;
+        let play_mid = column_left + 576.0 - 10.0 - 26.0;
+        click(&mut harness, at(play_mid, 36.0));
+        click(&mut harness, at(play_mid - 26.0 - 6.0 - 48.0, 36.0));
+        let got = intents.borrow();
+        assert!(got.contains(&Intent::TogglePlayPause), "intents: {got:?}");
+        assert!(got.contains(&Intent::ToggleLike), "intents: {got:?}");
+    }
+
+    #[test]
     fn every_layout_draws_without_panicking() {
         for (w, h, panel, playing, external) in [
             (1280.0, 800.0, NowPlayingPanel::UpNext, true, false),
