@@ -563,6 +563,62 @@ fn the_language_labels_file_is_imported_at_startup() {
     std::fs::remove_file(&file).expect("remove labels file");
 }
 
+fn save_tamil_lyrics(app: &AtticApp, key: &str) {
+    use attic_core::records::Lyrics;
+
+    app.services
+        .store
+        .save_lyrics(&Lyrics {
+            track_key: key.to_owned(),
+            synced: None,
+            plain: Some("இரவு ரயில் நிலையம்".to_owned()),
+            instrumental: false,
+            found: true,
+            fetched_at: 0,
+            source: "lrclib".to_owned(),
+        })
+        .expect("Tamil lyrics");
+}
+
+#[test]
+fn a_song_menu_shows_the_language_guessed_from_lyrics() {
+    let app = test_app();
+    let key = app.services.library.library().tracks[0].key.clone();
+    save_tamil_lyrics(&app, &key);
+
+    let menu = super::draw::test_track_menu(&app, &key).expect("song menu");
+    assert_eq!(Some("ta".to_owned()), menu.language_code);
+    assert_eq!(attic_core::strings::LANGUAGE_TAMIL, menu.language_name);
+}
+
+#[test]
+fn the_language_picker_checks_the_guessed_language() {
+    let mut app = test_app();
+    let key = app.services.library.library().tracks[0].key.clone();
+    save_tamil_lyrics(&app, &key);
+
+    super::intents::apply(
+        &mut app,
+        vec![super::intents::UiEvent::SongMenu(vec![
+            crate::screens::song_menu::SongMenuIntent::PickLanguage(key.clone()),
+        ])],
+    );
+    let current = match &app.router.dialog {
+        Some(Dialog::Language {
+            key: dialog_key,
+            current,
+        }) => {
+            assert_eq!(&key, dialog_key);
+            current.clone()
+        }
+        other => panic!("expected the language dialog, got {other:?}"),
+    };
+    assert_eq!(Some("ta".to_owned()), current);
+    let dialog = super::draw::test_language_dialog(&app, &key, current.as_deref())
+        .expect("language dialog model");
+    assert!(dialog.choices[0].selected);
+}
+
 #[test]
 fn an_imported_language_is_not_shown_as_a_manual_correction() {
     use attic_core::records::SongLanguage;

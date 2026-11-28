@@ -552,11 +552,31 @@ fn build_dialog(
     })
 }
 
+/// The language a song resolves to, including the folder, album and lyrics guesses. The picker and
+/// the song menu both use this, so an unlabelled song shows the same code in both places.
+pub(crate) fn resolved_language(
+    app: &AtticApp,
+    track: &attic_core::models::Track,
+    key: &str,
+) -> Option<String> {
+    let lyrics = app.services.store.lyrics(key).unwrap_or(None);
+    let text = lyrics
+        .as_ref()
+        .and_then(|row| row.plain.as_deref().or(row.synced.as_deref()));
+    app.services.user_data.resolved_language(
+        track.folder.as_deref(),
+        track.album.as_deref(),
+        key,
+        text,
+        lyrics.as_ref().is_some_and(|row| row.instrumental),
+    )
+}
+
 fn build_track_menu(app: &AtticApp, snaps: &Snapshots, key: &str) -> Option<TrackMenuModel> {
     let library = &*snaps.library;
     let track = library.track(key)?;
     let context = &app.views.song_menu_context;
-    let language = snaps.user.language(key);
+    let language = resolved_language(app, track, key);
     let eq = &snaps.equaliser;
     let info = EqualiserMenuInfo {
         on: eq.on,
@@ -575,7 +595,7 @@ fn build_track_menu(app: &AtticApp, snaps: &Snapshots, key: &str) -> Option<Trac
             playlist_id: context.playlist_id,
             from_queue: context.from_queue,
             from_now_playing: context.from_now_playing,
-            language,
+            language: language.as_deref(),
             equaliser: Some(info),
             replacement: Default::default(),
             now_elapsed_ms: app.elapsed_ms(),
@@ -1061,6 +1081,16 @@ pub(crate) fn test_popup_models(app: &AtticApp) -> (bool, bool) {
             build_dialog(dialog, &snaps, &app.views, app.elapsed_ms()).is_some()
         });
     (menu, dialog)
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn test_track_menu(
+    app: &AtticApp,
+    key: &str,
+) -> Option<crate::model::sheets::TrackMenuModel> {
+    let snaps = Snapshots::new(app);
+    build_track_menu(app, &snaps, key)
 }
 
 #[cfg(test)]

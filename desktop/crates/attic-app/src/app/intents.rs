@@ -168,6 +168,12 @@ fn song_seed(app: &AtticApp, key: &str, context: Option<&str>) -> RadioSeed {
     }
 }
 
+/// The song's language as the menu shows it, including any guess from the library.
+fn language_for_key(app: &AtticApp, key: &str) -> Option<String> {
+    let track = app.services.library.library().track(key)?.clone();
+    super::draw::resolved_language(app, &track, key)
+}
+
 fn open_menu_at(
     app: &mut AtticApp,
     key: String,
@@ -195,12 +201,7 @@ fn open_menu_at(
         }
         MenuReplacement::LanguagePicker => {
             let key = app.views.song_menu_context.key.clone();
-            let current = app
-                .services
-                .user_data
-                .snapshot()
-                .language(&key)
-                .map(str::to_owned);
+            let current = language_for_key(app, &key);
             app.router.open_dialog(Dialog::Language { key, current });
         }
         MenuReplacement::SleepTimer => app.router.open_dialog(Dialog::SleepTimer),
@@ -1101,12 +1102,7 @@ fn song_menu(app: &mut AtticApp, events: Vec<SongMenuIntent>) {
             SongMenuIntent::ToggleLike(key) => act(app, AppAction::ToggleLike { key }),
             SongMenuIntent::AddToPlaylist(key) => open_playlist_picker(app, vec![key]),
             SongMenuIntent::PickLanguage(key) => {
-                let current = app
-                    .services
-                    .user_data
-                    .snapshot()
-                    .language(&key)
-                    .map(str::to_owned);
+                let current = language_for_key(app, &key);
                 app.router.open_dialog(Dialog::Language { key, current });
             }
             SongMenuIntent::RemoveFromPlaylist { key, playlist_id } => {
