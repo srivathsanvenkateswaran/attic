@@ -286,6 +286,33 @@ fn every_debug_screen_draws_without_panicking() {
 }
 
 #[test]
+fn the_story_overlay_publishes_its_model_for_the_share_action() {
+    let mut app = test_app();
+    let key = app.services.library.library().tracks[0].key.clone();
+    app.services
+        .store
+        .insert_event(&attic_core::records::ListeningEvent {
+            id: 0,
+            track_key: key,
+            started_at: crate::services::home::now_millis() - 3_600_000,
+            listened_ms: 120_000,
+            duration_ms: 240_000,
+            outcome: attic_core::listen_tracker::FINISHED.to_owned(),
+            context_name: None,
+            radio_cross: false,
+        })
+        .expect("seed a listen");
+    app.services.recap.refresh();
+    app.dispatch(AppAction::OpenOverlay(Overlay::Recap));
+    let mut h = harness(app);
+    settle(&mut h);
+    let story = h.state().recap_story.as_ref().expect("a story model");
+    assert!(!story.pages.is_empty());
+    super::wiring::pump(h.state_mut());
+    assert!(h.state().recap_available);
+}
+
+#[test]
 fn about_opens_its_own_viewport() {
     let mut app = test_app();
     assert!(!app.about_window);

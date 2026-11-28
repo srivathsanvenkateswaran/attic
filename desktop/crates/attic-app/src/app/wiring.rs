@@ -104,11 +104,15 @@ pub fn pump(app: &mut AtticApp) {
     }
 
     if app.user_rx.try_iter().next().is_some() {
-        app.recap_available = app
-            .services
-            .store
-            .listens()
-            .is_ok_and(|rows| rows.iter().any(|row| row.listened_ms > 0));
+        ctx.request_repaint();
+    }
+
+    // The Recap worker already watches the listening log. Its snapshot decides whether the menu
+    // entry is available, so a listen written by another service reaches the menu without a
+    // separate store read on every frame.
+    let recap_available = app.services.recap.snapshot().listen_count > 0;
+    if app.recap_available != recap_available {
+        app.recap_available = recap_available;
         ctx.request_repaint();
     }
 
@@ -130,6 +134,14 @@ fn apply_library(app: &mut AtticApp, library: &Library) {
     app.services.radio.library_changed();
     app.services.home.library_changed();
     app.services.recap.library_changed();
+
+    if !app.seeded_listens
+        && let Some(count) = app.debug.seed_listens
+    {
+        app.seeded_listens = true;
+        super::debug_launch::seed_listens(&app.services.store, &library, count);
+        app.services.recap.refresh();
+    }
 
     if !app.played_from_launch
         && let Some(index) = app.debug.play
