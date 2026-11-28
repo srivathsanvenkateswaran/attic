@@ -2,6 +2,8 @@
 
 use crate::route::Router;
 
+pub mod frame;
+
 pub fn show(ui: &mut egui::Ui, router: &mut Router) {
     egui::CentralPanel::default().show(ui, |ui| {
         ui.label(format!("{:?}", router.current()));
