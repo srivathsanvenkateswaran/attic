@@ -206,7 +206,8 @@ impl MediaControls {
         }
 
         #[cfg(target_os = "linux")]
-        self.inner.set_metadata(metadata_entries(&metadata))?;
+        self.inner
+            .set_metadata(metadata_entries(&metadata_from(metadata)))?;
 
         Ok(())
     }

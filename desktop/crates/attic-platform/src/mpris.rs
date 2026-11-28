@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{RecvTimeoutError, Sender, unbounded};
 use zbus::interface;
+use zbus::object_server::SignalEmitter;
 use zvariant::{ObjectPath, Value};
 
 use crate::media_controls::{
@@ -48,10 +49,11 @@ impl MprisControls {
     /// Start the service. `commands` is the channel the app drains every frame.
     pub(crate) fn new(commands: Sender<MediaCommand>) -> Self {
         let (events, rx) = unbounded();
+        let service_events = events.clone();
         let thread = thread::Builder::new()
             .name("attic-mpris".to_owned())
             .spawn(move || {
-                if let Err(error) = run_service(rx, commands) {
+                if let Err(error) = run_service(service_events, rx, commands) {
                     log::warn!("MPRIS is unavailable: {error}");
                 }
             });
@@ -321,7 +323,7 @@ impl PlayerInterface {
     }
 
     #[zbus(signal)]
-    async fn seeked(&self, position: i64);
+    async fn seeked(emitter: &SignalEmitter<'_>, position: i64) -> zbus::Result<()>;
 
     #[zbus(property)]
     fn playback_status(&self) -> &'static str {
@@ -401,7 +403,8 @@ impl PlayerInterface {
 }
 
 fn run_service(
-    events: crossbeam_channel::Receiver<ServiceEvent>,
+    events: Sender<ServiceEvent>,
+    rx: crossbeam_channel::Receiver<ServiceEvent>,
     commands: Sender<MediaCommand>,
 ) -> zbus::Result<()> {
     let connection = zbus::blocking::Connection::session()?;
@@ -414,7 +417,7 @@ fn run_service(
     let player = PlayerInterface {
         shared: shared.clone(),
         commands,
-        events: events.clone(),
+        events,
     };
     let server = connection.object_server();
     server.at(OBJECT_PATH, app)?;
@@ -422,26 +425,34 @@ fn run_service(
     let player_ref = server.interface::<_, PlayerInterface>(OBJECT_PATH)?;
 
     loop {
-        match events.recv_timeout(Duration::from_millis(100)) {
+        match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(ServiceEvent::Kill) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => continue,
             Ok(event) => {
                 let emitter = player_ref.signal_emitter();
                 match event {
                     ServiceEvent::Metadata(entries) => {
+                        let track_id = entries
+                            .iter()
+                            .find(|(key, _)| *key == "mpris:trackid")
+                            .and_then(|(_, value)| match value {
+                                MetadataValue::Path(path) => Some(path.clone()),
+                                _ => None,
+                            })
+                            .unwrap_or_else(|| NO_TRACK.to_owned());
+                        let duration = entries
+                            .iter()
+                            .find(|(key, _)| *key == "mpris:length")
+                            .and_then(|(_, value)| match value {
+                                MetadataValue::Integer(micros) => {
+                                    u64::try_from(*micros).ok().map(Duration::from_micros)
+                                }
+                                _ => None,
+                            });
                         let values = metadata_values(entries);
                         let mut shared = shared.lock().unwrap();
-                        shared.track_id = values
-                            .get("mpris:trackid")
-                            .and_then(|value| value.downcast_ref::<ObjectPath<'static>>().ok())
-                            .map_or(NO_TRACK.to_owned(), |path| path.as_str().to_owned());
-                        shared.duration = values.get("mpris:length").and_then(|value| {
-                            value
-                                .downcast_ref::<i64>()
-                                .ok()
-                                .and_then(|micros| u64::try_from(micros).ok())
-                                .map(Duration::from_micros)
-                        });
+                        shared.track_id = track_id;
+                        shared.duration = duration;
                         shared.metadata = values;
                         shared.anchor_micros = 0;
                         shared.anchored_at = Instant::now();
@@ -460,12 +471,13 @@ fn run_service(
                         shared.set_anchor(position);
                         let micros = shared.anchor_micros;
                         drop(shared);
-                        zbus::block_on(player_ref.get().seeked(emitter, micros))?;
+                        zbus::block_on(PlayerInterface::seeked(emitter, micros))?;
                     }
                     ServiceEvent::Volume(volume) => {
                         shared.lock().unwrap().volume = volume;
                         zbus::block_on(player_ref.get().volume_changed(emitter))?;
                     }
+                    ServiceEvent::Kill => break,
                 }
             }
         }
