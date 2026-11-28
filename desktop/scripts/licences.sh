@@ -92,3 +92,11 @@ fi
 
 mv "$tmp/rust-crates.txt" licences/rust-crates.txt
 echo "Wrote licences/rust-crates.txt ($(awk '/^Crates$/{on=1; next} /^Licence texts$/{on=0} on && / - /{n++} END{print n+0}' licences/rust-crates.txt) crates)"
+
+# Binary notices are maintained by hand: cargo-about only sees Rust crates. The Windows bundle
+# copies licences/vcruntime-NOTICE.txt for the VC++ runtime DLLs copied by bundle-windows.ps1.
+if [ ! -f licences/vcruntime-NOTICE.txt ]; then
+  echo "missing licences/vcruntime-NOTICE.txt for the Windows VC++ runtime" >&2
+  exit 1
+fi
+echo "Extra notice: licences/vcruntime-NOTICE.txt (Visual C++ 2022 runtime)"

@@ -4,9 +4,9 @@
 itself, or `app/src/main/assets/`. The analysis models live in the assets folder, so a change there
 needs the desktop tests too. A newer push on the same ref cancels an older run.
 
-Each runner installs stable Rust with rustfmt and Clippy, caches Cargo builds, and runs the merge
-gate before bundling. macOS and Linux call `desktop/scripts/build.sh test`. Windows runs the same
-three commands directly in PowerShell because the bash script is not available there:
+Each runner installs stable Rust and caches Cargo builds. macOS, Windows and Ubuntu 24.04 run the
+merge gate; macOS and Windows then bundle. Linux calls `desktop/scripts/build.sh test`. Windows runs
+the same three commands directly in PowerShell because the bash script is not available there:
 
 ```
 cargo fmt --all -- --check
@@ -18,7 +18,13 @@ cargo test --workspace --no-fail-fast
 | --- | --- | --- | --- |
 | macos-latest (arm64) | `scripts/build.sh test` | `scripts/bundle-macos.sh release` | `attic-macos-arm64` |
 | windows-latest | the three cargo commands | `scripts/bundle-windows.ps1` | `attic-windows-x64` |
-| ubuntu-24.04 | `scripts/build.sh test` | `scripts/bundle-linux.sh` | `attic-linux-x64` |
+| ubuntu-24.04 | `scripts/build.sh test` | none | none |
+| ubuntu-22.04 | none | `scripts/bundle-linux.sh release` | `attic-linux-x64` |
+
+The AppImage is built on 22.04 so it links glibc 2.35 and runs on Ubuntu 22.04 and Debian 12. The
+Cargo cache keys separate the two Linux runners; reusing 24.04 artifacts on 22.04 would defeat that.
+The Windows job finds `VCToolsRedistDir` for the runtime DLLs and prints `dumpbin /dependents` for
+the built executable.
 
 The artifact is the bundle each script writes to `desktop/dist/`, kept for seven days. The gate
 does not need a display or an audio device: the engine tests render through the mixer directly, and
@@ -28,9 +34,10 @@ the platform tests build dialog and tray values without opening a panel or regis
 
 `symphonia-adapter-libopus` builds libopus with CMake. The macOS and Windows images normally have
 CMake; the workflow checks for it and installs it with Homebrew or Chocolatey if it is missing. On
-Ubuntu one `apt-get install` adds ALSA, GTK 3, the AppIndicator library, xdo, D-Bus, pkg-config and
-CMake. `desktop/docs/LINUX.md` is the source of truth for that list. If media keys move to zbus,
-remove `libdbus-1-dev` from both places.
+On Ubuntu one `apt-get install` adds ALSA, GTK 3, the AppIndicator library, Wayland headers,
+pkg-config and CMake. `desktop/docs/LINUX.md` is the source of truth for that list. `souvlaki` uses
+zbus, so there is no libdbus development package; `muda` and `tray-icon` still need GTK and
+appindicator because the ksni switch has not landed.
 
 `ort` downloads its ONNX Runtime binaries through the `download-binaries` feature in
 `desktop/Cargo.toml`. The workflow caches the ort download folder and leaves `ORT_LIB_LOCATION`

@@ -152,19 +152,36 @@ pub fn set_scheme(ctx: &egui::Context, colors: &VisualColors) {
     });
 }
 
-/// Load the system faces this process can use as script fallbacks.
-#[cfg(target_os = "macos")]
-fn system_fonts() -> Vec<(&'static str, FontData)> {
+/// Windows faces appended to every family when the files exist. Nirmala covers Tamil and
+/// Devanagari; the two CJK paths cover Japanese and Simplified Chinese; Segoe UI Emoji is a colour
+/// bitmap font, which epaint only paints with its `color_fonts` feature (off in this workspace).
+#[cfg(target_os = "windows")]
+const WINDOWS_FALLBACKS: &[(&str, &[&str])] = &[
+    ("attic-devanagari", &["Nirmala.ttc", "Nirmala.ttf"]),
+    ("attic-cjk", &["YuGothR.ttc", "meiryo.ttc"]),
+    ("attic-cjk-zh", &["msyh.ttc"]),
+    ("attic-korean", &["malgun.ttf"]),
+    ("attic-symbols", &["seguisym.ttf"]),
+    ("attic-emoji", &["seguiemj.ttf"]),
+];
+
+/// Map the listed files that exist. The mapping lives for the process lifetime; FontData only
+/// reads from it.
+fn load_fallbacks(
+    entries: &[(&'static str, std::path::PathBuf, u32)],
+) -> Vec<(&'static str, FontData)> {
     use memmap2::MmapOptions;
     use std::fs::File;
 
     let mut loaded = Vec::new();
-    for &(name, path, index) in MACOS_FALLBACKS {
+    for &(name, ref path, index) in entries {
         let Ok(file) = File::open(path) else {
-            log::debug!("system fallback {name} is not installed at {path}");
+            log::debug!(
+                "system fallback {name} is not installed at {}",
+                path.display()
+            );
             continue;
         };
-        // The file stays mapped for the process lifetime; FontData only reads from it.
         let Ok(mapping) = (unsafe { MmapOptions::new().map(&file) }) else {
             log::debug!("could not map system fallback {name}");
             continue;
@@ -174,8 +191,40 @@ fn system_fonts() -> Vec<(&'static str, FontData)> {
     loaded
 }
 
-/// No fixed system fallback paths outside macOS; eframe's font provider handles those platforms.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "macos")]
+fn system_fonts() -> Vec<(&'static str, FontData)> {
+    let entries: Vec<_> = MACOS_FALLBACKS
+        .iter()
+        .map(|&(name, path, index)| (name, std::path::PathBuf::from(path), index))
+        .collect();
+    load_fallbacks(&entries)
+}
+
+#[cfg(target_os = "windows")]
+fn system_fonts() -> Vec<(&'static str, FontData)> {
+    let Some(windir) = std::env::var_os("WINDIR") else {
+        log::debug!("WINDIR is not set; no Windows font fallbacks");
+        return Vec::new();
+    };
+    let fonts_dir = std::path::PathBuf::from(windir).join("Fonts");
+    let mut entries = Vec::new();
+    for &(name, files) in WINDOWS_FALLBACKS {
+        for file in files {
+            let path = fonts_dir.join(file);
+            if path.is_file() {
+                entries.push((name, path, 0));
+                break;
+            }
+        }
+    }
+    load_fallbacks(&entries)
+}
+
+/// eframe 0.37 has `system_fonts` in its default features and the workspace does not turn defaults
+/// off, so `SystemFontProvider` already asks DirectWrite on Windows and fontconfig on Linux for
+/// missing scripts. Without that feature eframe installs a warning-only provider, and these fixed
+/// paths would be needed. macOS uses CoreText with bitmap emoji epaint cannot paint today.
+#[cfg(target_os = "linux")]
 fn system_fonts() -> Vec<(&'static str, FontData)> {
     Vec::new()
 }

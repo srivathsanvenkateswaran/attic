@@ -298,6 +298,19 @@ mod tests {
         }
     }
 
+    /// A path that is absolute on Windows as well as on Unix. `/Users/me/…` is not.
+    fn music_root() -> PathBuf {
+        std::env::temp_dir()
+            .join("attic-open-with-tests")
+            .join("Music")
+    }
+
+    fn downloads_root() -> PathBuf {
+        std::env::temp_dir()
+            .join("attic-open-with-tests")
+            .join("Downloads")
+    }
+
     fn library() -> Library {
         Library::new(
             vec![
@@ -618,8 +631,8 @@ mod tests {
     #[test]
     fn a_file_inside_a_music_folder_resolves_to_its_library_key() {
         let library = library();
-        let folders = [PathBuf::from("/Users/me/Music")];
-        let path = Path::new("/Users/me/Music/Hindi/Jaan Se Guzarte Hain.mp3");
+        let folders = [music_root()];
+        let path = music_root().join("Hindi/Jaan Se Guzarte Hain.mp3");
         assert_eq!(
             OpenTarget::InLibrary(Box::new(
                 library
@@ -627,7 +640,7 @@ mod tests {
                     .unwrap()
                     .clone(),
             )),
-            OpenWithResolver::resolve(path, &folders, &library)
+            OpenWithResolver::resolve(&path, &folders, &library)
         );
     }
 
@@ -638,22 +651,19 @@ mod tests {
             ..track("Unused", 99)
         };
         let library = Library::new(vec![nested.clone()], Vec::new(), Vec::new(), Vec::new());
-        let folders = [PathBuf::from("/Users/me/Music/Hindi")];
+        let folders = [music_root().join("Hindi")];
+        let path = music_root().join("Hindi/Jaan Se Guzarte Hain.mp3");
         assert_eq!(
             OpenTarget::InLibrary(Box::new(nested)),
-            OpenWithResolver::resolve(
-                Path::new("/Users/me/Music/Hindi/Jaan Se Guzarte Hain.mp3"),
-                &folders,
-                &library
-            )
+            OpenWithResolver::resolve(&path, &folders, &library)
         );
     }
 
     #[test]
     fn a_file_outside_the_music_folders_is_a_one_off() {
         let library = library();
-        let folders = [PathBuf::from("/Users/me/Music")];
-        let path = PathBuf::from("/Users/me/Downloads/Udd Gaye.m4a");
+        let folders = [music_root()];
+        let path = downloads_root().join("Udd Gaye.m4a");
         assert_eq!(
             OpenTarget::NotInLibrary(ExternalTrack::from_uri(&path.to_string_lossy())),
             OpenWithResolver::resolve(&path, &folders, &library)
@@ -663,8 +673,8 @@ mod tests {
     #[test]
     fn a_file_in_a_music_folder_but_not_in_the_library_is_still_a_one_off() {
         let library = library();
-        let folders = [PathBuf::from("/Users/me/Music")];
-        let path = PathBuf::from("/Users/me/Music/New Song.mp3");
+        let folders = [music_root()];
+        let path = music_root().join("New Song.mp3");
         assert_eq!(
             OpenTarget::NotInLibrary(ExternalTrack::from_uri(&path.to_string_lossy())),
             OpenWithResolver::resolve(&path, &folders, &library)
@@ -674,8 +684,8 @@ mod tests {
     #[test]
     fn dots_in_a_dropped_path_do_not_stop_the_match() {
         let library = library();
-        let folders = [PathBuf::from("/Users/me/Music")];
-        let path = Path::new("/Users/me/Music/Hindi/./Jaan Se Guzarte Hain.mp3");
+        let folders = [music_root()];
+        let path = music_root().join("Hindi/./Jaan Se Guzarte Hain.mp3");
         assert_eq!(
             OpenTarget::InLibrary(Box::new(
                 library
@@ -683,7 +693,7 @@ mod tests {
                     .unwrap()
                     .clone(),
             )),
-            OpenWithResolver::resolve(path, &folders, &library)
+            OpenWithResolver::resolve(&path, &folders, &library)
         );
     }
 

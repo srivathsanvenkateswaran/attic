@@ -8,5 +8,6 @@ Exec=attic %F
 Icon=attic
 Terminal=false
 Categories=Audio;AudioVideo;Player;
-MimeType=audio/mpeg;audio/mp4;audio/x-m4a;audio/aac;audio/flac;audio/x-flac;audio/ogg;application/ogg;application/x-flac;audio/x-vorbis+ogg;audio/opus;audio/x-wav;audio/wav;audio/aiff;audio/x-aiff;inode/directory;
+MimeType=audio/mpeg;audio/mp4;audio/x-m4a;audio/aac;audio/x-aac;audio/flac;audio/x-flac;audio/ogg;application/ogg;application/x-flac;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/opus;audio/x-wav;audio/wav;audio/vnd.wave;audio/aiff;audio/x-aiff;
+StartupNotify=true
 StartupWMClass=attic

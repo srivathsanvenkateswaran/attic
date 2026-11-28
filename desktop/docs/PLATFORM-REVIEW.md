@@ -24,7 +24,7 @@ Windows and Linux round, which starts when macOS is done.
 
 | # | Finding | Systems | State |
 |---|---|---|---|
-| W1 | Fallback fonts for Tamil, Devanagari, CJK, symbols and emoji are loaded only from macOS paths (`attic-kit/src/theme.rs`); egui has no system font fallback, so those titles render as boxes | Windows, Linux | open |
+| W1 | Fallback fonts for Tamil, Devanagari, CJK, symbols and emoji were loaded only from macOS paths (`attic-kit/src/theme.rs`) | Windows, Linux | Windows now loads Nirmala UI, Yu Gothic/Meiryo, Microsoft YaHei, Malgun Gothic and the Segoe UI symbol and emoji faces from `%WINDIR%\Fonts`, skipping missing files. Linux needs no fixed table: eframe 0.37 has `system_fonts` in its default features and the workspace does not disable defaults, so its `SystemFontProvider` asks fontconfig for missing scripts. Install the Noto packages in `docs/LINUX.md`. Needs a machine to confirm the faces cover every title. |
 | W2 | The folder-permission message has only macOS wording (`desktop_empty_folder_denied_body_macos`) | Windows, Linux | open |
 | W3 | "Show in folder" needs a per-system command: `open -R`, `explorer /select,`, the FileManager1 D-Bus call or `xdg-open` on the parent | all | implemented in `attic_platform::reveal`, reached through `AppAction::RevealInFolder`; needs a real machine on each system |
 | W4 | The tray icon on Linux needs `gtk::init` and a GTK main loop on its own thread; winit runs none | Linux | `attic_platform::linux_tray::ensure_gtk_loop` starts a GTK loop on a thread from `Tray::new`; GTK objects are still created on the main thread, so this needs a real Linux desktop to confirm |
@@ -32,6 +32,10 @@ Windows and Linux round, which starts when macOS is done.
 | W6 | The output stream asks for a fixed 256-frame buffer with no fallback; WASAPI shared mode can refuse it and ALSA tends to drop out at 5 ms | Windows, Linux | fixing (audio task) |
 | W7 | Unplugging headphones kept playing on the speakers; Android pauses | all | fixing (audio task) |
 | W8 | Files opened from other apps never reached the app | all | wired in `main` and pumped each frame; bundle checked with `open -a` on macOS: first launch and an already-running app both received the fixture path after re-registering the Apple Event handler at `NSApplicationWillFinishLaunching`; the descriptor list is 1-based; Windows forwarding and Linux single-instance need a real machine |
+
+Emoji do not render in colour on macOS today. Apple Color Emoji stores its glyphs as bitmaps and
+epaint's `color_fonts` feature is off in this workspace, so loading the face does not give egui
+anything it can paint. Enabling that feature needs a separate check of glyph rendering.
 
 ## To review in the Windows and Linux round
 
@@ -42,8 +46,35 @@ Windows and Linux round, which starts when macOS is done.
 - The CI workflow `.github/workflows/desktop.yml` against `desktop/docs/LINUX.md` and the Windows bundle script.
 - The licence bundle on each system.
 
+## DirectML and the Windows ONNX Runtime
+
+`ort` 2.0.0-rc.15 has `download-binaries` on in `desktop/Cargo.toml`. In
+`ort-sys/build/download/dist.tsv`, the only x86_64 Windows artifact with no GPU toolkit is
+`x86_64-pc-windows-msvc+directml.tar.lzma2`; there is no plain CPU artifact for that target.
+`ort-sys/build/static_link/mod.rs` links `dxguid`, `DXCORE`, `DXGI`, `D3D12` and `DirectML` for every
+pyke Windows build. `DXCORE` is present from Windows 10 version 2004, so `Attic.iss` sets
+`MinVersion=10.0.19041`.
+
+Decision to confirm on a Windows machine: keep the pyke DirectML build and ship `DirectML.dll` with
+its licence when `dumpbin /dependents` lists it. The Windows CI job now prints the import list from
+the built executable. Check it on a real machine and copy the DLL from the downloaded ORT archive
+beside `attic.exe`, in both the zip and the installer, with the licence note from that archive. If
+the import is absent, ship nothing extra. Switching to a CPU-only build is the alternative, but it
+needs an ORT source that this workspace does not download, and there is no Windows machine here to
+verify a locally built library.
+
+## Before release
+
+- Remove `desktop/.cargo/config.toml`. It pins a target folder on the build Mac so parallel agents
+  share one directory; it holds a machine path and must not ship in a release. Set `ATTIC_TARGET`
+  on that machine if a different folder is still needed.
+
 ## Needs a real machine
 
 Listening tests (gapless joins, crossfades, the equaliser), media keys and the system media panel,
 the tray or AppIndicator, file associations and "Open with", the installers, HiDPI scaling, and
 analysis speed under each system's background priority.
+
+The first window size uses the monitor size from winit 0.30 minus 32 points of vertical reserve:
+that version has no `work_area()` API. Check on each system that the reserve matches the taskbar or
+dock, and that a window restored from a second monitor appears on a connected one.

@@ -29,6 +29,25 @@ New-Item -ItemType Directory -Path $assetsDir -Force | Out-Null
 New-Item -ItemType Directory -Path $licencesDir -Force | Out-Null
 
 Copy-Item -LiteralPath $exe -Destination (Join-Path $appDir 'attic.exe')
+
+# The MSVC toolchain and the statically linked ONNX Runtime need the VC++ runtime beside the exe.
+# VCToolsRedistDir is set by a Visual Studio Developer PowerShell and by the Windows CI job.
+$redistDir = $env:VCToolsRedistDir
+if ([string]::IsNullOrWhiteSpace($redistDir)) {
+    throw 'VCToolsRedistDir is not set; run from a Visual Studio Developer PowerShell or set it to the VC Redist folder'
+}
+$crtDir = Join-Path $redistDir 'x64\Microsoft.VC143.CRT'
+if (-not (Test-Path -LiteralPath $crtDir -PathType Container)) {
+    throw "Visual C++ runtime folder not found: $crtDir"
+}
+foreach ($name in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll')) {
+    $dll = Join-Path $crtDir $name
+    if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) {
+        throw "Visual C++ runtime DLL not found: $dll"
+    }
+    Copy-Item -LiteralPath $dll -Destination (Join-Path $appDir $name)
+}
+
 $assetSource = Join-Path $repo 'app\src\main\assets'
 Copy-Item -LiteralPath (Join-Path $assetSource 'discogs-effnet-bsdynamic-1.onnx') -Destination $assetsDir
 Copy-Item -LiteralPath (Join-Path $assetSource 'discogs-effnet-bsdynamic-1.json') -Destination $assetsDir

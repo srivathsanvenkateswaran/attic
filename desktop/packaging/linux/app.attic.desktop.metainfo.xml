@@ -23,8 +23,11 @@
     <mediatype>audio/mpeg</mediatype>
     <mediatype>audio/flac</mediatype>
     <mediatype>audio/ogg</mediatype>
+    <mediatype>audio/x-opus+ogg</mediatype>
     <mediatype>audio/mp4</mediatype>
+    <mediatype>audio/aac</mediatype>
+    <mediatype>audio/x-aac</mediatype>
     <mediatype>audio/x-wav</mediatype>
-    <mediatype>inode/directory</mediatype>
+    <mediatype>audio/vnd.wave</mediatype>
   </provides>
 </component>
