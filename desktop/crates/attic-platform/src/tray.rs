@@ -1,8 +1,8 @@
 //! The menu-bar mini player, standing in for the home-screen widget in
 //! `app/src/main/java/app/attic/player/widget/PlayerWidget.kt`.
 //!
-//! The status item is native: the Headroom mark as a tinted template on macOS, the coloured app
-//! mark at 32 px in the Windows tray and at 18 px on Linux. A left click toggles the mini player,
+//! The status item is native: the Headroom mark as a tinted template on macOS and the coloured app
+//! mark at 32 px in the Windows and Linux trays. A left click toggles the mini player,
 //! which is **not** a native menu. The app draws it as a borderless, transparent, always-on-top egui
 //! viewport with one 320 × 273 rounded surface; see the menu-bar mini player section of
 //! `DESIGN.md` and [`TrayState`] for the model it
@@ -267,15 +267,13 @@ impl Tray {
     }
 }
 
-/// Decodes the bundled mark. macOS gets a template the system tints; Windows gets the coloured
-/// 32 px icon, so it stays legible on both light and dark taskbars.
+/// Decodes the bundled mark. macOS gets a template the system tints; Windows and Linux get the
+/// coloured 32 px icon, so it stays legible on both light and dark panels.
 fn status_icon() -> Result<Icon> {
     #[cfg(target_os = "macos")]
     const PNG: &[u8] = include_bytes!("../assets/tray-template-36.png");
-    #[cfg(target_os = "windows")]
+    #[cfg(not(target_os = "macos"))]
     const PNG: &[u8] = include_bytes!("../assets/tray-32.png");
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    const PNG: &[u8] = include_bytes!("../assets/tray-template-18.png");
     let decoded = image::load_from_memory(PNG)?.to_rgba8();
     let (width, height) = decoded.dimensions();
     // The 36 px PNG is the 18 pt mark at 2x, for Retina menu bars.
