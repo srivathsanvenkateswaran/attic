@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use attic_store::Store;
 use attic_store::settings::ThemeMode;
+use crossbeam_channel::unbounded;
 use egui::{Event, Key, Modifiers, Pos2, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -60,6 +61,24 @@ fn wait_for_scan(app: &mut AtticApp) {
         thread::sleep(Duration::from_millis(20));
     }
     super::wiring::pump(app);
+}
+
+fn wait_for_mood_mix(
+    app: &AtticApp,
+    context: &str,
+) -> (attic_radio::mood_mixes::Mood, Vec<String>) {
+    let until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < until {
+        if let Some(found) = app
+            .services
+            .radio
+            .mood_mix_context_for_test(context.to_owned())
+        {
+            return found;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("radio never saw the mood mix");
 }
 
 fn test_app() -> AtticApp {
@@ -558,9 +577,109 @@ fn start_mix_forwards_the_context_home_reported() {
     assert_eq!(app.actions.len(), 1);
     assert!(matches!(
         &app.actions[0],
-        AppAction::StartRadio { seed, first_keys }
-            if seed.key() == track.key && seed.title() == track.title && first_keys == &vec![track.key.clone()]
+        AppAction::StartRadio { seed }
+            if seed.key() == track.key && seed.title() == track.title
     ));
+}
+
+#[test]
+fn a_frame_does_not_wait_for_the_radio_worker() {
+    let app = test_app();
+    let (started_tx, started_rx) = unbounded();
+    let (gate_tx, gate_rx) = unbounded();
+    app.services.radio.hold_worker_for_test(started_tx, gate_rx);
+    started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the worker reaches the slow job");
+
+    let start = Instant::now();
+    let seed = super::draw::test_radio_seed(&app);
+    let elapsed = start.elapsed();
+    gate_tx.send(()).expect("release the worker");
+
+    assert_eq!(None, seed);
+    assert!(
+        elapsed < Duration::from_millis(250),
+        "a snapshot read took {elapsed:?} while the worker was busy"
+    );
+}
+
+#[test]
+fn home_mix_play_registers_the_mood_for_autoplay() {
+    use crate::model::moods::{mood_context_name, mood_name};
+
+    let mut app = test_app();
+    let tracks = app.services.library.library().tracks.clone();
+    let keys: Vec<String> = (0..8)
+        .map(|index| tracks[index % tracks.len()].key.clone())
+        .collect();
+    let context = mood_context_name(&mood_name(attic_radio::mood_mixes::Mood::Chill));
+    super::intents::apply(
+        &mut app,
+        vec![super::intents::UiEvent::Home(vec![
+            crate::screens::home::Intent::Play {
+                keys: keys.clone(),
+                index: 0,
+                context: context.clone(),
+            },
+        ])],
+    );
+    assert_eq!(
+        (attic_radio::mood_mixes::Mood::Chill, keys),
+        wait_for_mood_mix(&app, &context)
+    );
+}
+
+#[test]
+fn mood_page_play_registers_the_mix_for_autoplay() {
+    use crate::model::moods::{mood_context_name, mood_name};
+    use crate::screens::moods::MoodIntent;
+
+    let mut app = test_app();
+    let tracks = app.services.library.library().tracks.clone();
+    let keys: Vec<String> = (0..8)
+        .map(|index| tracks[index % tracks.len()].key.clone())
+        .collect();
+    app.router.go(crate::route::Route::Mood("chill".to_owned()));
+    let mut feed = (*app.services.home.snapshot()).clone();
+    feed.mood_mixes = vec![attic_radio::mood_mixes::Mix {
+        mood: attic_radio::mood_mixes::Mood::Chill,
+        keys: keys.clone(),
+    }];
+    feed.moods_built = true;
+    app.services.home.publish_for_test(feed);
+    let context = mood_context_name(&mood_name(attic_radio::mood_mixes::Mood::Chill));
+    super::intents::apply(
+        &mut app,
+        vec![super::intents::UiEvent::Mood(vec![MoodIntent::Shuffle])],
+    );
+    assert_eq!(
+        (attic_radio::mood_mixes::Mood::Chill, keys),
+        wait_for_mood_mix(&app, &context)
+    );
+}
+
+#[test]
+fn a_radio_notice_reaches_the_snackbar_once() {
+    let mut app = test_app();
+    let context = app
+        .services
+        .radio
+        .begin("missing".to_owned(), None, None, None, Vec::new());
+    assert!(
+        app.services
+            .radio
+            .next(context, Vec::new(), 1, false)
+            .is_empty()
+    );
+    super::wiring::pump(&mut app);
+    assert_eq!(app.router.snackbars.len(), 1);
+    assert_eq!(
+        app.router.snackbars[0].message,
+        attic_core::strings::MESSAGE_RADIO_UNREADABLE
+    );
+    super::wiring::pump(&mut app);
+    assert_eq!(app.router.snackbars.len(), 1);
 }
 
 #[test]

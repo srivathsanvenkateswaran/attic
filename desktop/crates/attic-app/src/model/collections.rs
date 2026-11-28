@@ -761,6 +761,7 @@ pub fn build_genre(genres: Option<&[Genre]>, player: &PlayerState, key: &str) ->
             seed: RadioSeed::Genre {
                 key: genre.key.clone(),
                 name: genre.name.clone(),
+                keys: genre.tracks.iter().map(|track| track.key.clone()).collect(),
             },
             context_name: strings::fmt(strings::CONTEXT_RADIO, &[&genre.name]),
             cd: strings::fmt(strings::COLLECTION_RADIO_CD, &[&genre.name]),

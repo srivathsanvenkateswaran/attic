@@ -20,7 +20,7 @@ use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use parking_lot::{Mutex, RwLock};
 
 use super::home::{epoch_day_at, now_millis};
-use super::player::{RadioFeed, RadioSeed};
+use super::player::{RadioFeed, RadioSeed, RadioStart};
 
 /// Supplies the current library. The library service owns rescanning and swaps this snapshot.
 pub type LibrarySource = Arc<dyn Fn() -> Arc<Library> + Send + Sync>;
@@ -56,6 +56,8 @@ enum SeedAnalysis {
 pub struct RadioSnapshot {
     pub speed_dial: Vec<String>,
     pub message: Option<String>,
+    /// The running session's context and seed song, published so a frame never waits for the worker.
+    pub seed: Option<(String, String)>,
 }
 
 /// The song a radio opening should play first, and the context its queue plays under.
@@ -97,6 +99,11 @@ enum Command {
         mood: Mood,
         keys: Vec<String>,
     },
+    #[cfg(test)]
+    MoodMixContext {
+        context: String,
+        reply: Reply<Option<(Mood, Vec<String>)>>,
+    },
     Continue {
         seed: String,
         from: Option<String>,
@@ -109,9 +116,10 @@ enum Command {
     Stop {
         context: Option<String>,
     },
-    SeedFor {
-        context: Option<String>,
-        reply: Reply<Option<String>>,
+    #[cfg(test)]
+    HoldForTest {
+        started: Sender<()>,
+        gate: Receiver<()>,
     },
     IsActive {
         context: Option<String>,
@@ -269,6 +277,17 @@ impl Worker {
     fn notice(&self, message: String) {
         let mut snapshot = self.snapshot.read().clone().as_ref().clone();
         snapshot.message = Some(message);
+        self.publish(snapshot);
+    }
+
+    /// Publishes the seed of the current session, or clears it when there is none. Cheap: a frame
+    /// reads this instead of asking the worker and waiting for it.
+    fn publish_seed(&self) {
+        let mut snapshot = self.snapshot.read().clone().as_ref().clone();
+        snapshot.seed = self
+            .session
+            .as_ref()
+            .map(|session| (session.context_name.clone(), session.seed_key.clone()));
         self.publish(snapshot);
     }
 
@@ -580,12 +599,14 @@ impl Worker {
             exclude.into_iter().collect(),
         ));
         self.stopped_context = None;
+        self.publish_seed();
         name
     }
 
     fn stop(&mut self, context: Option<String>) {
         self.session = None;
         self.stopped_context = context;
+        self.publish_seed();
     }
 
     fn is_active(&mut self, context: Option<String>) -> bool {
@@ -601,6 +622,7 @@ impl Worker {
         }
         if current.seen {
             self.session = None;
+            self.publish_seed();
         }
         false
     }
@@ -702,6 +724,7 @@ impl Worker {
             let mut session = Session::new(seed, name.clone(), None, Some(mood), exclude);
             session.seen = true;
             self.session = Some(session);
+            self.publish_seed();
             return Some(name);
         }
         let title = self
@@ -716,6 +739,7 @@ impl Worker {
         let mut session = Session::new(seed, name.clone(), None, None, HashSet::new());
         session.seen = true;
         self.session = Some(session);
+        self.publish_seed();
         Some(name)
     }
 
@@ -736,6 +760,7 @@ impl Worker {
         let picks = self.pick_session(&mut current, in_queue, count, queue_would_end);
         if current.dead {
             self.stopped_context = Some(current.context_name.clone());
+            self.publish_seed();
         } else {
             self.session = Some(current);
         }
@@ -888,6 +913,10 @@ impl Worker {
             } => {
                 self.mood_mix_contexts.insert(context, (mood, keys));
             }
+            #[cfg(test)]
+            Command::MoodMixContext { context, reply } => {
+                let _ = reply.send(self.mood_mix_contexts.get(&context).cloned());
+            }
             Command::Continue { seed, from, reply } => {
                 let _ = reply.send(self.continue_from(seed, from));
             }
@@ -896,20 +925,14 @@ impl Worker {
                     let mut session = Session::new(seed, context, None, None, HashSet::new());
                     session.seen = true;
                     self.session = Some(session);
+                    self.publish_seed();
                 }
             }
             Command::Stop { context } => self.stop(context),
-            Command::SeedFor { context, reply } => {
-                let _ = reply.send(
-                    self.session
-                        .as_ref()
-                        .filter(|session| {
-                            context
-                                .as_deref()
-                                .is_some_and(|name| name == session.context_name)
-                        })
-                        .map(|session| session.seed_key.clone()),
-                );
+            #[cfg(test)]
+            Command::HoldForTest { started, gate } => {
+                let _ = started.send(());
+                let _ = gate.recv();
             }
             Command::IsActive { context, reply } => {
                 let _ = reply.send(self.is_active(context));
@@ -1097,6 +1120,12 @@ impl RadioController {
         });
     }
 
+    /// The mix remembered for a context, for tests of mood autoplay.
+    #[cfg(test)]
+    pub fn mood_mix_context_for_test(&self, context: String) -> Option<(Mood, Vec<String>)> {
+        self.ask(|reply| Command::MoodMixContext { context, reply }, None)
+    }
+
     /// Takes over at the end of an ordinary queue. Returns the new context, or None to leave autoplay alone.
     pub fn continue_from(&self, seed_key: String, from_context: Option<String>) -> Option<String> {
         self.ask(
@@ -1122,9 +1151,10 @@ impl RadioController {
         let _ = self.commands.send(Command::Stop { context });
     }
 
-    /// The seed of the running session, when its context matches.
-    pub fn seed_for(&self, context: Option<String>) -> Option<String> {
-        self.ask(|reply| Command::SeedFor { context, reply }, None)
+    /// Holds the worker on a gate, for tests that a frame never waits for it.
+    #[cfg(test)]
+    pub fn hold_worker_for_test(&self, started: Sender<()>, gate: Receiver<()>) {
+        let _ = self.commands.send(Command::HoldForTest { started, gate });
     }
 
     /// True while the player is playing this session's context.
@@ -1188,8 +1218,7 @@ impl Drop for RadioController {
 
 /// The player asks for songs without naming the session, so this adapter remembers the context
 /// `start` returned and passes it to the controller's context-aware calls. Genre and mood seeds
-/// arrive with their song already chosen in `StartRadio::first_keys`; the adapter opens the session
-/// under the seed song, using the mood's name to keep mood radio's limits.
+/// arrive with their collection's keys; the controller chooses the seed song nearest its sound.
 #[derive(Clone)]
 pub struct PlayerRadioFeed {
     controller: RadioController,
@@ -1207,27 +1236,36 @@ impl PlayerRadioFeed {
 }
 
 impl RadioFeed for PlayerRadioFeed {
-    fn start(&self, seed: RadioSeed) -> Option<String> {
-        let context = match seed {
+    fn start(&self, seed: RadioSeed) -> Option<RadioStart> {
+        let opening = match seed {
             RadioSeed::Song { key, name } => {
-                self.controller
-                    .begin(key, Some(name), None, None, Vec::new())
+                let context =
+                    self.controller
+                        .begin(key.clone(), Some(name), None, None, Vec::new());
+                (!context.is_empty()).then_some(RadioStart {
+                    seed_key: key,
+                    context,
+                })
             }
-            RadioSeed::Genre { key, name } => {
+            RadioSeed::Genre { name, keys, .. } => self
+                .controller
+                .open_genre_radio(name, keys)
+                .map(|opening| RadioStart {
+                    seed_key: opening.seed_key,
+                    context: opening.context,
+                }),
+            RadioSeed::Mood { name, keys, .. } => {
+                let mood = Mood::from_id(&name.to_lowercase()).unwrap_or(Mood::Chill);
                 self.controller
-                    .begin(key, Some(name), None, None, Vec::new())
+                    .open_mood_radio(mood, name, keys)
+                    .map(|opening| RadioStart {
+                        seed_key: opening.seed_key,
+                        context: opening.context,
+                    })
             }
-            RadioSeed::Mood { key, name } => {
-                let mood = Mood::from_id(&name.to_lowercase());
-                self.controller
-                    .begin(key, Some(name), None, mood, Vec::new())
-            }
-        };
-        if context.is_empty() {
-            return None;
-        }
-        *self.context.write() = Some(context.clone());
-        Some(context)
+        }?;
+        *self.context.write() = Some(opening.context.clone());
+        Some(opening)
     }
 
     fn next(&self, n: usize, exclude: &[String]) -> Vec<String> {
@@ -1236,6 +1274,10 @@ impl RadioFeed for PlayerRadioFeed {
         };
         // The player tops up a running queue, so it is not at the very end when it asks.
         self.controller.next(context, exclude.to_vec(), n, false)
+    }
+
+    fn smart_picks(&self, collection: Vec<String>, count: usize) -> Vec<String> {
+        self.controller.smart_picks(collection, count)
     }
 
     fn played(&self, key: &str) {
@@ -1345,6 +1387,22 @@ mod tests {
         fits: impl Fn(Mood) -> Vec<String> + Send + Sync + 'static,
     ) -> RadioController {
         RadioController::new(store, Arc::new(move || Arc::clone(&lib)), Arc::new(fits))
+    }
+
+    #[test]
+    fn the_snapshot_publishes_the_seed_without_a_worker_wait() {
+        let keys = ["seed", "other"];
+        let radio = controller(
+            store_with_songs(&keys, &[unit(vec![1.0, 0.0]), unit(vec![0.0, 1.0])]),
+            library(&keys, None),
+            |_| Vec::new(),
+        );
+        let context = radio.begin("seed".to_owned(), None, None, None, Vec::new());
+        assert_eq!(Some((context, "seed".to_owned())), radio.snapshot().seed);
+        radio.stop(None);
+        // `stop` is a non-blocking send; a later reply means the worker has applied it.
+        let _ = radio.is_active(None);
+        assert_eq!(None, radio.snapshot().seed);
     }
 
     #[test]
@@ -1533,13 +1591,14 @@ mod tests {
             Vec::new()
         }));
 
-        let context = feed
+        let opening = feed
             .start(RadioSeed::Song {
                 key: "seed".to_owned(),
                 name: "Seed".to_owned(),
             })
             .unwrap();
-        assert_eq!("Radio · Seed", context);
+        assert_eq!("Radio · Seed", opening.context);
+        assert_eq!("seed", opening.seed_key);
         let picks = feed.next(2, &["seed".to_owned()]);
         assert_eq!(2, picks.len());
         assert!(!picks.contains(&"seed".to_owned()));
@@ -1558,8 +1617,8 @@ mod tests {
         let keys = ["seed", "near", "far"];
         let vectors = [
             unit(vec![1.0, 0.0]),
-            unit(vec![0.95, 0.3]),
             unit(vec![0.9, 0.4]),
+            unit(vec![0.6, 0.8]),
         ];
         let feed = PlayerRadioFeed::new(controller(
             store_with_songs(&keys, &vectors),
@@ -1568,12 +1627,14 @@ mod tests {
         ));
         let genre = feed
             .start(RadioSeed::Genre {
-                key: "seed".to_owned(),
+                key: "rock".to_owned(),
                 name: "Rock".to_owned(),
+                keys: keys.iter().map(|key| (*key).to_owned()).collect(),
             })
             .unwrap();
-        assert_eq!("Radio · Rock", genre);
-        assert!(!feed.next(2, &[]).is_empty());
+        assert_eq!("Radio · Rock", genre.context);
+        assert_eq!("near", genre.seed_key, "the song nearest the genre's sound");
+        assert_eq!(2, feed.next(2, &[]).len());
 
         let keys = ["seed", "local", "fit"];
         let vectors = [
@@ -1596,13 +1657,15 @@ mod tests {
         }));
         let mood = feed
             .start(RadioSeed::Mood {
-                key: "seed".to_owned(),
+                key: "chill".to_owned(),
                 name: "Chill".to_owned(),
+                keys: vec!["seed".to_owned(), "local".to_owned(), "fit".to_owned()],
             })
             .unwrap();
-        assert_eq!("Radio · Chill", mood);
-        // The mood's fit is closer in sound, but the Hindi song doesn't fit the Tamil seed.
-        assert_eq!(vec!["local".to_owned()], feed.next(2, &[]));
+        assert_eq!("Radio · Chill", mood.context);
+        assert_eq!("local", mood.seed_key, "the fit nearest the mix's sound");
+        // The Hindi song doesn't fit the Tamil seed's language, and is its other version.
+        assert_eq!(vec!["seed".to_owned()], feed.next(2, &[]));
     }
 
     #[test]

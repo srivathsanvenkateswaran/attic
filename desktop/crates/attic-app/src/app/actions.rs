@@ -127,11 +127,9 @@ pub enum AppAction {
     // Radio and mixes.
     StartRadio {
         seed: RadioSeed,
-        first_keys: Vec<String>,
     },
     SmartShuffle {
         base_keys: Vec<String>,
-        pick_keys: Vec<String>,
         context_name: String,
         keep_current: bool,
     },
@@ -425,19 +423,17 @@ impl AtticApp {
                 }
             }
 
-            AppAction::StartRadio { seed, first_keys } => {
+            AppAction::StartRadio { seed } => {
                 self.services
                     .player
-                    .send(PlayerCommand::StartRadio { seed, first_keys });
+                    .send(PlayerCommand::StartRadio { seed });
             }
             AppAction::SmartShuffle {
                 base_keys,
-                pick_keys,
                 context_name,
                 keep_current,
             } => self.services.player.send(PlayerCommand::StartSmartShuffle {
                 base_keys,
-                pick_keys,
                 context_name,
                 keep_current,
             }),

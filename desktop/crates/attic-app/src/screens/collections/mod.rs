@@ -536,6 +536,7 @@ pub(crate) mod test_support {
                 seed: RadioSeed::Genre {
                     key: "pop".into(),
                     name: "Pop".into(),
+                    keys: vec![],
                 },
                 context_name: "Radio · Pop".into(),
                 cd: "Start radio from Pop".into(),

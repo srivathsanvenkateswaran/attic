@@ -68,7 +68,9 @@ pub fn pump(app: &mut AtticApp) {
                     app.actions.push(AppAction::OpenUrl(uri));
                 }
             }
-            PlayerEvent::Error(message) => app.router.snackbar(message),
+            PlayerEvent::Error(message) | PlayerEvent::Notice(message) => {
+                app.router.snackbar(message)
+            }
             _ => ctx.request_repaint(),
         }
     }
@@ -114,6 +116,17 @@ pub fn pump(app: &mut AtticApp) {
     if app.recap_available != recap_available {
         app.recap_available = recap_available;
         ctx.request_repaint();
+    }
+
+    // The radio worker publishes notices in its snapshot. Show each new one once.
+    let radio = app.services.radio.snapshot();
+    let message = radio.message.clone();
+    if message != app.last_radio_message {
+        app.last_radio_message = message.clone();
+        if let Some(message) = message {
+            app.router.snackbar(message);
+            ctx.request_repaint();
+        }
     }
 
     poll_native_dialogs(app);

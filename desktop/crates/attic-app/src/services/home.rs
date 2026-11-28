@@ -839,6 +839,12 @@ impl HomeFeed {
         self.ask(|reply| Command::MoodFits { mood, reply }, Vec::new())
     }
 
+    /// Publishes a feed directly, for tests that need a mood mix without waiting for a day's analysis.
+    #[cfg(test)]
+    pub fn publish_for_test(&self, feed: Feed) {
+        *self.snapshot.write() = Arc::new(feed);
+    }
+
     /// Today's mixes narrowed to the listener's mood picks, as Home shows them.
     pub fn mood_mixes_for_home(&self) -> Vec<mood_mixes::Mix> {
         let feed = self.snapshot();

@@ -210,7 +210,7 @@ pub struct HomeInputs<'a> {
     pub interests: &'a Interests,
     pub mood_prompt_dismissed: bool,
     pub filter: HomeFilter,
-    /// The song a playing radio started from, from `Radio::seed_for`.
+    /// The song a playing radio started from, from the radio snapshot's published seed.
     pub radio_seed_key: Option<&'a str>,
     /// Local clock in epoch milliseconds, for the Recap card's year and the 24 December wording.
     pub now_ms: i64,
