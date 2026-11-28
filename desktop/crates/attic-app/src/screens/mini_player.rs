@@ -11,7 +11,7 @@ use attic_kit::{
     from_art, heart_button, icon_button, linear_progress, mark, scheme, secondary_text, space,
     state_layer, text_colored, text_width, tooltip,
 };
-use egui::{Id, Pos2, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{Id, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 
 use crate::model::shell::{MiniAlbum, MiniPlayer};
 use crate::screens::Covers;
@@ -423,7 +423,7 @@ fn at(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui)) {
 mod tests {
     use attic_core::models::Library;
     use attic_kit::Scheme;
-    use egui::{Event, PointerButton, RawInput};
+    use egui::{Event, PointerButton, Pos2, RawInput};
 
     use super::*;
     use crate::model::shell::{MiniAlbum, build_mini_player};
