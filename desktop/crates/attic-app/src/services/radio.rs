@@ -56,6 +56,8 @@ enum SeedAnalysis {
 pub struct RadioSnapshot {
     pub speed_dial: Vec<String>,
     pub message: Option<String>,
+    /// The running session's context and seed song, published so a frame never waits for the worker.
+    pub seed: Option<(String, String)>,
 }
 
 /// The song a radio opening should play first, and the context its queue plays under.
@@ -114,9 +116,10 @@ enum Command {
     Stop {
         context: Option<String>,
     },
-    SeedFor {
-        context: Option<String>,
-        reply: Reply<Option<String>>,
+    #[cfg(test)]
+    HoldForTest {
+        started: Sender<()>,
+        gate: Receiver<()>,
     },
     IsActive {
         context: Option<String>,
@@ -274,6 +277,17 @@ impl Worker {
     fn notice(&self, message: String) {
         let mut snapshot = self.snapshot.read().clone().as_ref().clone();
         snapshot.message = Some(message);
+        self.publish(snapshot);
+    }
+
+    /// Publishes the seed of the current session, or clears it when there is none. Cheap: a frame
+    /// reads this instead of asking the worker and waiting for it.
+    fn publish_seed(&self) {
+        let mut snapshot = self.snapshot.read().clone().as_ref().clone();
+        snapshot.seed = self
+            .session
+            .as_ref()
+            .map(|session| (session.context_name.clone(), session.seed_key.clone()));
         self.publish(snapshot);
     }
 
@@ -585,12 +599,14 @@ impl Worker {
             exclude.into_iter().collect(),
         ));
         self.stopped_context = None;
+        self.publish_seed();
         name
     }
 
     fn stop(&mut self, context: Option<String>) {
         self.session = None;
         self.stopped_context = context;
+        self.publish_seed();
     }
 
     fn is_active(&mut self, context: Option<String>) -> bool {
@@ -606,6 +622,7 @@ impl Worker {
         }
         if current.seen {
             self.session = None;
+            self.publish_seed();
         }
         false
     }
@@ -707,6 +724,7 @@ impl Worker {
             let mut session = Session::new(seed, name.clone(), None, Some(mood), exclude);
             session.seen = true;
             self.session = Some(session);
+            self.publish_seed();
             return Some(name);
         }
         let title = self
@@ -721,6 +739,7 @@ impl Worker {
         let mut session = Session::new(seed, name.clone(), None, None, HashSet::new());
         session.seen = true;
         self.session = Some(session);
+        self.publish_seed();
         Some(name)
     }
 
@@ -741,6 +760,7 @@ impl Worker {
         let picks = self.pick_session(&mut current, in_queue, count, queue_would_end);
         if current.dead {
             self.stopped_context = Some(current.context_name.clone());
+            self.publish_seed();
         } else {
             self.session = Some(current);
         }
@@ -892,6 +912,10 @@ impl Worker {
                 keys,
             } => {
                 self.mood_mix_contexts.insert(context, (mood, keys));
+            }
+            #[cfg(test)]
+            Command::MoodMixContext { context, reply } => {
+                let _ = reply.send(self.mood_mix_contexts.get(&context).cloned());
             }
             Command::Continue { seed, from, reply } => {
                 let _ = reply.send(self.continue_from(seed, from));
@@ -1096,6 +1120,12 @@ impl RadioController {
         });
     }
 
+    /// The mix remembered for a context, for tests of mood autoplay.
+    #[cfg(test)]
+    pub fn mood_mix_context_for_test(&self, context: String) -> Option<(Mood, Vec<String>)> {
+        self.ask(|reply| Command::MoodMixContext { context, reply }, None)
+    }
+
     /// Takes over at the end of an ordinary queue. Returns the new context, or None to leave autoplay alone.
     pub fn continue_from(&self, seed_key: String, from_context: Option<String>) -> Option<String> {
         self.ask(
@@ -1188,8 +1218,7 @@ impl Drop for RadioController {
 
 /// The player asks for songs without naming the session, so this adapter remembers the context
 /// `start` returned and passes it to the controller's context-aware calls. Genre and mood seeds
-/// arrive with their song already chosen in `StartRadio::first_keys`; the adapter opens the session
-/// under the seed song, using the mood's name to keep mood radio's limits.
+/// arrive with their collection's keys; the controller chooses the seed song nearest its sound.
 #[derive(Clone)]
 pub struct PlayerRadioFeed {
     controller: RadioController,
@@ -1562,13 +1591,14 @@ mod tests {
             Vec::new()
         }));
 
-        let context = feed
+        let opening = feed
             .start(RadioSeed::Song {
                 key: "seed".to_owned(),
                 name: "Seed".to_owned(),
             })
             .unwrap();
-        assert_eq!("Radio · Seed", context);
+        assert_eq!("Radio · Seed", opening.context);
+        assert_eq!("seed", opening.seed_key);
         let picks = feed.next(2, &["seed".to_owned()]);
         assert_eq!(2, picks.len());
         assert!(!picks.contains(&"seed".to_owned()));

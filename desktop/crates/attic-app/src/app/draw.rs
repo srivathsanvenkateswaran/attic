@@ -96,6 +96,14 @@ impl Snapshots {
                 player.position_ms = 0;
             }
         }
+        // The worker publishes its seed; asking it here would block a frame while it analyses a
+        // song on the spot.
+        let radio = app.services.radio.snapshot();
+        let radio_seed = radio
+            .seed
+            .as_ref()
+            .filter(|(context, _)| Some(context.as_str()) == player.context_name.as_deref())
+            .map(|(_, key)| key.clone());
         Self {
             library,
             user: app.services.user_data.snapshot(),
@@ -113,10 +121,7 @@ impl Snapshots {
             ),
             home: std::env::var_os("HOME").map(PathBuf::from),
             recent: app.services.user_data.recent_keys().unwrap_or_default(),
-            radio_seed: app
-                .services
-                .radio
-                .seed_for(app.services.player.state().context_name.clone()),
+            radio_seed,
             interests: store.interests().unwrap_or_default(),
             folders: app.services.library.folders(),
             scan: app.services.library.scan_status(),
@@ -1065,6 +1070,11 @@ pub(crate) fn test_popup_models(app: &AtticApp) -> (bool, bool) {
             build_dialog(dialog, &snaps, &app.views, app.elapsed_ms()).is_some()
         });
     (menu, dialog)
+}
+
+#[cfg(test)]
+pub(crate) fn test_radio_seed(app: &AtticApp) -> Option<String> {
+    Snapshots::new(app).radio_seed
 }
 
 #[cfg(test)]
