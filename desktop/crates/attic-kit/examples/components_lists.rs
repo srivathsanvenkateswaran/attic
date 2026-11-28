@@ -181,6 +181,17 @@ impl Demo {
         if lifted.secondary_clicked() {
             self.last = "the menu key opened the lifted row".to_owned();
         }
+        let clipped_title = "A song with a name that runs on and on and cannot fit beside the menu";
+        song_row(
+            ui,
+            clipped_title,
+            "Mira Okafor · from an album whose name also runs on",
+            RowLead::Cover(None),
+            SongRowOpts::default(),
+            |ui| {
+                row_more_button(ui, clipped_title);
+            },
+        );
         let empty = song_row(
             ui,
             "Mira Okafor",

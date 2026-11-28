@@ -4,10 +4,13 @@
 
 use egui::{
     Align, Color32, Context, Direction, Id, Layout, Pos2, Rect, Response, Sense, Ui, UiBuilder,
-    Vec2, pos2,
+    Vec2, pos2, vec2,
 };
 
-use crate::components::lists::{RowResponse, SETTINGS_ROW_HEIGHT, row_frame, row_key_state};
+use crate::components::lists::{
+    RowResponse, SETTINGS_ROW_HEIGHT, measure_trailing, place_trailing, row_frame, row_key_state,
+    trailing_rect,
+};
 use crate::components::navigation::AppBarSurface;
 use crate::components::navigation::detail_app_bar;
 use crate::foundation::elevation::Elevation;
@@ -196,13 +199,20 @@ pub fn set_row(
     title: &str,
     summary: Option<&str>,
     leading: Option<Symbol>,
-    trailing: Option<impl FnOnce(&mut Ui)>,
+    mut trailing: Option<impl FnMut(&mut Ui)>,
     clickable: bool,
 ) -> RowResponse {
     let colors = scheme(ui);
-    let text_width =
-        (ui.available_width() - 16.0 * 4.0 - if leading.is_some() { 24.0 } else { 0.0 } - 52.0)
-            .max(1.0);
+    let measure_rect = ui.available_rect_before_wrap();
+    let trailing_w = match &mut trailing {
+        Some(add) => measure_trailing(ui, measure_rect, add),
+        None => 0.0,
+    };
+    let text_width = (ui.available_width()
+        - 16.0 * 4.0
+        - if leading.is_some() { 24.0 } else { 0.0 }
+        - trailing_w)
+        .max(1.0);
     let lines = measure_text(ui, TextStyle::SettingTitle, title, text_width, usize::MAX).y
         + summary.map_or(0.0, |value| {
             measure_text(ui, TextStyle::BodyMedium, value, text_width, usize::MAX).y
@@ -228,6 +238,12 @@ pub fn set_row(
         pos2(rect.min.x + 16.0, rect.min.y + 12.0),
         pos2(rect.max.x - 16.0, rect.max.y - 12.0),
     );
+    let end_slot = trailing_rect(content, trailing_w);
+    let text_width = (end_slot.min.x
+        - content.min.x
+        - if leading.is_some() { 24.0 + 16.0 } else { 16.0 }
+        - 16.0)
+        .max(0.0);
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(content)
@@ -239,40 +255,42 @@ pub fn set_row(
                 crate::foundation::symbol(ui, glyph, 24.0, false, colors.on_surface_variant);
             }
             ui.add_space(16.0);
-            let width = ui.available_width().max(0.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
-                ui.add(
-                    egui::Label::new(text_job(
-                        TextStyle::SettingTitle,
-                        title,
-                        colors.on_surface,
-                        width,
-                        usize::MAX,
-                        Align::LEFT,
-                    ))
-                    .selectable(false),
-                );
-                if let Some(summary) = summary {
+            ui.allocate_ui_with_layout(
+                vec2(text_width, content.height()),
+                Layout::top_down(Align::LEFT),
+                |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
                     ui.add(
                         egui::Label::new(text_job(
-                            TextStyle::BodyMedium,
-                            summary,
-                            colors.on_surface_variant,
-                            width,
+                            TextStyle::SettingTitle,
+                            title,
+                            colors.on_surface,
+                            text_width,
                             usize::MAX,
                             Align::LEFT,
                         ))
                         .selectable(false),
                     );
-                }
-            });
-            ui.add_space(16.0);
-            if let Some(add) = trailing {
-                add(ui);
-            }
+                    if let Some(summary) = summary {
+                        ui.add(
+                            egui::Label::new(text_job(
+                                TextStyle::BodyMedium,
+                                summary,
+                                colors.on_surface_variant,
+                                text_width,
+                                usize::MAX,
+                                Align::LEFT,
+                            ))
+                            .selectable(false),
+                        );
+                    }
+                },
+            );
         },
     );
+    if let Some(mut add) = trailing {
+        place_trailing(ui, end_slot, &mut add);
+    }
     RowResponse {
         response,
         activated,
@@ -380,7 +398,7 @@ pub fn set_icon_row(
     ui: &mut Ui,
     icon: SetIcon<'_>,
     opts: SetIconOpts,
-    trailing: Option<impl FnOnce(&mut Ui)>,
+    mut trailing: Option<impl FnMut(&mut Ui)>,
     content: impl FnOnce(&mut Ui),
 ) -> RowResponse {
     let colors = scheme(ui);
@@ -408,6 +426,12 @@ pub fn set_icon_row(
         pos2(rect.min.x + 16.0, rect.min.y + 12.0),
         pos2(rect.max.x - 16.0, rect.max.y - 12.0),
     );
+    let trailing_w = match &mut trailing {
+        Some(add) => measure_trailing(ui, content_rect, add),
+        None => 0.0,
+    };
+    let end_slot = trailing_rect(content_rect, trailing_w);
+    let text_width = (end_slot.min.x - content_rect.min.x - 40.0 - 2.0 * 16.0).max(0.0);
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(content_rect)
@@ -438,16 +462,19 @@ pub fn set_icon_row(
                 },
             );
             ui.add_space(16.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
-                content(ui);
-            });
-            ui.add_space(16.0);
-            if let Some(add) = trailing {
-                add(ui);
-            }
+            ui.allocate_ui_with_layout(
+                vec2(text_width, content_rect.height()),
+                Layout::top_down(Align::LEFT),
+                |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    content(ui);
+                },
+            );
         },
     );
+    if let Some(mut add) = trailing {
+        place_trailing(ui, end_slot, &mut add);
+    }
     RowResponse {
         response,
         activated,
@@ -508,11 +535,21 @@ fn thumb_geometry(track: Rect, position: f32, press: f32) -> (f32, f32) {
     (center, diameter)
 }
 
-fn glyph_at(ui: &mut Ui, center: Pos2, glyph: Symbol, size: f32, filled: bool, tint: Color32) {
+fn glyph_at(
+    ui: &mut Ui,
+    box_rect: Rect,
+    center: Pos2,
+    glyph: Symbol,
+    size: f32,
+    filled: bool,
+    tint: Color32,
+) {
     ui.put(
         Rect::from_center_size(center, Vec2::splat(size)),
         egui::Label::new(symbol_job(glyph, size, filled, tint)).selectable(false),
     );
+    // `put` leaves the cursor at the glyph's end; the control's box is wider than that.
+    ui.add_space((box_rect.max.x - ui.cursor().min.x).max(0.0));
 }
 
 /// A stable id for decoration that has no widget id of its own.
@@ -645,7 +682,7 @@ pub fn switch(ui: &mut Ui, checked: bool, opts: SwitchOpts) -> Response {
     }
     ui.painter()
         .circle_filled(thumb_center, diameter * 0.5, thumb_color);
-    glyph_at(ui, thumb_center, glyph, 16.0, false, glyph_color);
+    glyph_at(ui, track, thumb_center, glyph, 16.0, false, glyph_color);
     if interactive {
         focus_ring_if_focused(ui, &response, track, radii, false);
     }
@@ -762,6 +799,96 @@ mod tests {
                 },
             );
             assert_eq!(dense.rect.size(), Vec2::splat(24.0));
+        })
+        .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn set_row_trailing_hugs_the_end_edge() {
+        let ctx = ctx();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(620.0);
+            let mut trailing = Rect::NOTHING;
+            let row = set_row(
+                ui,
+                "Theme",
+                Some("System, dark or light"),
+                Some(Symbol::Palette),
+                Some(|ui: &mut Ui| {
+                    trailing = switch(
+                        ui,
+                        true,
+                        SwitchOpts {
+                            enabled: false,
+                            dense: true,
+                            interactive: false,
+                        },
+                    )
+                    .rect;
+                }),
+                true,
+            );
+            assert!(
+                (trailing.right() - (row.rect.right() - 16.0)).abs() <= 1.0,
+                "switch at {}, row ends at {}",
+                trailing.right(),
+                row.rect.right()
+            );
+
+            let mut value = Rect::NOTHING;
+            let row = set_row(
+                ui,
+                "A setting with a very long name that cannot fit beside its value",
+                None,
+                None,
+                Some(|ui: &mut Ui| {
+                    value = crate::foundation::text(ui, TextStyle::Figures, "System default").rect;
+                }),
+                true,
+            );
+            assert!(
+                (value.right() - (row.rect.right() - 16.0)).abs() <= 1.0,
+                "value at {}, row ends at {}",
+                value.right(),
+                row.rect.right()
+            );
+        })
+        .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn set_icon_row_trailing_hugs_the_end_edge() {
+        let ctx = ctx();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(620.0);
+            let mut chevron = Rect::NOTHING;
+            let row = set_icon_row(
+                ui,
+                SetIcon::Symbol(Symbol::Info),
+                SetIconOpts {
+                    center: true,
+                    clickable: true,
+                },
+                Some(|ui: &mut Ui| {
+                    chevron = crate::foundation::symbol(
+                        ui,
+                        Symbol::ChevronRight,
+                        20.0,
+                        false,
+                        scheme(ui).on_surface_variant,
+                    )
+                    .rect;
+                }),
+                |ui| {
+                    row_title(ui, "Open-source licences");
+                },
+            );
+            assert!(
+                (chevron.right() - (row.rect.right() - 16.0)).abs() <= 1.0,
+                "chevron at {}, row ends at {}",
+                chevron.right(),
+                row.rect.right()
+            );
         })
         .drop_without_applying_deltas();
     }

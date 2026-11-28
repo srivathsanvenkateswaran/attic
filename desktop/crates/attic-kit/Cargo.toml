@@ -12,5 +12,5 @@ memmap2 = "0.9"
 
 [dev-dependencies]
 eframe.workspace = true
-egui_kittest = { workspace = true }
+egui_kittest.workspace = true
 ttf-parser = "0.25"
