@@ -10,8 +10,9 @@ use attic_store::Store;
 use attic_store::settings::ThemeMode;
 use egui::{Event, Key, Modifiers, Pos2, Vec2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 
-use crate::route::{Overlay, Route, Tab};
+use crate::route::{Dialog, Overlay, PopupMenu, Route, Tab};
 use crate::services::Services;
 use crate::services::player::PlayerCommand;
 
@@ -82,6 +83,9 @@ fn harness_sized(app: AtticApp, width: f32, height: f32) -> Harness<'static, Att
         .with_context_setup(attic_kit::theme::install)
         .build_ui_state(
             |ui, app: &mut AtticApp| {
+                // The real app receives the same context in `ui` and in `app.ctx`. Keep that true
+                // here too, so kit state opened from actions is visible to the harness.
+                app.ctx = ui.ctx().clone();
                 super::draw::ui(app, ui);
                 super::wiring::drain_actions(app);
             },
@@ -321,6 +325,70 @@ fn debug_play_waits_for_the_scan_before_sending_the_queue() {
         )),
         "the whole fixture library is queued after the scan"
     );
+}
+
+#[test]
+fn debug_song_menu_and_share_resolve_their_keys_after_the_scan() {
+    use super::debug_launch::screen;
+
+    for (name, expected) in [("songmenu", (true, false)), ("share", (false, true))] {
+        let mut app = assembled_app();
+        app.debug.screen = screen(name);
+        super::wiring::apply_debug_launch(&mut app);
+        app.services
+            .library
+            .add_folder(&fixture_folder())
+            .expect("add the fixture folder");
+        wait_for_scan(&mut app);
+        let key = app.services.library.library().tracks[0].key.clone();
+        match name {
+            "songmenu" => assert_eq!(app.router.menu, Some(PopupMenu::Track { key })),
+            "share" => assert_eq!(app.router.dialog, Some(Dialog::Share { key })),
+            _ => unreachable!(),
+        }
+        let mut h = harness(app);
+        settle(&mut h);
+        assert_eq!(
+            super::draw::test_popup_models(h.state()),
+            expected,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_song_row_menu_opens_the_share_dialog() {
+    use crate::model::library::LibraryFilter;
+
+    let mut app = test_app();
+    let title = app.services.library.library().tracks[0].title.clone();
+    app.router.select_tab(Tab::Library);
+    app.views.library_view.filter = Some(LibraryFilter::Songs);
+    let mut h = harness(app);
+    settle(&mut h);
+
+    let more = h
+        .get_all_by_label(&format!("More options for {title}"))
+        .last()
+        .expect("the row's more button")
+        .rect()
+        .center();
+    click(&mut h, more);
+    assert!(h.state().router.menu.is_some());
+    assert!(super::draw::test_popup_models(h.state()).0);
+
+    let share = h
+        .get_all_by_label(attic_core::strings::MENU_SHARE)
+        .last()
+        .expect("the menu's Share item")
+        .rect()
+        .center();
+    click(&mut h, share);
+    assert!(matches!(
+        h.state().router.dialog,
+        Some(Dialog::Share { .. })
+    ));
+    assert!(super::draw::test_popup_models(h.state()).1);
 }
 
 #[test]

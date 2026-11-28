@@ -1035,6 +1035,26 @@ pub(crate) fn test_overlay_snapshot(app: &AtticApp) -> (Option<String>, usize) {
 
 #[cfg(test)]
 #[allow(dead_code)]
+pub(crate) fn test_popup_models(app: &AtticApp) -> (bool, bool) {
+    let snaps = Snapshots::new(app);
+    let key = match &app.router.menu {
+        Some(PopupMenu::Track { key }) => Some(key.clone()),
+        Some(PopupMenu::NowPlaying) => snaps.player.current_key.clone(),
+        Some(PopupMenu::QueueRow { index }) => snaps.player.keys.get(*index).cloned(),
+        _ => None,
+    };
+    let menu = key
+        .as_deref()
+        .is_some_and(|key| build_track_menu(app, &snaps, key).is_some());
+    let dialog =
+        app.router.dialog.as_ref().is_some_and(|dialog| {
+            build_dialog(dialog, &snaps, &app.views, app.elapsed_ms()).is_some()
+        });
+    (menu, dialog)
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
 pub(crate) fn test_rescan_summary(app: &AtticApp) -> String {
     let snaps = Snapshots::new(app);
     build_settings(&snaps, &app.views).rescan.summary
