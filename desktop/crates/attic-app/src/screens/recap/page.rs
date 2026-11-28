@@ -122,6 +122,19 @@ pub(crate) fn column(width: f32) -> (f32, f32) {
     (inset, (width - 2.0 * inset).max(0.0))
 }
 
+/// Draws a card block on the column, inset by the same 16 points the kit's headers and rows use.
+fn inset_block(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        ui.add_space(space::COMPONENT_MARGIN);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            ui.set_width((width - 2.0 * space::COMPONENT_MARGIN).max(0.0));
+            add(ui);
+        });
+    });
+}
+
 /// Draw the Recap page into the content area.
 pub fn show(ui: &mut Ui, model: &RecapModel, covers: &dyn ScreenCovers) -> Vec<RecapIntent> {
     let mut intents = Vec::new();
@@ -249,8 +262,8 @@ fn loaded(
     width: f32,
 ) {
     let Some(data) = &model.data else { return };
-    hero(ui, model, covers, intents, width);
-    stats(ui, data, &model.stats, width);
+    inset_block(ui, width, |ui| hero(ui, model, covers, intents, width));
+    inset_block(ui, width, |ui| stats(ui, data, &model.stats, width));
     cards(ui, model, covers, intents, width);
     if !model.top_songs.is_empty() {
         let playing = model.top_songs_playing;
@@ -324,10 +337,10 @@ fn loaded(
     }
     if !model.languages.is_empty() {
         section_header(ui, &model.languages_label, None, None::<fn(&mut Ui)>);
-        languages(ui, model, width);
+        inset_block(ui, width, |ui| languages(ui, model, width));
     }
     section_header(ui, &model.when_you_listen_label, None, None::<fn(&mut Ui)>);
-    when(ui, model, width);
+    inset_block(ui, width, |ui| when(ui, model, width));
     if let Some(footnote) = &data.footnote {
         ui.add_space(20.0);
         let rect = ui
@@ -689,6 +702,7 @@ fn cards(
     let row_w = (width - 32.0).max(0.0);
     let total = model.cards.len() as f32 * (thumb_w + 8.0) + 32.0;
     let id = ui.scope_id().with("attic_recap_thumbs");
+    inset_block(ui, width, |ui| {
     horizontal_scroll_area(
         ui,
         id,
@@ -729,6 +743,7 @@ fn cards(
             }
         },
     );
+    });
     ui.add_space(8.0);
 }
 
@@ -957,6 +972,27 @@ mod tests {
             });
             assert!(seen.lock().unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn card_blocks_start_on_the_same_edge_as_headers() {
+        let context = ctx();
+        frame(&context, Vec::new(), vec2(1280.0, 800.0), |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                ui.set_width(752.0);
+                let column_x = ui.cursor().min.x;
+                inset_block(ui, 752.0, |ui| {
+                    let rect = ui
+                        .allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover())
+                        .0;
+                    assert_eq!(rect.min.x, column_x + space::COMPONENT_MARGIN);
+                    assert_eq!(rect.width(), 752.0 - 2.0 * space::COMPONENT_MARGIN);
+                });
+                // The next header starts at the same column edge, not the inset block's edge.
+                assert_eq!(ui.cursor().min.x, column_x);
+            });
+        });
     }
 
     #[test]
