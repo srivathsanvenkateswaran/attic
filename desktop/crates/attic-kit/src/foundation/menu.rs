@@ -396,11 +396,11 @@ fn menu_size(ui: &Ui, entries: &[Entry<'_>], window: Rect) -> Vec2 {
 
 /// Draw the current menu under `id`. The `add` closure is called once to measure and once to paint;
 /// it must be free of side effects so an item's action runs only on the paint pass.
-pub fn menu(
+pub fn menu<'a>(
     ui: &mut Ui,
     id: Id,
     anchor: MenuAnchor,
-    mut add: impl FnMut(&mut Menu<'_>),
+    mut add: impl FnMut(&mut Menu<'a>),
 ) -> MenuResponse {
     let Some(state) = current_overlay(ui.ctx()).filter(|state| state.id == id) else {
         return MenuResponse { closed: false };
@@ -656,7 +656,12 @@ pub fn menu(
 }
 
 /// A menu at the pointer. Open it with [`open_context_menu`] on a secondary click.
-pub fn context_menu(ui: &mut Ui, id: Id, at: Pos2, add: impl FnMut(&mut Menu<'_>)) -> MenuResponse {
+pub fn context_menu<'a>(
+    ui: &mut Ui,
+    id: Id,
+    at: Pos2,
+    add: impl FnMut(&mut Menu<'a>),
+) -> MenuResponse {
     menu(ui, id, MenuAnchor::AtPointer(at), add)
 }
 
