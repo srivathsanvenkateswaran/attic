@@ -21,16 +21,6 @@ use crate::{
     screens::Covers,
 };
 
-/// A trailing icon's box in a song row.
-const ICON_SLOT: f32 = 48.0;
-/// The radio mark's glyph, drawn without an icon box.
-const RADIO_MARK: f32 = 20.0;
-
-/// Push the trailing controls to the row's end without changing their order.
-fn align_trailing(ui: &mut Ui, width: f32) {
-    ui.add_space((ui.available_width() - width).max(0.0));
-}
-
 /// Where the list is drawn: the overlay's centred column or Now Playing's end half.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum QueueLayout {
@@ -128,10 +118,6 @@ pub fn show(
                 RowLead::Cover(art),
                 opts,
                 |trailing| {
-                    // The kit packs trailing controls next to the text; the frame puts them at
-                    // the row's end. Every icon slot is one 48 point box.
-                    let slots = 1 + usize::from(current.smart_pick);
-                    align_trailing(trailing, slots as f32 * ICON_SLOT);
                     if current.smart_pick {
                         row_smart_pick_mark(trailing);
                     }
@@ -179,18 +165,6 @@ pub fn show(
                         ..SongRowOpts::default()
                     },
                     |trailing| {
-                        let slots = 2
-                            + usize::from(row.smart_pick)
-                            + usize::from(row.from_radio && !row.smart_pick);
-                        align_trailing(
-                            trailing,
-                            slots as f32 * ICON_SLOT
-                                - if row.from_radio && !row.smart_pick {
-                                    ICON_SLOT - RADIO_MARK
-                                } else {
-                                    0.0
-                                },
-                        );
                         if row.smart_pick {
                             row_smart_pick_mark(trailing);
                         }
