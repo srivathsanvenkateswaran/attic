@@ -16,3 +16,4 @@ pub mod power;
 pub mod reveal;
 pub mod thread_priority;
 pub mod tray;
+pub mod work_area;

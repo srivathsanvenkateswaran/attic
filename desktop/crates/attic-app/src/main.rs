@@ -133,10 +133,16 @@ struct InitialWindow {
     min: egui::Vec2,
 }
 
-/// Fit the requested size into the primary monitor's work area. A smaller work area also lowers
-/// the minimum, so a window that fits on screen can never be dragged below that screen.
-fn fit_window(requested: WindowSize, work_area: Option<egui::Vec2>) -> InitialWindow {
-    let area = work_area.filter(|area| area.x > 0.0 && area.y > 0.0);
+/// Fit the requested inner size into the primary monitor's work area. The frame sits outside the
+/// inner size on Windows, so it is taken out before clamping. A smaller work area also lowers the
+/// minimum, so a window that fits on screen can never be dragged below that screen.
+fn fit_window(
+    requested: WindowSize,
+    work_area: Option<egui::Vec2>,
+    frame: egui::Vec2,
+) -> InitialWindow {
+    let area =
+        work_area.map(|area| egui::vec2((area.x - frame.x).max(1.0), (area.y - frame.y).max(1.0)));
     let width = area.map_or(requested.width as f32, |area| {
         (requested.width as f32).min(area.x)
     });
@@ -216,19 +222,44 @@ fn monitor_infos(event_loop: &ActiveEventLoop) -> Vec<MonitorInfo> {
         .collect()
 }
 
-/// The usable area of the primary monitor, in points. winit 0.30 reports the whole display and has
-/// no `work_area`; reserve 32 points of vertical space for a menu bar or taskbar. On the review
-/// laptop (1920x1080 at 150%) this leaves 1280x688. eframe clamps to the full monitor as a backstop.
-fn primary_work_area(event_loop: &ActiveEventLoop) -> Option<egui::Vec2> {
+/// The usable area of the primary monitor and the frame around the window, both in points.
+/// Windows and macOS report a work area; winit 0.30 does not, so Linux keeps the 32-point panel
+/// reserve used before. On the review laptop (1920x1080 at 150%) that leaves 1280x688.
+fn primary_fit(event_loop: &ActiveEventLoop) -> (Option<egui::Vec2>, egui::Vec2) {
     const PANEL_RESERVE_PT: f32 = 32.0;
-    let monitor = event_loop
+    let Some(monitor) = event_loop
         .primary_monitor()
-        .or_else(|| event_loop.available_monitors().next())?;
-    let size = monitor.size().to_logical::<f32>(monitor.scale_factor());
-    Some(egui::vec2(
-        size.width.max(1.0),
-        (size.height - PANEL_RESERVE_PT).max(1.0),
-    ))
+        .or_else(|| event_loop.available_monitors().next())
+    else {
+        return (None, egui::Vec2::ZERO);
+    };
+    let scale = monitor.scale_factor() as f32;
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let area = match attic_platform::work_area::work_area() {
+        Some(size) => Some(egui::vec2(
+            size.width as f32 / scale,
+            size.height as f32 / scale,
+        )),
+        None => {
+            let size = monitor.size().to_logical::<f32>(monitor.scale_factor());
+            Some(egui::vec2(
+                size.width.max(1.0),
+                (size.height - PANEL_RESERVE_PT).max(1.0),
+            ))
+        }
+    };
+    let frame = attic_platform::work_area::window_frame();
+    (
+        area,
+        egui::vec2(
+            frame.horizontal as f32 / scale,
+            frame.vertical as f32 / scale,
+        ),
+    )
 }
 
 fn position_on_any_monitor(position: egui::Pos2, monitors: &[egui::Rect]) -> bool {
@@ -239,6 +270,7 @@ fn position_on_any_monitor(position: egui::Pos2, monitors: &[egui::Rect]) -> boo
 #[derive(Default)]
 struct Hints {
     work_area: Option<egui::Vec2>,
+    frame: egui::Vec2,
     monitors: Vec<egui::Rect>,
 }
 
@@ -261,7 +293,7 @@ impl ApplicationHandler<eframe::UserEvent> for Launcher<'_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         let mut hints = self.hints.lock().expect("hints mutex");
         hints.monitors = connected_monitors(event_loop);
-        hints.work_area = primary_work_area(event_loop);
+        (hints.work_area, hints.frame) = primary_fit(event_loop);
         drop(hints);
         self.refresh_monitors(event_loop);
         self.app.resumed(event_loop);
@@ -367,6 +399,7 @@ fn main() -> eframe::Result<()> {
                     height: size.y.round().max(1.0) as u32,
                 },
                 Some(area),
+                hints.frame,
             );
             builder = builder
                 .with_inner_size([fitted.size.width as f32, fitted.size.height as f32])
@@ -445,6 +478,7 @@ mod tests {
                 height: 800,
             },
             None,
+            egui::Vec2::ZERO,
         );
         assert_eq!(
             fitted,
@@ -459,6 +493,28 @@ mod tests {
     }
 
     #[test]
+    fn reserves_the_taskbar_and_the_window_frame() {
+        // A 1280x720 screen leaves 672 pt above Windows 11's 48 pt taskbar. The frame is 12 pt of
+        // side borders and a 31 pt title bar, which eframe's inner size does not include.
+        let fitted = fit_window(
+            WindowSize {
+                width: 1280,
+                height: 800,
+            },
+            Some(egui::vec2(1280.0, 672.0)),
+            egui::vec2(12.0, 31.0),
+        );
+        assert_eq!(
+            fitted.size,
+            WindowSize {
+                width: 1268,
+                height: 641
+            }
+        );
+        assert_eq!(fitted.min, egui::vec2(960.0, 640.0));
+    }
+
+    #[test]
     fn fits_a_150_percent_laptop_work_area() {
         let fitted = fit_window(
             WindowSize {
@@ -466,6 +522,7 @@ mod tests {
                 height: 800,
             },
             Some(egui::vec2(1280.0, 688.0)),
+            egui::Vec2::ZERO,
         );
         assert_eq!(
             fitted.size,
@@ -485,6 +542,7 @@ mod tests {
                 height: 800,
             },
             Some(egui::vec2(1093.0, 614.0)),
+            egui::Vec2::ZERO,
         );
         assert_eq!(
             fitted.size,
@@ -504,6 +562,7 @@ mod tests {
                 height: 600,
             },
             Some(egui::vec2(1280.0, 688.0)),
+            egui::Vec2::ZERO,
         );
         assert_eq!(
             fitted.size,
