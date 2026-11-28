@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use attic_core::library_key::simplify_stored_path;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -135,20 +136,6 @@ impl Roots {
         let temporary = config_dir.join("roots.json.tmp");
         fs::write(&temporary, json).map_err(|e| RootsError::Write(temporary.clone(), e))?;
         fs::rename(&temporary, &file).map_err(|e| RootsError::Write(file, e))
-    }
-}
-
-/// Drops the `\\?\` prefix std's canonicalize adds on Windows, turning its UNC spelling back into
-/// the `\\server\share\…` form a dropped path uses. Other paths are returned unchanged.
-fn simplify_stored_path(path: &Path) -> PathBuf {
-    let text = path.to_string_lossy();
-    let Some(rest) = text.strip_prefix(r"\\?\") else {
-        return path.to_path_buf();
-    };
-    if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case("UNC\\") {
-        PathBuf::from(format!(r"\\{}", &rest[4..]))
-    } else {
-        PathBuf::from(rest)
     }
 }
 

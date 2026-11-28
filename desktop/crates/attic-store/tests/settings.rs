@@ -226,6 +226,26 @@ fn desktop_settings_round_trip() {
 }
 
 #[test]
+fn music_folders_simplify_windows_paths_on_load() {
+    let store = store();
+    store
+        .set_music_folders(&[
+            PathBuf::from(r"\\?\D:\Music"),
+            PathBuf::from(r"\\?\UNC\server\share\Offline"),
+            PathBuf::from("/Users/me/Music"),
+        ])
+        .unwrap();
+    assert_eq!(
+        store.music_folders().unwrap(),
+        vec![
+            PathBuf::from(r"D:\Music"),
+            PathBuf::from(r"\\server\share\Offline"),
+            PathBuf::from("/Users/me/Music"),
+        ]
+    );
+}
+
+#[test]
 fn settings_use_the_android_key_names() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("attic.db");

@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 pub use attic_core::backup::Interests;
+use attic_core::library_key::simplify_stored_path;
 
 use crate::Result;
 use crate::Store;
@@ -334,9 +335,15 @@ impl Store {
     /// Folders scanned for music. Desktop replaces Android's MediaStore scan. Empty by default.
     pub fn music_folders(&self) -> Result<Vec<PathBuf>> {
         match self.setting(KEY_MUSIC_FOLDERS)? {
-            Some(raw) => serde_json::from_str(&raw).map_err(|error| {
-                crate::StoreError::Other(format!("invalid music folders: {error}"))
-            }),
+            Some(raw) => {
+                let folders: Vec<PathBuf> = serde_json::from_str(&raw).map_err(|error| {
+                    crate::StoreError::Other(format!("invalid music folders: {error}"))
+                })?;
+                Ok(folders
+                    .iter()
+                    .map(|path| simplify_stored_path(path))
+                    .collect())
+            }
             None => Ok(Vec::new()),
         }
     }

@@ -8,7 +8,7 @@
 
 #[cfg(unix)]
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Whether a folder is a mount point, or `None` when it or its parent cannot be statted.
 /// A scan computes this once per folder and passes it to [`relative_path_with`].
@@ -66,6 +66,21 @@ pub fn key_with(root: &Path, file: &Path, mount: Option<bool>) -> Option<String>
     parts.extend(below);
     parts.push(name);
     Some(parts.join("/"))
+}
+
+/// Drops the `\\?\` prefix std's canonicalize adds on Windows, turning its UNC spelling back into
+/// the `\\server\share\…` form other paths use. Keys cannot contain the prefix, so saved folder
+/// paths are simplified when they are read back, not only when `roots.json` is written.
+pub fn simplify_stored_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    let Some(rest) = text.strip_prefix(r"\\?\") else {
+        return path.to_path_buf();
+    };
+    if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case("UNC\\") {
+        PathBuf::from(format!(r"\\{}", &rest[4..]))
+    } else {
+        PathBuf::from(rest)
+    }
 }
 
 /// Whether a path names an absolute location on either platform. Paths opened on Windows can reach
@@ -344,6 +359,22 @@ mod tests {
     fn a_file_in_the_volume_root_has_only_its_name_in_the_key() {
         assert_eq!(Some("song.mp3".into()), key_of(r"D:\", r"D:\song.mp3"));
         assert_eq!("", relative_of(r"D:\", r"D:\song.mp3"));
+    }
+
+    #[test]
+    fn stored_windows_paths_drop_the_long_path_prefix() {
+        assert_eq!(
+            simplify_stored_path(Path::new(r"\\?\D:\Music")),
+            Path::new(r"D:\Music")
+        );
+        assert_eq!(
+            simplify_stored_path(Path::new(r"\\?\UNC\server\share\Offline")),
+            Path::new(r"\\server\share\Offline")
+        );
+        assert_eq!(
+            simplify_stored_path(Path::new("/Volumes/USB/Music")),
+            Path::new("/Volumes/USB/Music")
+        );
     }
 
     #[test]
