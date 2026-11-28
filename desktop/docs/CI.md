@@ -34,10 +34,14 @@ the platform tests build dialog and tray values without opening a panel or regis
 
 `symphonia-adapter-libopus` builds libopus with CMake. The macOS and Windows images normally have
 CMake; the workflow checks for it and installs it with Homebrew or Chocolatey if it is missing. On
-On Ubuntu one `apt-get install` adds ALSA, GTK 3, the AppIndicator library, Wayland headers,
-pkg-config and CMake. `desktop/docs/LINUX.md` is the source of truth for that list. `souvlaki` uses
-zbus, so there is no libdbus development package; `muda` and `tray-icon` still need GTK and
-appindicator because the ksni switch has not landed.
+Ubuntu one `apt-get install` adds ALSA, PipeWire, clang, Wayland headers, GTK 3, pkg-config and
+CMake; `desktop/docs/LINUX.md` is the source of truth for that list. `souvlaki` uses zbus on Linux,
+so there is no libdbus development package. `tray-icon` uses its `ksni` backend there and `muda` has
+no GTK feature, so neither needs GTK or libappindicator; `rfd` keeps its portal and Wayland defaults.
+The GTK 3 package stays in the CI list even though no crate links GTK.
+
+The AppImage job sets `ATTIC_DEB_MAINTAINER` so `bundle-linux.sh` can render the Debian control
+template. CI builds an AppImage, not a `.deb`.
 
 `ort` downloads its ONNX Runtime binaries through the `download-binaries` feature in
 `desktop/Cargo.toml`. The workflow caches the ort download folder and leaves `ORT_LIB_LOCATION`
@@ -59,9 +63,10 @@ These are not covered by the workflow:
 - Listening tests: hearing playback, gain changes, crossfades and the output device switching
   while a song plays. The offline mixer checks the samples, not what a speaker or a device change
   does.
-- Media keys: the OS delivers play, pause, seek and track events to `souvlaki`, and the app has to
-  answer them. The tests only translate those events into commands.
-- Tray: an icon has to register with the desktop, show its menu and react to clicks. The tests
-  check event mapping, not the icon in a status bar.
+- Media keys: on macOS and Windows the OS delivers play, pause, seek and track events through
+  `souvlaki`; on Linux Attic's MPRIS service over zbus answers them. The tests only translate those
+  events into commands.
+- Tray: an icon has to register with the desktop — a Status Notifier host on Linux — show its menu
+  and react to clicks. The tests check event mapping, not the icon in a status bar.
 - Native file dialogs: the open panels for backups and covers need a session that can show a
   window.

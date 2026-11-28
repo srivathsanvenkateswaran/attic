@@ -22,6 +22,24 @@ if [ -z "$version" ]; then
   exit 1
 fi
 
+# The Debian control file carries a placeholder: fill it from the build environment or the local
+# git identity before anything is packaged.
+maintainer="${ATTIC_DEB_MAINTAINER:-}"
+if [ -z "$maintainer" ]; then
+  git_name=$(git config user.name 2>/dev/null || true)
+  git_email=$(git config user.email 2>/dev/null || true)
+  if [ -n "$git_name" ] && [ -n "$git_email" ]; then
+    maintainer="$git_name <$git_email>"
+  fi
+fi
+if [ -z "$maintainer" ]; then
+  echo "no Debian maintainer: set ATTIC_DEB_MAINTAINER or git user.name and git user.email" >&2
+  exit 1
+fi
+control=$(<packaging/linux/debian-control)
+mkdir -p dist/debian
+printf '%s\n' "${control//@MAINTAINER@/$maintainer}" > dist/debian/control
+
 echo "+ cargo build -p attic-app ${profile_flag[*]}"
 cargo build -p attic-app "${profile_flag[@]}"
 

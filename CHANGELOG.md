@@ -138,6 +138,7 @@ The first public release.
 - Back up favourites, playlists, listening history, saved lyrics and settings to a file, and restore it on any phone; a restore adds to what is there and deletes nothing
 - Android's own backup keeps the same data, encrypted end to end, and a new phone picks it up on first launch
 
+[1.3.0]: https://github.com/srivathsanvenkateswaran/attic/releases/tag/v1.3.0
 [1.2.0]: https://github.com/srivathsanvenkateswaran/attic/releases/tag/v1.2.0
 [1.1.0]: https://github.com/srivathsanvenkateswaran/attic/releases/tag/v1.1.0
 [1.0.0]: https://github.com/srivathsanvenkateswaran/attic/releases/tag/v1.0.0
