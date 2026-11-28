@@ -139,7 +139,7 @@ fn apply_library(app: &mut AtticApp, library: &Library) {
         && let Some(count) = app.debug.seed_listens
     {
         app.seeded_listens = true;
-        super::debug_launch::seed_listens(&app.services.store, &library, count);
+        super::debug_launch::seed_listens(&app.services.store, library, count);
         app.services.recap.refresh();
     }
 
