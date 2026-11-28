@@ -1,0 +1,83 @@
+//! Files handed to Attic before or while the app runs.
+//!
+//! [`start`] runs in `main`, before eframe, so a second launch forwards its files instead of
+//! opening another window. The primary instance keeps the receiver here; [`pump`] drains it each
+//! frame and wakes egui from the socket thread.
+
+use std::path::Path;
+use std::sync::Once;
+
+use attic_core::strings;
+use attic_platform::open_files::{OpenFiles, StartOutcome};
+use parking_lot::Mutex;
+
+use super::AtticApp;
+use super::actions::AppAction;
+
+static INSTANCE: Mutex<Option<OpenFiles>> = Mutex::new(None);
+static WAKER: Once = Once::new();
+
+/// Starts the single-instance listener. Returns false when the files were forwarded to a running
+/// instance and this process should exit without opening a window.
+pub fn start(app_id: &str) -> bool {
+    match OpenFiles::start(app_id) {
+        Ok(StartOutcome::Primary(files)) => {
+            *INSTANCE.lock() = Some(files);
+            true
+        }
+        Ok(StartOutcome::Forwarded) => false,
+        Err(error) => {
+            log::warn!("cannot listen for files opened from other apps: {error}");
+            true
+        }
+    }
+}
+
+/// Wakes egui once the context exists and turns each request into actions.
+pub fn pump(app: &mut AtticApp) {
+    let mut guard = INSTANCE.lock();
+    let Some(files) = guard.as_mut() else {
+        return;
+    };
+    let ctx = app.ctx.clone();
+    WAKER.call_once(|| {
+        files.set_waker(Box::new(move || ctx.request_repaint()));
+        // AppKit can replace the Apple Event handler while the window finishes launching.
+        // Registering again on the first frame keeps the file open path working.
+        files.install_macos_handler();
+    });
+
+    while let Some(request) = files.try_recv() {
+        log::info!("received {} opened path(s)", request.paths.len());
+        for path in request.paths {
+            log::info!("opened path: {}", path.display());
+            if path.is_dir() {
+                if let Err(error) = app.services.library.add_folder(&path) {
+                    log::warn!("cannot add the opened folder {}: {error}", path.display());
+                } else {
+                    let name = path.file_name().map_or_else(
+                        || path.to_string_lossy().into_owned(),
+                        |name| name.to_string_lossy().into_owned(),
+                    );
+                    app.router
+                        .snackbar(strings::DESKTOP_FOLDER_ADDED.replace("%1$s", &name));
+                }
+                app.ctx.request_repaint();
+            } else if is_audio(&path) {
+                app.actions.push(AppAction::PlayExternal {
+                    paths: vec![path],
+                });
+            }
+        }
+    }
+}
+
+fn is_audio(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("mp3" | "m4a" | "alac" | "aac" | "flac" | "ogg" | "opus" | "wav" | "aiff" | "aif")
+    )
+}

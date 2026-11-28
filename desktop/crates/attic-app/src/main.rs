@@ -18,6 +18,10 @@ use attic_store::settings::WindowSize;
 fn main() -> eframe::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
+    if !app::open_files::start("app.attic.desktop") {
+        return Ok(());
+    }
+
     let args: Vec<String> = std::env::args().skip(1).collect();
     let debug = DebugLaunch::parse(&args);
 

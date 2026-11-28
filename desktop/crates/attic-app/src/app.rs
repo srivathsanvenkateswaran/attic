@@ -6,6 +6,7 @@
 mod actions;
 mod debug_launch;
 mod keys;
+pub mod open_files;
 mod platform;
 mod repaint;
 mod screenshot;
@@ -266,6 +267,7 @@ impl eframe::App for AtticApp {
             self.services.player.pump_media_controls(media);
         }
         wiring::pump(self);
+        open_files::pump(self);
         platform::pump_events(self);
         screenshot::collect(self, ctx);
         repaint::tick(self, ctx);
