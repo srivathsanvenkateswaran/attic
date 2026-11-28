@@ -58,7 +58,7 @@ tempfile = "3"
 
 [profile.dev]
 debug = "line-tables-only"
-incremental = true
+incremental = false
 
 # Decoding, DSP and the model are far too slow unoptimised; dependencies build optimised even in dev.
 [profile.dev.package."*"]
