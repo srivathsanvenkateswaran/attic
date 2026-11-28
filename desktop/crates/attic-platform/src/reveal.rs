@@ -109,7 +109,7 @@ fn windows_select(path: &Path) -> Result<(), RevealError> {
         .collect();
     // SAFETY: COM is initialised on this worker thread before any shell call, and released after.
     unsafe {
-        let initialized = CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED) >= 0;
+        let initialized = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) >= 0;
         let item = ILCreateFromPathW(wide.as_ptr());
         if item.is_null() {
             if initialized {
