@@ -333,7 +333,7 @@ fn filter(ui: &mut Ui, model: &HomeModel, intents: &mut Vec<Intent>) {
                 &labels,
                 selected,
                 SegOpts {
-                    max_width: Some(512.0),
+                    max_width: Some(480.0),
                     ..SegOpts::default()
                 },
             ) && let Some(next) = order.get(index)
@@ -502,7 +502,8 @@ fn carousel_slot(
     large: f32,
 ) {
     let scheme = attic_kit::scheme(ui);
-    let radius = 28.0f32.min(rect.width() * 0.5);
+    let radius =
+        attic_kit::shapes::cover_radius(rect.width().min(rect.height())).min(rect.width() * 0.5);
     let radii = attic_kit::CornerRadii::same(radius);
     let outline = attic_kit::shapes::rounded_rect_outline(rect, radii);
     attic_kit::shapes::paint_filled(ui.painter(), &outline, scheme.surface_container_highest);
@@ -1087,104 +1088,118 @@ fn mosaic(ui: &mut Ui, keys: &[CoverKey], side: f32, covers: &dyn Covers) {
 /// The missing-folder card above the carousel. The kit has no card for this.
 fn folder_problem_card(ui: &mut Ui, problem: &FolderProblem, intents: &mut Vec<Intent>) {
     let width = attic_kit::space::READABLE.min(ui.available_width() - 48.0);
-    inset(ui, 8.0, 8.0, |ui| {
-        let title_w = (width - 40.0 - 48.0).max(1.0);
-        let title_h =
-            attic_kit::measure_text(ui, TextStyle::TitleLarge, &problem.title, title_w, 2).y;
-        let body_h =
-            attic_kit::measure_text(ui, TextStyle::BodyLarge, &problem.body, title_w, usize::MAX).y;
-        let height = 20.0 + title_h + 4.0 + body_h + 16.0 + 40.0 + 16.0;
-        let response = ui.allocate_response(vec2(width, height), Sense::hover());
-        let rect = response.rect;
-        let scheme = attic_kit::scheme(ui);
-        attic_kit::shapes::paint_filled(
-            ui.painter(),
-            &attic_kit::shapes::rounded_rect_outline(rect, attic_kit::CornerRadii::same(28.0)),
-            scheme.surface_container_high,
-        );
-        place_widget(
-            ui,
-            Rect::from_min_size(
-                pos2(rect.min.x + 20.0, rect.min.y + 20.0),
-                vec2(title_w, title_h),
-            ),
-            |ui| {
-                attic_kit::text_colored(
-                    ui,
-                    TextStyle::TitleLarge,
-                    problem.title.clone(),
-                    scheme.on_surface,
-                );
-            },
-        );
-        place_widget(
-            ui,
-            Rect::from_min_size(
-                pos2(rect.min.x + 20.0, rect.min.y + 20.0 + title_h + 4.0),
-                vec2(title_w, body_h),
-            ),
-            |ui| {
-                attic_kit::text_colored(
-                    ui,
-                    TextStyle::BodyLarge,
-                    problem.body.clone(),
-                    scheme.on_surface_variant,
-                );
-            },
-        );
-        place_widget(
-            ui,
-            Rect::from_min_size(
-                pos2(rect.min.x + 20.0, rect.max.y - 16.0 - 40.0),
-                vec2(title_w, 40.0),
-            ),
-            |ui| {
-                ui.horizontal(|ui| {
-                    for (index, action) in problem.actions.iter().enumerate() {
-                        if index > 0 {
-                            ui.add_space(attic_kit::space::CHIP_GAP);
-                        }
-                        let opts = if index == 0 {
-                            ButtonOpts::default()
-                        } else {
-                            ButtonOpts {
-                                variant: ButtonVariant::Text,
-                                ..ButtonOpts::default()
+    inset(
+        ui,
+        attic_kit::space::PAGE_MARGIN,
+        attic_kit::space::PAGE_MARGIN,
+        |ui| {
+            let title_w = (width - 40.0 - 48.0).max(1.0);
+            let title_h =
+                attic_kit::measure_text(ui, TextStyle::TitleLarge, &problem.title, title_w, 2).y;
+            let body_h = attic_kit::measure_text(
+                ui,
+                TextStyle::BodyLarge,
+                &problem.body,
+                title_w,
+                usize::MAX,
+            )
+            .y;
+            let height = 20.0 + title_h + 4.0 + body_h + 16.0 + 40.0 + 16.0;
+            let response = ui.allocate_response(vec2(width, height), Sense::hover());
+            let rect = response.rect;
+            let scheme = attic_kit::scheme(ui);
+            attic_kit::shapes::paint_filled(
+                ui.painter(),
+                &attic_kit::shapes::rounded_rect_outline(
+                    rect,
+                    attic_kit::CornerRadii::same(attic_kit::shapes::EXTRA_LARGE),
+                ),
+                scheme.surface_container_high,
+            );
+            place_widget(
+                ui,
+                Rect::from_min_size(
+                    pos2(rect.min.x + 20.0, rect.min.y + 20.0),
+                    vec2(title_w, title_h),
+                ),
+                |ui| {
+                    attic_kit::text_colored(
+                        ui,
+                        TextStyle::TitleLarge,
+                        problem.title.clone(),
+                        scheme.on_surface,
+                    );
+                },
+            );
+            place_widget(
+                ui,
+                Rect::from_min_size(
+                    pos2(rect.min.x + 20.0, rect.min.y + 20.0 + title_h + 4.0),
+                    vec2(title_w, body_h),
+                ),
+                |ui| {
+                    attic_kit::text_colored(
+                        ui,
+                        TextStyle::BodyLarge,
+                        problem.body.clone(),
+                        scheme.on_surface_variant,
+                    );
+                },
+            );
+            place_widget(
+                ui,
+                Rect::from_min_size(
+                    pos2(rect.min.x + 20.0, rect.max.y - 16.0 - 40.0),
+                    vec2(title_w, 40.0),
+                ),
+                |ui| {
+                    ui.horizontal(|ui| {
+                        for (index, action) in problem.actions.iter().enumerate() {
+                            if index > 0 {
+                                ui.add_space(attic_kit::space::CHIP_GAP);
                             }
-                        };
-                        if attic_kit::button(ui, action.label, opts).clicked() {
-                            intents.push(action_intent(action));
+                            let opts = if index == 0 {
+                                ButtonOpts::default()
+                            } else {
+                                ButtonOpts {
+                                    variant: ButtonVariant::Text,
+                                    ..ButtonOpts::default()
+                                }
+                            };
+                            if attic_kit::button(ui, action.label, opts).clicked() {
+                                intents.push(action_intent(action));
+                            }
                         }
+                    });
+                },
+            );
+            place_widget(
+                ui,
+                Rect::from_min_size(
+                    pos2(rect.max.x - 8.0 - 48.0, rect.min.y + 8.0),
+                    vec2(48.0, 48.0),
+                ),
+                |ui| {
+                    if attic_kit::icon_button(
+                        ui,
+                        Symbol::Close,
+                        strings::CLOSE,
+                        IconButtonOpts::default(),
+                    )
+                    .clicked()
+                    {
+                        let id = Id::NULL.with("home/dismissed_folder_problem");
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(id, problem.key.clone());
+                        });
+                        intents.push(Intent::DismissFolderProblem {
+                            key: problem.key.clone(),
+                        });
                     }
-                });
-            },
-        );
-        place_widget(
-            ui,
-            Rect::from_min_size(
-                pos2(rect.max.x - 8.0 - 48.0, rect.min.y + 8.0),
-                vec2(48.0, 48.0),
-            ),
-            |ui| {
-                if attic_kit::icon_button(
-                    ui,
-                    Symbol::Close,
-                    strings::CLOSE,
-                    IconButtonOpts::default(),
-                )
-                .clicked()
-                {
-                    let id = Id::NULL.with("home/dismissed_folder_problem");
-                    ui.ctx().data_mut(|data| {
-                        data.insert_temp(id, problem.key.clone());
-                    });
-                    intents.push(Intent::DismissFolderProblem {
-                        key: problem.key.clone(),
-                    });
-                }
-            },
-        );
-    });
+                },
+            );
+        },
+    );
 }
 
 fn folder_problem_visible(ctx: &egui::Context, problem: &FolderProblem) -> bool {
@@ -1934,7 +1949,7 @@ mod tests {
         let primary = egui::PointerButton::Primary;
         let problem = problem_model();
         assert!(
-            click_at(&context(), &problem, size, pos2(130.0, 270.0), primary)
+            click_at(&context(), &problem, size, pos2(160.0, 270.0), primary)
                 .iter()
                 .any(|intent| matches!(
                     intent,
