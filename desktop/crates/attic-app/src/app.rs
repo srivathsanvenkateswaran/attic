@@ -5,8 +5,11 @@
 
 mod about_window;
 mod actions;
+#[cfg(not(target_os = "macos"))]
 mod app_menu;
 mod debug_launch;
+mod draw;
+mod intents;
 mod keys;
 mod mini_player_viewport;
 pub mod open_files;
@@ -14,11 +17,15 @@ mod platform;
 mod repaint;
 mod screenshot;
 pub mod share_image;
+mod state;
 mod wiring;
+
+#[cfg(test)]
+mod tests;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use attic_kit::color::Scheme;
 use attic_platform::media_controls::{MediaControls, window_hwnd};
@@ -44,13 +51,7 @@ use crate::services::library::LibraryEvent;
 use crate::services::lyrics::LyricsEvent;
 
 pub use actions::AppAction;
-/// Call from the rail's mark on Windows and Linux; see `app_menu::show_app_menu`.
-#[allow(unused_imports)]
-pub(crate) use app_menu::show_app_menu;
 pub use debug_launch::DebugLaunch;
-/// Called by the Recap story's intent mapping once it lands.
-#[allow(unused_imports)]
-pub use share_image::{ShareKind, share_recap_card};
 
 const WINDOW_POSITION_KEY: &str = "attic.window_position";
 const WINDOW_FULLSCREEN_KEY: &str = "attic.window_fullscreen";
@@ -111,6 +112,14 @@ pub struct AtticApp {
     pub lyrics_rx: Receiver<LyricsEvent>,
     pub user_rx: Receiver<()>,
     pub last_progress_repaint: Instant,
+    pub views: state::UiState,
+    /// The action attached to the snackbar's button, if it has one.
+    pub pending_snackbar_action: Option<AppAction>,
+    /// The mark's rect on Windows and Linux, opened on the next frame with the kit menu.
+    pub app_menu_rect: Option<egui::Rect>,
+    /// When the drop overlay goes away.
+    pub drop_until: Option<Instant>,
+    pub clock_started: Instant,
 }
 
 impl AtticApp {
@@ -236,6 +245,11 @@ impl AtticApp {
             screenshot: None,
             pending_drops: Arc::new(Mutex::new(Vec::new())),
             last_progress_repaint: Instant::now(),
+            views: state::UiState::default(),
+            pending_snackbar_action: None,
+            app_menu_rect: None,
+            drop_until: None,
+            clock_started: Instant::now(),
         }
     }
 
@@ -258,6 +272,14 @@ impl AtticApp {
             apply_scheme(&self.ctx, dark);
         }
         self.ctx.request_repaint();
+    }
+
+    /// Milliseconds since the app started, the clock the sleep timer counts against.
+    pub fn elapsed_ms(&self) -> i64 {
+        self.clock_started
+            .elapsed()
+            .as_millis()
+            .min(i64::MAX as u128) as i64
     }
 
     /// True for one frame after ⌘F, so the Search screen can focus its field.
@@ -292,33 +314,34 @@ impl eframe::App for AtticApp {
         wiring::pump(self);
         open_files::pump(self);
         share_image::pump(self);
+        if self.drop_until.is_some_and(|at| Instant::now() >= at) {
+            self.views.drop = None;
+            self.drop_until = None;
+        }
         platform::pump_events(self);
         screenshot::collect(self, ctx);
         repaint::tick(self, ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        let ctx = ui.ctx();
         platform::sync_state(self, self.recap_available);
         track_window(self, frame);
 
-        // A screen flags its own text fields; egui reports a focus id for buttons too.
-        let text_focus = self.text_field_focused;
-        let current_key = self.services.player.state().current_key;
-        let focus_index = self.router.focused_row;
-        keys::handle_input(
-            ctx,
-            &mut self.actions,
-            &self.menu_seen,
-            text_focus,
-            current_key.as_deref(),
-            focus_index,
-        );
-
-        let songs = self.services.library.library().tracks.len();
-        crate::shell::show(ui, &mut self.router, &mut self.actions, songs);
+        draw::ui(self, ui);
+        if let Some(rect) = self.app_menu_rect.take() {
+            #[cfg(not(target_os = "macos"))]
+            {
+                let ctx = ui.ctx().clone();
+                app_menu::open(&ctx, rect);
+                if let Some(action) = app_menu::show_app_menu(ui, rect, self) {
+                    self.actions.push(action);
+                }
+            }
+            #[cfg(target_os = "macos")]
+            let _ = rect;
+        }
         mini_player_viewport::show(self);
-        about_window::show(self);
+        about_window::show(self, ui);
         wiring::drain_actions(self);
         screenshot::tick(self);
     }
@@ -328,9 +351,36 @@ impl eframe::App for AtticApp {
             return;
         }
         let mut pending = self.pending_drops.lock();
+        let mut paths = Vec::new();
         for file in raw_input.dropped_files.drain(..) {
-            pending.push(file.path().to_path_buf());
+            let path = file.path().to_path_buf();
+            paths.push(path.clone());
+            pending.push(path);
         }
+        drop(pending);
+        use crate::screens::first_run::{DropKind, DropOverlay};
+        let folders = paths.iter().filter(|path| path.is_dir()).count();
+        let audio = paths.len() - folders;
+        let kind = match (folders > 0, audio > 0) {
+            (true, true) => DropKind::Mixed,
+            (true, false) => DropKind::Folders,
+            (false, true) => DropKind::Audio,
+            (false, false) => DropKind::Unsupported,
+        };
+        let name = if paths.len() == 1 {
+            paths[0]
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| paths[0].to_string_lossy().into_owned())
+        } else {
+            String::new()
+        };
+        self.views.drop = Some(DropOverlay {
+            kind,
+            name,
+            count: paths.len(),
+        });
+        self.drop_until = Some(Instant::now() + Duration::from_secs(2));
         self.ctx.request_repaint();
     }
 
@@ -400,7 +450,7 @@ fn track_window(app: &mut AtticApp, frame: &mut eframe::Frame) {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

@@ -141,6 +141,17 @@ pub fn save_image(
     spawn_dialog(apply_filters(dialog, &[filter]).save_file(), path_of)
 }
 
+/// Save a copy of a file, with the original name as the suggestion.
+pub fn save_file_copy(
+    suggested_name: impl Into<String>,
+    title: impl Into<String>,
+) -> PendingDialog<PathBuf> {
+    let dialog = AsyncFileDialog::new()
+        .set_title(title)
+        .set_file_name(suggested_name.into());
+    spawn_dialog(dialog.save_file(), path_of)
+}
+
 /// Save a backup, with Android's file name as the suggestion.
 pub fn save_backup(suggested_name: impl Into<String>) -> PendingDialog<PathBuf> {
     let mut dialog = AsyncFileDialog::new()

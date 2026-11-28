@@ -355,6 +355,11 @@ impl Equaliser {
         }
     }
 
+    /// The cached settings as one immutable value, for the editor's models.
+    pub fn state(&self) -> EqualiserState {
+        self.cache.lock().eq.clone()
+    }
+
     /// A channel of curve and gain changes for the player to apply mid-song.
     pub fn subscribe_updates(&self) -> Receiver<PlaybackUpdate> {
         self.bus.subscribe()

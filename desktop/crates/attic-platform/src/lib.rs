@@ -3,6 +3,7 @@
 //! background-thread priority. macOS first; Windows and Linux through the same crates (souvlaki
 //! uses SMTC and MPRIS there).
 
+pub mod clipboard;
 pub mod dialogs;
 #[cfg(target_os = "linux")]
 pub mod linux_tray;
