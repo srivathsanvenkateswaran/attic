@@ -40,7 +40,9 @@ The models sit in `assets` beside the executable; `ATTIC_ASSETS` can point somew
 `packaging\windows\Attic.iss` is the Inno Setup 6 installer script. After bundling, run
 `ISCC desktop\packaging\windows\Attic.iss`. It installs under `%LOCALAPPDATA%\Programs\Attic`, adds
 a Start menu entry, and registers the audio types in `OpenWithProgids`, so Attic appears in "Open
-with" without becoming the default player.
+with" without becoming the default player. The installer needs Windows 10 version 2004 (19041) or
+later: the Windows ONNX Runtime build links DXCORE. `desktop/docs/PLATFORM-REVIEW.md` records what
+still has to be checked on a Windows machine.
 
 The tray popover opens above the tray, and the app menu opens from the mark at the top of the rail;
 Windows has no native menu bar. `packaging\windows\make_icon.py` rebuilds the executable icon and

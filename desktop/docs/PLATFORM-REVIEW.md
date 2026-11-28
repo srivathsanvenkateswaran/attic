@@ -42,6 +42,29 @@ Windows and Linux round, which starts when macOS is done.
 - The CI workflow `.github/workflows/desktop.yml` against `desktop/docs/LINUX.md` and the Windows bundle script.
 - The licence bundle on each system.
 
+## DirectML and the Windows ONNX Runtime
+
+`ort` 2.0.0-rc.15 has `download-binaries` on in `desktop/Cargo.toml`. In
+`ort-sys/build/download/dist.tsv`, the only x86_64 Windows artifact with no GPU toolkit is
+`x86_64-pc-windows-msvc+directml.tar.lzma2`; there is no plain CPU artifact for that target.
+`ort-sys/build/static_link/mod.rs` links `dxguid`, `DXCORE`, `DXGI`, `D3D12` and `DirectML` for every
+pyke Windows build. `DXCORE` is present from Windows 10 version 2004, so `Attic.iss` sets
+`MinVersion=10.0.19041`.
+
+Decision to confirm on a Windows machine: keep the pyke DirectML build and ship `DirectML.dll` with
+its licence when `dumpbin /dependents` lists it. The Windows CI job now prints the import list from
+the built executable. Check it on a real machine and copy the DLL from the downloaded ORT archive
+beside `attic.exe`, in both the zip and the installer, with the licence note from that archive. If
+the import is absent, ship nothing extra. Switching to a CPU-only build is the alternative, but it
+needs an ORT source that this workspace does not download, and there is no Windows machine here to
+verify a locally built library.
+
+## Before release
+
+- Remove `desktop/.cargo/config.toml`. It pins a target folder on the build Mac so parallel agents
+  share one directory; it holds a machine path and must not ship in a release. Set `ATTIC_TARGET`
+  on that machine if a different folder is still needed.
+
 ## Needs a real machine
 
 Listening tests (gapless joins, crossfades, the equaliser), media keys and the system media panel,

@@ -165,6 +165,115 @@ jobs:
         shell: pwsh
         run: pwsh scripts/bundle-windows.ps1
 
+      # The Windows ORT build links DirectML and DXCORE. This lists what the exe actually imports
+      # so the owner can decide whether DirectML.dll has to ship alongside it.
+      - name: Print Windows DLL imports
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:ATTIC_TARGET 'release\attic.exe'
+          $dumpbin = Get-ChildItem -Path "${env:ProgramFiles}\Microsoft Visual Studio\2022" -Filter dumpbin.exe -Recurse -ErrorAction SilentlyContinue |
+            Where-Object FullName -match 'Hostx64\\x64' |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $dumpbin) { throw "dumpbin.exe not found under ${env:ProgramFiles}\Microsoft Visual Studio\2022" }
+          Write-Host "Imports of $exe"
+          & $dumpbin /dependents $exe
+
+      - name: Keep the bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: desktop/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  linux-tests:
+    name: ubuntu-24.04 tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      ATTIC_TARGET: ${{ github.workspace }}/desktop/target
+      CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/target
+      CACHE_KEY: linux-24
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: ${{ env.CACHE_KEY }}
+
+      # The list comes from desktop/docs/LINUX.md. souvlaki uses zbus, so no libdbus headers; muda
+      # and tray-icon still need GTK and appindicator (the ksni switch has not landed). winit uses
+      # wayland-sys, which needs the Wayland headers at build time.
+      - name: Install Linux build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            libwayland-dev \
+            pkg-config \
+            cmake
+
+      - name: Cache ONNX Runtime binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ort.pyke.io
+          key: ort-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
+
+      - name: Format, Clippy and tests
+        run: bash scripts/build.sh test
+
+  linux-appimage:
+    name: ubuntu-22.04 AppImage
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      ATTIC_TARGET: ${{ github.workspace }}/desktop/target
+      CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/target
+      CACHE_KEY: linux-22
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: ${{ env.CACHE_KEY }}
+
+      - name: Install Linux build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            libwayland-dev \
+            pkg-config \
+            cmake
+
+      - name: Cache ONNX Runtime binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ort.pyke.io
+          key: ort-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
+
+      # Release only: the bundled exe must link against glibc 2.35, not the 24.04 runner's newer one.
       - name: Bundle Linux app
         if: runner.os == 'Linux'
         run: bash scripts/bundle-linux.sh

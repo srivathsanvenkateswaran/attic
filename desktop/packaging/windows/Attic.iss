@@ -20,7 +20,8 @@ DefaultDirName={userpf}\{#AppName}
 DefaultGroupName={#AppName}
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
-MinVersion=10.0
+; DXCORE, which the Windows ONNX Runtime build links, ships with Windows 10 version 2004.
+MinVersion=10.0.19041
 ArchitecturesAllowed=x64compatible
 OutputDir=..\..\dist
 OutputBaseFilename=Attic-{#AppVersion}-setup
