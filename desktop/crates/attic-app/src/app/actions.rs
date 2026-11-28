@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 use attic_audio::eq::{EqCurve, EqTarget};
+use attic_core::backup::Interests;
 use attic_core::open_with::ExternalTrack;
 use attic_core::sleep_timer::SleepChoice;
 use attic_platform::dialogs::PendingDialog;
@@ -103,6 +104,13 @@ pub enum AppAction {
     ReorderPlaylist {
         id: i64,
         keys: Vec<String>,
+    },
+    /// The mood, genre and language picks from the interests screen.
+    SaveInterests(Interests),
+    /// A song's language corrected in the language picker.
+    SetTrackLanguage {
+        key: String,
+        language: String,
     },
 
     // Radio and mixes.
@@ -345,6 +353,19 @@ impl AtticApp {
             AppAction::ReorderPlaylist { id, keys } => {
                 if let Err(error) = self.services.user_data.reorder_playlist(id, &keys) {
                     log::warn!("cannot reorder a playlist: {error}");
+                }
+            }
+            AppAction::SaveInterests(mut interests) => {
+                if interests.updated_at == 0 {
+                    interests.updated_at = jiff::Timestamp::now().as_millisecond();
+                }
+                if let Err(error) = self.services.store.set_interests(&interests) {
+                    log::warn!("cannot save the interests: {error}");
+                }
+            }
+            AppAction::SetTrackLanguage { key, language } => {
+                if let Err(error) = self.services.user_data.set_language(&key, &language) {
+                    log::warn!("cannot save a song's language: {error}");
                 }
             }
 
@@ -736,5 +757,29 @@ mod tests {
         assert!(!app.dark);
         app.dispatch(AppAction::Snackbar("Saved".into()));
         assert_eq!(app.router.snackbars[0].message, "Saved");
+    }
+
+    #[test]
+    fn interests_and_language_actions_reach_the_store() {
+        let (mut app, _root) = test_app();
+        app.dispatch(AppAction::SaveInterests(Interests {
+            moods: vec!["Calm".into()],
+            genres: vec!["Jazz".into()],
+            languages: vec!["en".into()],
+            updated_at: 0,
+        }));
+        let saved = app.services.store.interests().expect("saved interests");
+        assert_eq!(saved.moods, vec!["Calm"]);
+        assert!(saved.updated_at > 0);
+
+        app.dispatch(AppAction::SetTrackLanguage {
+            key: "Music/One.mp3".into(),
+            language: "fr".into(),
+        });
+        app.services.user_data.refresh().expect("a refresh");
+        assert_eq!(
+            app.services.user_data.snapshot().language("Music/One.mp3"),
+            Some("fr")
+        );
     }
 }
