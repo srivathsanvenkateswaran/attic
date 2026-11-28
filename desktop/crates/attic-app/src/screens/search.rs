@@ -15,14 +15,17 @@ use crate::services::library::CoverKey;
 const FIELD_HEIGHT: f32 = 56.0;
 /// The album shelf's tile width, from the Search frame in DESIGN.md.
 const ALBUM_TILE_WIDTH: f32 = 120.0;
+/// A collection row's lead slot, which the kit sizes but does not export.
+const COLLECTION_LEAD: f32 = 56.0;
+/// A song row's cover.
+const ROW_COVER: f32 = 48.0;
 
 /// Visual state the shell owns: the text being typed and the page's scroll offset.
 #[derive(Clone, Debug, Default)]
 pub struct SearchViewState {
     pub query: String,
     pub scroll: f32,
-    /// Focus last frame, used to catch Enter: egui's text field gives focus up on Enter before
-    /// the kit's field reads it.
+    /// Focus last frame: egui drops the field's focus on the Enter frame, before the kit reads it.
     pub field_focused: bool,
 }
 
@@ -104,9 +107,16 @@ pub fn show(
             intents.push(SearchIntent::OpenSettings);
         }
 
-        let field_width = ui.available_width().min(attic_kit::space::READABLE);
-        let (field_rect, _) =
-            ui.allocate_exact_size(egui::vec2(field_width, FIELD_HEIGHT), egui::Sense::hover());
+        let field_width =
+            (ui.available_width() - attic_kit::space::PAGE_MARGIN).min(attic_kit::space::READABLE);
+        let (slot, _) = ui.allocate_exact_size(
+            egui::vec2(field_width + attic_kit::space::PAGE_MARGIN, FIELD_HEIGHT),
+            egui::Sense::hover(),
+        );
+        let field_rect = egui::Rect::from_min_size(
+            slot.min + egui::vec2(attic_kit::space::PAGE_MARGIN, 0.0),
+            egui::vec2(field_width, FIELD_HEIGHT),
+        );
         let field_was_focused = state.field_focused;
         let mut field_ui = ui.new_child(egui::UiBuilder::new().max_rect(field_rect));
         let search = attic_kit::search_field(
@@ -130,7 +140,7 @@ pub fn show(
             .clone()
             .accessible_name(strings::SEARCH_PLACEHOLDER);
 
-        let browsing = state.query.trim().is_empty() || model.results.is_none();
+        let browsing = state.query.trim().is_empty();
         if !browsing {
             ui.add_space(attic_kit::space::GROUP_SPACING);
         }
@@ -344,7 +354,7 @@ fn draw_results(
         attic_kit::SONG_ROW_HEIGHT,
         |ui, index, track| {
             let key = &track.key;
-            let cover = covers.texture(&CoverKey::Track(key.clone()), attic_kit::space::ROW_MIN);
+            let cover = covers.texture(&CoverKey::Track(key.clone()), ROW_COVER);
             let current = model.current_key.as_deref() == Some(key.as_str());
             let response = attic_kit::song_row(
                 ui,
@@ -358,10 +368,6 @@ fn draw_results(
                     ..SongRowOpts::default()
                 },
                 |ui| {
-                    // The kit puts the trailing control just after the text; keep it at the row's end.
-                    let spare =
-                        (ui.available_width() - attic_kit::foundation::state::LAYOUT_BOX).max(0.0);
-                    ui.add_space(spare);
                     if attic_kit::row_more_button(ui, &track.title).clicked() {
                         intents.push(SearchIntent::SongMenu {
                             key: key.clone(),
@@ -404,7 +410,7 @@ fn collection_row(
         &row.subtitle,
         CollectionRowOpts::default(),
         |ui| {
-            let size = attic_kit::space::ROW_MIN / 8.0 + 8.0;
+            let size = COLLECTION_LEAD;
             if row.cookie {
                 let art = row.cover.as_ref().and_then(|key| covers.texture(key, size));
                 attic_kit::artist_cover(ui, art, Some(size));
@@ -644,7 +650,7 @@ mod tests {
             vec![SearchIntent::OpenArtist("kavya".to_string())]
         );
 
-        let song = Pos2::new(209.0, 290.0);
+        let song = Pos2::new(60.0, 290.0);
         let key = model.results.as_ref().expect("results").tracks[0]
             .key
             .clone();
@@ -710,7 +716,7 @@ mod tests {
                 modifiers: Modifiers::NONE,
             }],
         );
-        assert!(enter.contains(&SearchIntent::Submitted), "{enter:?}");
+        assert_eq!(enter, vec![SearchIntent::Submitted]);
 
         frame(
             &ctx,
@@ -739,7 +745,7 @@ mod tests {
                 modifiers: Modifiers::NONE,
             }],
         );
-        assert!(escape.contains(&SearchIntent::Cleared), "{escape:?}");
+        assert_eq!(escape, vec![SearchIntent::Cleared]);
         assert!(state.query.is_empty());
     }
 
