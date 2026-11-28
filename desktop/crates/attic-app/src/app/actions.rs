@@ -622,7 +622,11 @@ impl AtticApp {
                 self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             AppAction::Quit => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            AppAction::OpenUrl(url) => open_url(&url),
+            AppAction::OpenUrl(url) => {
+                if let Err(error) = attic_platform::open_url::open(&url) {
+                    log::warn!("cannot open {url}: {error}");
+                }
+            }
             AppAction::RevealInFolder(path) => {
                 if let Err(error) = attic_platform::reveal::reveal(&path) {
                     log::warn!(
@@ -722,17 +726,6 @@ fn follow_overlay_panel(app: &mut AtticApp, overlay: Overlay) {
         Overlay::Lyrics => NowPlayingPanel::Lyrics,
         Overlay::NowPlaying | Overlay::Recap => return,
     };
-}
-
-fn open_url(url: &str) {
-    let program = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    if let Err(error) = std::process::Command::new(program).arg(url).spawn() {
-        log::warn!("cannot open {url}: {error}");
-    }
 }
 
 /// Helper for the stateful dialogs opened from the native file pickers.
