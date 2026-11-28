@@ -2,6 +2,8 @@
 //! `Surfaces.kt` (`SettingsSection`, `SetRow`, `SetNote`, `ExpressiveSwitch`, `ExpressiveRadio`),
 //! `ExpressiveSettings.kt` (`SetIconRow`) and `ExpressiveLicences.kt` (`LargeTitlePage`, `LargeTitle`).
 
+use std::sync::Arc;
+
 use egui::{
     Align, Color32, Context, Direction, Id, Layout, Pos2, Rect, Response, Sense, Ui, UiBuilder,
     Vec2, pos2, vec2,
@@ -432,10 +434,17 @@ pub fn set_icon_row(
     };
     let end_slot = trailing_rect(content_rect, trailing_w);
     let text_width = (end_slot.min.x - content_rect.min.x - 40.0 - 2.0 * 16.0).max(0.0);
+    // The content column owns its line spacing. Nested layouts inherit this style, so a title
+    // wrapped in a horizontal row cannot reintroduce egui's 48 point interactive-box height and
+    // push the lines below it apart.
+    let mut lines = (**ui.style()).clone();
+    lines.spacing.item_spacing = Vec2::ZERO;
+    lines.spacing.interact_size.y = 0.0;
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(content_rect)
-            .layout(Layout::left_to_right(align)),
+            .layout(Layout::left_to_right(align))
+            .style(Arc::new(lines)),
         |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let circle_rect = ui.allocate_space(Vec2::splat(40.0)).1;
@@ -889,6 +898,36 @@ mod tests {
                 chevron.right(),
                 row.rect.right()
             );
+        })
+        .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn set_icon_row_keeps_line_spacing_with_a_nested_horizontal() {
+        let ctx = ctx();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(620.0);
+            let mut title = Rect::NOTHING;
+            let mut path = Rect::NOTHING;
+            set_icon_row(
+                ui,
+                SetIcon::Symbol(Symbol::Folder),
+                SetIconOpts::default(),
+                Some(|ui: &mut Ui| {
+                    ui.allocate_space(Vec2::splat(20.0));
+                }),
+                |ui| {
+                    ui.horizontal(|ui| {
+                        title = row_title(ui, "Music").rect;
+                    });
+                    path = supporting_text(ui, "~/Music").rect;
+                },
+            );
+            println!(
+                "title {title:?}, path {path:?}, gap {}",
+                path.min.y - title.max.y
+            );
+            assert!((path.min.y - title.max.y).abs() <= 1.0);
         })
         .drop_without_applying_deltas();
     }

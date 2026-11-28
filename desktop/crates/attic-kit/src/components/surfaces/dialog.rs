@@ -222,12 +222,49 @@ fn measures(ui: &Ui, opts: &DialogOpts<'_>, head: &DialogHead<'_>, width: f32) -
         .body
         .map(|body| measure_text(ui, TextStyle::BodyMedium, body, inner, usize::MAX).y)
         .unwrap_or(0.0);
-    let content_h = opts
-        .content_height
-        .unwrap_or(0.0)
-        .max(0.0)
-        .min((ui.ctx().viewport_rect().height() - MAX_CONTENT - 200.0).max(0.0));
-    (head_h, body_h, content_h)
+    let requested = opts.content_height.unwrap_or(0.0).max(0.0);
+    (head_h, body_h, requested)
+}
+
+/// Keep a dialog inside the window and give its content the height that is left.
+///
+/// The surface hugs its head, body, content request and buttons up to the window less 96. Past
+/// that the content region shrinks and scrolls; the head and buttons keep their heights.
+pub fn dialog_layout(ui: &Ui, opts: &DialogOpts<'_>, head: &DialogHead<'_>) -> (Rect, Rect) {
+    let window = ui.ctx().viewport_rect();
+    let width = dialog_width(opts.width, window.width());
+    let (head_h, body_h, requested) = measures(ui, opts, head, width);
+    let has_buttons = !opts.confirm.is_empty() || opts.dismiss.is_some();
+    let buttons_h = if has_buttons { BUTTON_HEIGHT } else { 0.0 };
+    let body_gap = if opts.body.is_some() && (requested > 0.0 || opts.content_height.is_some()) {
+        DIALOG_GAP
+    } else {
+        0.0
+    };
+    let fixed_h = DIALOG_SIDE_MARGIN
+        + head_h
+        + body_h
+        + body_gap
+        + if has_buttons {
+            DIALOG_GAP + buttons_h
+        } else {
+            0.0
+        }
+        + DIALOG_SIDE_MARGIN;
+    let height = (fixed_h + requested)
+        .min((window.height() - MAX_CONTENT).max(0.0))
+        .max(0.0);
+    let content_h = (height - fixed_h).max(0.0);
+    let size = Vec2::new(width, height);
+    let rect = Rect::from_min_size(dialog_position(size, window), size);
+    let content = Rect::from_min_size(
+        pos2(
+            rect.min.x,
+            rect.min.y + DIALOG_SIDE_MARGIN + head_h + body_h + body_gap,
+        ),
+        Vec2::new(width, content_h),
+    );
+    (rect, content)
 }
 
 fn text_button_width(ui: &Ui, label: &str) -> f32 {
@@ -273,27 +310,11 @@ pub fn dialog(
     let colors = scheme(ui);
     let window = ctx.viewport_rect();
     let width = dialog_width(opts.width, window.width());
-    let (head_h, body_h, content_h) = measures(ui, &opts, &head, width);
+    let (rect, content_area) = dialog_layout(ui, &opts, &head);
+    let size = rect.size();
+    let (head_h, body_h, _) = measures(ui, &opts, &head, width);
     let has_buttons = !opts.confirm.is_empty() || opts.dismiss.is_some();
-    let buttons_h = if has_buttons { BUTTON_HEIGHT } else { 0.0 };
-    let total_h = DIALOG_SIDE_MARGIN
-        + head_h
-        + body_h
-        + (if opts.body.is_some() && (content_h > 0.0 || opts.content_height.is_some()) {
-            DIALOG_GAP
-        } else {
-            0.0
-        })
-        + content_h
-        + (if has_buttons {
-            DIALOG_GAP + buttons_h + DIALOG_SIDE_MARGIN
-        } else {
-            DIALOG_SIDE_MARGIN
-        });
-    let height = total_h.min((window.height() - MAX_CONTENT).max(0.0));
-    let size = Vec2::new(width, height);
-    let pos = dialog_position(size, window);
-    let rect = Rect::from_min_size(pos, size);
+    let content_h = content_area.height();
     let area_layer = layer_id(id);
 
     let input = ui.input(|input| {
@@ -433,12 +454,8 @@ pub fn dialog(
                     }
                 }
                 if content_h > 0.0 {
-                    let content_rect = Rect::from_min_size(
-                        egui::pos2(surface.rect.min.x, y),
-                        Vec2::new(surface.rect.width(), content_h),
-                    );
                     let mut content_ui =
-                        ui.new_child(UiBuilder::new().max_rect(content_rect).sense(Sense::CLICK));
+                        ui.new_child(UiBuilder::new().max_rect(content_area).sense(Sense::CLICK));
                     let highest = Scheme {
                         surface_container: faded_colors.surface_container_highest,
                         ..faded_colors

@@ -20,7 +20,7 @@ pub use cards::{
 };
 pub use dialog::{
     DialogHead, DialogOpts, DialogResponse, FieldOpts, FieldResponse, confirm_dialog, dialog,
-    dialog_body, dialog_text_field,
+    dialog_body, dialog_layout, dialog_text_field,
 };
 pub use layout::{
     bleed, column_group_items, cover_slot, fade_edges, readable_padding, row_columns, tile_columns,
