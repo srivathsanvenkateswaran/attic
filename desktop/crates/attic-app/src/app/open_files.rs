@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Once;
 
 use attic_core::strings;
-use attic_platform::open_files::{OpenFiles, StartOutcome};
+use attic_platform::open_files::{OpenFiles, OpenRequest, StartOutcome};
 use parking_lot::Mutex;
 
 use super::AtticApp;
@@ -55,7 +55,7 @@ pub fn pump(app: &mut AtticApp) {
 
     while let Some(request) = files.try_recv() {
         log::info!("received {} opened path(s)", request.paths.len());
-        if request.show {
+        if should_show(&request) {
             app.ctx
                 .send_viewport_cmd(egui::ViewportCommand::Visible(true));
             app.ctx
@@ -84,6 +84,12 @@ pub fn pump(app: &mut AtticApp) {
     }
 }
 
+/// A file opened from another app brings the player forward, as Android's `OpenWith` does. Older
+/// peers may send paths without the `show` flag, so the paths alone are enough here.
+fn should_show(request: &OpenRequest) -> bool {
+    request.show || !request.paths.is_empty()
+}
+
 pub(super) fn is_audio(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
@@ -95,6 +101,25 @@ pub(super) fn is_audio(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opened_paths_and_show_requests_raise_the_window() {
+        let file = OpenRequest {
+            paths: vec![std::path::PathBuf::from("/tmp/song.mp3")],
+            show: false,
+        };
+        assert!(should_show(&file));
+        let show = OpenRequest {
+            paths: Vec::new(),
+            show: true,
+        };
+        assert!(should_show(&show));
+        let nothing = OpenRequest {
+            paths: Vec::new(),
+            show: false,
+        };
+        assert!(!should_show(&nothing));
+    }
 
     #[test]
     fn the_opened_file_filter_matches_the_scanners_formats() {

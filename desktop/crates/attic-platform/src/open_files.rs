@@ -48,7 +48,8 @@ use interprocess::os::windows::local_socket::NamedPipe;
 pub struct OpenRequest {
     /// Absolute paths to files or folders that exist at delivery time.
     pub paths: Vec<PathBuf>,
-    /// Set by a launch with no paths, so the running app brings its window forward.
+    /// Set when the running app should bring its window forward. Opening a file from another app
+    /// raises the player, as it does on Android.
     pub show: bool,
 }
 
@@ -163,8 +164,8 @@ where
     let name = socket_name(app_id)?;
     let request = OpenRequest {
         paths: own_paths.clone(),
-        // A launch with no paths still means "show the running app".
-        show: own_paths.is_empty(),
+        // A relaunch with no paths shows the app; a file opening raises the player too.
+        show: true,
     };
 
     match forward(&name, &request) {
@@ -199,7 +200,7 @@ where
     if !own_paths.is_empty() {
         let _ = sender.send(OpenRequest {
             paths: own_paths,
-            show: false,
+            show: true,
         });
     }
 
@@ -522,7 +523,7 @@ mod macos {
                     &ivars.waker,
                     OpenRequest {
                         paths,
-                        show: false,
+                        show: true,
                     },
                 );
             }
@@ -742,7 +743,7 @@ mod tests {
             request,
             OpenRequest {
                 paths: vec![fs::canonicalize(&file).unwrap()],
-                show: false,
+                show: true,
             }
         );
         for _ in 0..50 {
@@ -806,7 +807,7 @@ mod tests {
             request,
             OpenRequest {
                 paths: vec![fs::canonicalize(&file).unwrap()],
-                show: false,
+                show: true,
             }
         );
     }
