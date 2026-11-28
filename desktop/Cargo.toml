@@ -49,7 +49,7 @@ eframe = { version = "0.37", features = ["wgpu", "persistence"] }
 egui = "0.37"
 egui_kittest = { version = "0.37", features = ["wgpu", "snapshot"] }
 egui_extras = { version = "0.37", features = ["image"] }
-# Linux selects use_zbus in attic-platform's target-specific dependency so MPRIS needs no libdbus.
+# souvlaki is a macOS and Windows dependency only. Linux runs MPRIS on zbus directly.
 # The default use_dbus feature is off everywhere; souvlaki's macOS and Windows backends have no features.
 souvlaki = { version = "0.9", default-features = false }
 tray-icon = "0.27"
