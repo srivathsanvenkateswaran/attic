@@ -105,6 +105,14 @@ fn pump_until(app: &mut AtticApp, mut ready: impl FnMut(&AtticApp) -> bool) {
     panic!("the backup job did not finish in time");
 }
 
+fn wait_for_genres(app: &mut AtticApp) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < until && app.services.genres.genres().is_none() {
+        thread::sleep(Duration::from_millis(20));
+    }
+    super::wiring::pump(app);
+}
+
 fn harness(app: AtticApp) -> Harness<'static, AtticApp> {
     harness_sized(app, 1280.0, 800.0)
 }
@@ -413,6 +421,73 @@ fn debug_collection_screens_pick_the_first_items_after_the_scan() {
             "{name} page songs"
         );
     }
+}
+
+#[test]
+fn debug_genre_screen_lists_the_fixture_genre() {
+    use super::debug_launch::screen;
+
+    let mut app = assembled_app();
+    app.debug.screen = screen("genre");
+    super::wiring::apply_debug_launch(&mut app);
+    app.services
+        .library
+        .add_folder(&fixture_folder())
+        .expect("add the fixture folder");
+    wait_for_scan(&mut app);
+    wait_for_genres(&mut app);
+
+    let built = app.services.genres.genres().expect("the genre index");
+    let genre = built.first().expect("Fixture Genre").clone();
+    assert_eq!(genre.name, "Fixture Genre");
+    assert_eq!(app.router.current(), &Route::Genre(genre.key.clone()));
+    assert_eq!(
+        super::draw::test_page_song_count(&app),
+        Some(genre.tracks.len())
+    );
+}
+
+#[test]
+fn debug_mood_screen_stays_empty_without_a_fixture_mix() {
+    use super::debug_launch::screen;
+
+    let mut app = assembled_app();
+    app.debug.screen = screen("mood");
+    super::wiring::apply_debug_launch(&mut app);
+    app.services
+        .library
+        .add_folder(&fixture_folder())
+        .expect("add the fixture folder");
+    wait_for_scan(&mut app);
+    let until = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < until && !app.services.home.snapshot().moods_built {
+        thread::sleep(Duration::from_millis(20));
+    }
+    super::wiring::pump(&mut app);
+    assert!(app.services.home.snapshot().mood_mixes.is_empty());
+    assert_eq!(app.router.current(), &Route::Mood(String::new()));
+}
+
+#[test]
+fn clicking_a_browse_genre_tile_opens_the_fixture_songs() {
+    let mut app = test_app();
+    app.router.select_tab(Tab::Search);
+    let mut h = harness(app);
+    settle(&mut h);
+    let until = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < until && h.state().services.genres.genres().is_none() {
+        thread::sleep(Duration::from_millis(20));
+        settle(&mut h);
+    }
+    let genre = h.state().services.genres.genres().expect("the genre index")[0].clone();
+    // Search's Browse page puts folders first, then moods, then genres. The fixture has one
+    // folder and no mood mixes, so the genre tile is the first tile under "Genres".
+    click(&mut h, Pos2::new(200.0, 404.0));
+    assert_eq!(h.state().router.current(), &Route::Genre(genre.key.clone()));
+    assert_eq!(
+        super::draw::test_page_song_count(h.state()),
+        Some(genre.tracks.len())
+    );
 }
 
 #[test]

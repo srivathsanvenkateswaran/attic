@@ -1029,6 +1029,7 @@ pub(crate) fn test_page_song_count(app: &AtticApp) -> Option<usize> {
         Page::Album(model) => Some(model.songs.len()),
         Page::Artist(model) => Some(model.songs.len()),
         Page::Folder(model) => Some(model.songs.len()),
+        Page::Genre(model) => Some(model.songs.len()),
         _ => None,
     }
 }

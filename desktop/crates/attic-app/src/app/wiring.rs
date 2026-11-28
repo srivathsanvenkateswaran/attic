@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use url::Url;
 
@@ -134,6 +135,13 @@ pub fn pump(app: &mut AtticApp) {
         }
     }
 
+    // Genre and mood indexes arrive after the scan. A debug route with an empty key is filled as
+    // soon as the worker publishes, and the frame loop stays alive until then.
+    fill_empty_feed_routes(app);
+    if awaiting_debug_route(app) {
+        ctx.request_repaint_after(Duration::from_millis(50));
+    }
+
     poll_native_dialogs(app);
     handle_dropped_files(app);
 }
@@ -206,6 +214,44 @@ fn fill_key(key: &mut String, value: Option<&String>) {
     }
 }
 
+/// Genres and mood mixes are built on workers, after the library scan. Their debug keys cannot be
+/// filled from the library snapshot, so retry on each pump until the worker publishes. A fixture
+/// with no mix leaves Mood empty; the page then shows its usual empty state.
+fn fill_empty_feed_routes(app: &mut AtticApp) {
+    let route = match app.router.current() {
+        Route::Genre(key) if key.is_empty() => app
+            .services
+            .genres
+            .genres()
+            .and_then(|genres| genres.first().map(|genre| genre.key.clone()))
+            .map(Route::Genre),
+        Route::Mood(key) if key.is_empty() => {
+            let feed = app.services.home.snapshot();
+            if !feed.moods_built {
+                None
+            } else {
+                feed.mood_mixes
+                    .first()
+                    .map(|mix| Route::Mood(mix.mood.id().to_owned()))
+            }
+        }
+        _ => None,
+    };
+    if let Some(route) = route {
+        app.router.replace_current(route);
+        screenshot::note_change(app);
+        app.ctx.request_repaint();
+    }
+}
+
+fn awaiting_debug_route(app: &AtticApp) -> bool {
+    match app.router.current() {
+        Route::Genre(key) => key.is_empty() && app.services.genres.genres().is_none(),
+        Route::Mood(key) => key.is_empty() && !app.services.home.snapshot().moods_built,
+        _ => false,
+    }
+}
+
 /// A debug screen can be requested before the first scan has found anything. Fill its empty key
 /// from the scan result, so the route, menu and dialog all look up a real item.
 fn resolve_debug_targets(app: &mut AtticApp, library: &Library) {
@@ -232,6 +278,7 @@ fn resolve_debug_targets(app: &mut AtticApp, library: &Library) {
     if let Some(route) = route {
         app.router.replace_current(route);
     }
+    fill_empty_feed_routes(app);
     if let Some(PopupMenu::Track { key }) = &mut app.router.menu {
         fill_key(key, track);
     }

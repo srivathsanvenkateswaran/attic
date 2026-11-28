@@ -12,7 +12,7 @@ use attic_kit::{
     secondary_text, shapes, song_row, space, split_button, text_width, tile, tile_columns,
     tile_grid, tile_height, toggle_button,
 };
-use egui::{Align, Id, Layout, Pos2, Rect, Ui, UiBuilder, pos2, vec2};
+use egui::{Align, Id, Layout, Pos2, Rect, Role, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 
 use crate::{
     model::library::{LibraryArt, LibraryFilter, LibraryItem, LibraryKind, LibraryModel, SongSort},
@@ -78,7 +78,8 @@ pub struct LibraryViewState {
 // with a token use the token instead.
 /// The width reserved for the new-playlist button at a pane's end edge.
 const FAB_SLOT: f32 = 240.0;
-/// How much a shown new-playlist button adds under a list.
+/// How much a shown new-playlist button adds under a list: its 56 point height, the 12 point gap
+/// above the pane's edge, and four points so the last row clears it at full scroll.
 const FAB_CLEARANCE: f32 = 72.0;
 /// The fixed halves of the kit's split button; only its label is measured here.
 const SORT_SPLIT_FIXED: f32 = 16.0 + 20.0 + 8.0 + 12.0 + shapes::GROUP_GAP + 42.0;
@@ -447,6 +448,9 @@ fn draw_sections(
                                 |ui| draw_item_art(ui, item, covers, Some(56.0)),
                                 None::<fn(&mut Ui)>,
                             );
+                            row.widget_info(|| {
+                                WidgetInfo::labeled(Role::Button, true, item.title.clone())
+                            });
                             if row.clicked() {
                                 if with_detail {
                                     intents.push(LibraryIntent::Select(item.id.clone()));
@@ -556,14 +560,16 @@ fn draw_new_playlist_button(
             .max_rect(rect)
             .layout(Layout::right_to_left(Align::Max)),
     );
-    if extended_fab(
+    let fab = extended_fab(
         &mut fab_ui,
         model.new_playlist_title,
         Symbol::Add,
         view_state.scrolled < 0.5,
-    )
-    .clicked()
-    {
+    );
+    fab.widget_info(|| {
+        WidgetInfo::labeled(Role::Button, true, model.new_playlist_title.to_owned())
+    });
+    if fab.clicked() {
         intents.push(LibraryIntent::NewPlaylist);
     }
     ui.advance_cursor_after_rect(outer);
@@ -911,6 +917,67 @@ mod tests {
         lists.run_steps(2);
         click(&mut lists, pos2(360.0, 750.0), false);
         assert!(intents(&lists).contains(&LibraryIntent::NewPlaylist));
+    }
+
+    #[test]
+    fn the_new_playlist_button_never_covers_the_last_list_row() {
+        let lib = library(100);
+        let first = model(&lib, None, false).sections[0].items[0].id.clone();
+        for (width, height, pointer) in [
+            (960.0, 640.0, pos2(400.0, 400.0)),
+            (1280.0, 800.0, pos2(200.0, 400.0)),
+        ] {
+            let two_panes = width >= 1000.0;
+            let page = with_selection(&lib, None, &first);
+            let last = page
+                .sections
+                .last()
+                .expect("a last section")
+                .items
+                .last()
+                .expect("a last row")
+                .title
+                .clone();
+            let mut h = harness(page, width, height);
+            h.run_steps(3);
+            h.event(Event::PointerMoved(pointer));
+            h.step();
+            for _ in 0..40 {
+                h.event(Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -1000.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: Default::default(),
+                });
+                h.run_steps(3);
+            }
+            let row = h
+                .get_all_by_role_and_label(egui::Role::Button, &last)
+                .last()
+                .expect("the last row")
+                .rect();
+            let fab = h.get_by_label("New playlist").rect();
+            assert!(
+                h.state().view.scrolled > 0.9,
+                "{width}x{height}: not at the end"
+            );
+            assert!(
+                !row.intersects(fab),
+                "{width}x{height}: the last row {row:?} is under the button {fab:?}"
+            );
+            click(&mut h, row.center(), false);
+            let opened = intents(&h).iter().any(|intent| match intent {
+                LibraryIntent::Select(_) => two_panes,
+                LibraryIntent::Open(_) => !two_panes,
+                _ => false,
+            });
+            assert!(
+                opened,
+                "{width}x{height}: row {row:?}, button {fab:?}, intents {:?}",
+                intents(&h)
+            );
+        }
     }
 
     struct CountingCovers(Cell<usize>);
