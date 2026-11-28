@@ -48,7 +48,7 @@ fn control(control: Control) -> Option<GenreIntent> {
 pub fn genre(ui: &mut Ui, model: &GenreModel, covers: &dyn Covers, back: bool) -> Vec<GenreIntent> {
     let mut out = Vec::new();
     if let CollectionState::Gone(state) = &model.state {
-        return super::gone(ui, state, back)
+        return super::gone::gone_with(ui, state, back, attic_kit::Symbol::QueueMusic)
             .into_iter()
             .map(|_| GenreIntent::Back)
             .collect();

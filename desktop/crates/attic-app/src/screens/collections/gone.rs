@@ -23,6 +23,16 @@ fn symbol(kind: GoneKind) -> attic_kit::Symbol {
 
 /// Draw a missing album, artist, playlist or genre in place of the collection frame.
 pub fn gone(ui: &mut Ui, state: &GoneState, back: bool) -> Vec<GoneIntent> {
+    gone_with(ui, state, back, symbol(state.kind))
+}
+
+/// The same state with an explicit glyph: a genre's model has no [`GoneKind`] of its own.
+pub(crate) fn gone_with(
+    ui: &mut Ui,
+    state: &GoneState,
+    back: bool,
+    glyph: attic_kit::Symbol,
+) -> Vec<GoneIntent> {
     let colors = attic_kit::scheme(ui);
     let bar = attic_kit::detail_app_bar(ui, "", AppBarSurface::Plain, back, |_| {});
     let mut out = Vec::new();
@@ -40,7 +50,6 @@ pub fn gone(ui: &mut Ui, state: &GoneState, back: bool) -> Vec<GoneIntent> {
             egui::CornerRadius::same(16),
             colors.surface_container_highest,
         );
-        let glyph = symbol(state.kind);
         ui.put(
             egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(48.0)),
             egui::Label::new(attic_kit::symbol_job(

@@ -28,6 +28,7 @@ pub(crate) struct HeaderResponse {
 
 /// Where the card puts each of its parts. Kept as a plain struct so a frame test can click the same
 /// rectangle the frame drew.
+#[derive(Clone, Debug)]
 pub(crate) struct Geometry {
     pub card: Rect,
     pub cover: Rect,
@@ -42,11 +43,13 @@ pub(crate) struct Geometry {
     pub buttons_height: f32,
 }
 
-fn cover_side(pane_height: f32, inside: f32, rest: f32, two_panes: bool) -> f32 {
+fn cover_side(pane_height: f32, inside: f32, rest: f32, two_panes: bool, own_screen: bool) -> f32 {
     if !two_panes {
         return 200.0;
     }
-    let below = 88.0;
+    // The detail bar and the player bar occupy 88 below the title strip on an own screen; beside
+    // the Library's list there is neither, so only the card's clearance is reserved.
+    let below = if own_screen { 88.0 } else { 8.0 };
     (pane_height - 8.0 - below - 32.0 - rest).clamp(120.0, inside.max(120.0))
 }
 
@@ -85,7 +88,13 @@ pub(crate) fn geometry(
     let one_row = inside - extra >= play_min;
     let buttons_height = if one_row { 56.0 } else { 56.0 * 2.0 + 8.0 };
     let rest = 16.0 + texts + 16.0 + buttons_height;
-    let side = cover_side(ui.available_height(), inside, rest, frame.two_panes);
+    let side = cover_side(
+        ui.available_height(),
+        inside,
+        rest,
+        frame.two_panes,
+        frame.back,
+    );
     let card_x = ui.min_rect().left() + if frame.two_panes { frame.lead } else { 24.0 };
     let card_y = ui.min_rect().top() + 8.0;
     let card = Rect::from_min_size(
@@ -215,7 +224,17 @@ pub(crate) fn row_card(
         place(
             &mut child,
             Rect::from_min_size(Pos2::new(text_x, y), Vec2::new(text_w, title_h)),
-            |ui| attic_kit::text_max_lines(ui, title_style, &header.title, colors.on_surface, 2),
+            |ui| {
+                attic_kit::narrowing_text(
+                    ui,
+                    &header.title,
+                    title_style,
+                    colors.on_surface,
+                    text_w,
+                    2,
+                    &[],
+                )
+            },
         );
         y += title_h;
         if let Some(byline) = &header.byline {
@@ -329,28 +348,46 @@ pub(crate) fn row_card(
         },
     );
     let add_x = small_x + 56.0 + 8.0;
-    let add = place(
-        &mut child,
-        Rect::from_min_size(Pos2::new(add_x, buttons_y), Vec2::splat(56.0)),
-        |ui| {
-            attic_kit::icon_button(
-                ui,
-                if radio.is_some() {
-                    attic_kit::Symbol::Sensors
-                } else {
-                    attic_kit::Symbol::PlaylistAdd
-                },
-                radio.map_or(&controls.add_to_playlist_cd, |info| info.cd.as_str()),
-                IconButtonOpts {
-                    variant: IconButtonVariant::Tonal,
-                    medium: true,
-                    enabled: controls.enabled,
-                    ..IconButtonOpts::default()
-                },
-            )
-        },
-    );
-    let radio = radio.map(|_| add.clone());
+    let add = if radio.is_none() {
+        place(
+            &mut child,
+            Rect::from_min_size(Pos2::new(add_x, buttons_y), Vec2::splat(56.0)),
+            |ui| {
+                attic_kit::icon_button(
+                    ui,
+                    attic_kit::Symbol::PlaylistAdd,
+                    &controls.add_to_playlist_cd,
+                    IconButtonOpts {
+                        variant: IconButtonVariant::Tonal,
+                        medium: true,
+                        enabled: controls.enabled,
+                        ..IconButtonOpts::default()
+                    },
+                )
+            },
+        )
+    } else {
+        child.allocate_response(Vec2::ZERO, Sense::hover())
+    };
+    let radio = radio.map(|info| {
+        place(
+            &mut child,
+            Rect::from_min_size(Pos2::new(add_x, buttons_y), Vec2::splat(56.0)),
+            |ui| {
+                attic_kit::icon_button(
+                    ui,
+                    attic_kit::Symbol::Sensors,
+                    &info.cd,
+                    IconButtonOpts {
+                        variant: IconButtonVariant::Tonal,
+                        medium: true,
+                        enabled: controls.enabled,
+                        ..IconButtonOpts::default()
+                    },
+                )
+            },
+        )
+    });
     let menu = menu_label.map(|label| {
         place(
             &mut child,
@@ -449,7 +486,15 @@ fn draw_card(
         TextStyle::CollectionTitle
     };
     place(&mut card_ui, geo.title, |ui| {
-        attic_kit::text_max_lines(ui, title_style, &header.title, colors.on_surface, 3);
+        attic_kit::narrowing_text(
+            ui,
+            &header.title,
+            title_style,
+            colors.on_surface,
+            geo.title.width(),
+            3,
+            &[],
+        );
     });
 
     let byline = geo.byline.as_ref().map(|rect| {

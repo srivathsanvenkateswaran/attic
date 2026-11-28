@@ -120,6 +120,7 @@ pub(crate) fn row_opts(song: &CollectionSong) -> attic_kit::SongRowOpts {
     attic_kit::SongRowOpts {
         current: song.current,
         playing: song.playing,
+        has_menu: true,
         ..attic_kit::SongRowOpts::default()
     }
 }
