@@ -546,7 +546,7 @@ fn minutes(ui: &mut Ui, c: Canvas, s: &Scheme, data: &MinutesCardData, period: &
     let band = c.rect(0.0, 72.0, CARD_W, 112.0);
     let thumb = 348.0 * data.progress.clamp(0.0, 1.0);
     let mut painter = ui.painter().clone();
-    painter.set_clip_rect(band);
+    painter.set_clip_rect(band.intersect(ui.clip_rect()));
     wave(
         c,
         WaveSpec {
@@ -1711,9 +1711,10 @@ pub fn draw_card(
     corners: CornerRadii,
     minutes_figure: Option<&str>,
 ) {
-    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+    if ui.is_sizing_pass() || rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
     }
+    ui.set_clip_rect(ui.clip_rect().intersect(rect));
     let seed = card
         .cover
         .as_ref()

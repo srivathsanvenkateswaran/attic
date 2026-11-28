@@ -478,3 +478,234 @@ pub fn show_story(
 
     intents
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screens::NoCovers;
+    use crate::screens::recap::test_data;
+
+    fn ctx() -> egui::Context {
+        let context = egui::Context::default();
+        attic_kit::theme::install(&context);
+        context
+    }
+
+    fn key(key: Key, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    fn run(
+        context: &egui::Context,
+        model: &StoryModel,
+        state: &mut StoryViewState,
+        events: Vec<egui::Event>,
+        time: f64,
+        size: Vec2,
+    ) -> Vec<StoryIntent> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            events,
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut intents = Vec::new();
+        context
+            .run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    intents.extend(show_story(ui, model, &NoCovers, state));
+                });
+            })
+            .drop_without_applying_deltas();
+        intents
+    }
+
+    #[test]
+    fn draws_the_story_at_both_sizes_without_panicking() {
+        let context = ctx();
+        let model = test_data::story();
+        for size in [vec2(1280.0, 800.0), vec2(960.0, 640.0)] {
+            let mut state = StoryViewState::default();
+            assert!(run(&context, &model, &mut state, Vec::new(), 0.0, size).is_empty());
+        }
+    }
+
+    #[test]
+    fn arrows_and_escape_advance_step_back_and_close() {
+        let context = ctx();
+        let mut model = test_data::story();
+        model.index = 2;
+        let mut state = StoryViewState::default();
+        let size = vec2(1280.0, 800.0);
+
+        assert!(
+            run(
+                &context,
+                &model,
+                &mut state,
+                vec![key(Key::ArrowRight, true, egui::Modifiers::NONE)],
+                0.0,
+                size
+            )
+            .contains(&StoryIntent::Next)
+        );
+        assert!(
+            run(
+                &context,
+                &model,
+                &mut state,
+                vec![key(Key::ArrowLeft, true, egui::Modifiers::NONE)],
+                0.1,
+                size
+            )
+            .contains(&StoryIntent::Previous)
+        );
+        assert!(
+            run(
+                &context,
+                &model,
+                &mut state,
+                vec![key(Key::Escape, true, egui::Modifiers::NONE)],
+                0.2,
+                size
+            )
+            .contains(&StoryIntent::Close)
+        );
+
+        model.index = model.pages.len().saturating_sub(1);
+        assert!(
+            run(
+                &context,
+                &model,
+                &mut state,
+                vec![key(Key::ArrowRight, true, egui::Modifiers::NONE)],
+                0.3,
+                size
+            )
+            .contains(&StoryIntent::Close)
+        );
+    }
+
+    #[test]
+    fn holding_space_pauses_the_timer() {
+        let context = ctx();
+        let model = test_data::story();
+        let mut state = StoryViewState::default();
+        let size = vec2(1280.0, 800.0);
+
+        run(&context, &model, &mut state, Vec::new(), 0.0, size);
+        run(&context, &model, &mut state, Vec::new(), 0.02, size);
+        assert!(state.elapsed_ms > 0.0, "timer did not start");
+
+        run(
+            &context,
+            &model,
+            &mut state,
+            vec![key(Key::Space, true, egui::Modifiers::NONE)],
+            0.03,
+            size,
+        );
+        assert!(state.held);
+        let held_at = state.elapsed_ms;
+        let intents = run(&context, &model, &mut state, Vec::new(), 1.0, size);
+        assert_eq!(held_at, state.elapsed_ms, "timer advanced while held");
+        assert!(intents.is_empty(), "a held card did not advance");
+
+        run(
+            &context,
+            &model,
+            &mut state,
+            vec![key(Key::Space, false, egui::Modifiers::NONE)],
+            1.01,
+            size,
+        );
+        run(&context, &model, &mut state, Vec::new(), 1.05, size);
+        assert!(!state.held);
+        assert!(state.elapsed_ms > held_at, "timer did not resume");
+    }
+
+    #[test]
+    fn save_and_copy_keys_report_only_when_idle() {
+        let context = ctx();
+        let model = test_data::story();
+        let mut state = StoryViewState::default();
+        let size = vec2(1280.0, 800.0);
+        let command = egui::Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        let shift_command = egui::Modifiers {
+            command: true,
+            shift: true,
+            ..Default::default()
+        };
+
+        run(
+            &context,
+            &model,
+            &mut state,
+            vec![egui::Event::ModifiersChanged(shift_command)],
+            -0.1,
+            size,
+        );
+        let mut seen = run(
+            &context,
+            &model,
+            &mut state,
+            vec![key(Key::S, true, shift_command)],
+            0.0,
+            size,
+        );
+        run(
+            &context,
+            &model,
+            &mut state,
+            vec![key(Key::S, false, shift_command)],
+            0.01,
+            size,
+        );
+        run(
+            &context,
+            &model,
+            &mut state,
+            vec![egui::Event::ModifiersChanged(command)],
+            0.02,
+            size,
+        );
+        seen.extend(run(
+            &context,
+            &model,
+            &mut state,
+            vec![key(Key::C, true, command)],
+            0.03,
+            size,
+        ));
+        assert!(seen.contains(&StoryIntent::Save), "intents: {seen:?}");
+        assert!(seen.contains(&StoryIntent::Copy), "intents: {seen:?}");
+
+        run(
+            &context,
+            &model,
+            &mut state,
+            vec![key(Key::C, false, command)],
+            0.04,
+            size,
+        );
+        state.busy = true;
+        let intents = run(
+            &context,
+            &model,
+            &mut state,
+            vec![key(Key::C, true, command)],
+            0.05,
+            size,
+        );
+        assert!(intents.is_empty(), "a busy story accepted another request");
+    }
+}

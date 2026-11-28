@@ -117,7 +117,6 @@ pub fn show(ui: &mut Ui, model: &RecapModel, covers: &dyn ScreenCovers) -> Vec<R
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 ui.add_space(inset);
-                ui.set_width(width);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
                     ui.set_width(width);
@@ -659,36 +658,57 @@ fn cards(
     section_header(ui, &model.share_a_card_label, None, None::<fn(&mut Ui)>);
     let thumb_w = 118.0;
     let thumb_h = thumb_w * 640.0 / 360.0;
-    let row_w = width - 32.0;
-    let total = model.cards.len() as f32 * (thumb_w + 8.0) + 16.0;
-    egui::ScrollArea::horizontal()
-        .id_salt("attic_recap_thumbs")
-        .scroll_bar_visibility(egui::containers::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.set_width(total.max(row_w));
-            ui.add_space(16.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-                ui.set_height(thumb_h + 8.0);
-                for (index, &card) in model.cards.iter().enumerate() {
-                    let (rect, response) =
-                        ui.allocate_exact_size(vec2(thumb_w, thumb_h), Sense::click());
-                    let card_data = build_card(card, data);
-                    draw_card(
-                        ui,
-                        &card_data,
-                        covers,
-                        rect,
-                        CornerRadii::same(28.0 * thumb_w / 360.0),
-                        None,
-                    );
-                    if response.clicked() {
-                        intents.push(RecapIntent::OpenStory(index));
-                    }
-                }
-            });
-        });
+    let row_w = (width - 32.0).max(0.0);
+    let total = model.cards.len() as f32 * (thumb_w + 8.0) + 32.0;
+    let strip = ui
+        .allocate_exact_size(vec2(row_w, thumb_h + 8.0), Sense::hover())
+        .0;
+    let id = ui.scope_id().with("attic_recap_thumbs");
+    let mut offset = ui
+        .ctx()
+        .data(|data| data.get_temp::<f32>(id))
+        .unwrap_or(0.0);
+    let drag = ui.interact(strip, id.with("drag"), Sense::drag());
+    offset -= drag.drag_delta().x;
+    let wheel = ui.input(|input| {
+        input.smooth_scroll_delta.x
+            + if input.modifiers.shift {
+                input.smooth_scroll_delta.y
+            } else {
+                0.0
+            }
+    });
+    offset += wheel;
+    offset = offset.clamp(0.0, (total - row_w).max(0.0));
+    ui.ctx().data_mut(|data| data.insert_temp(id, offset));
+
+    for (index, &card) in model.cards.iter().enumerate() {
+        let rect = Rect::from_min_size(
+            pos2(
+                strip.min.x + 16.0 + index as f32 * (thumb_w + 8.0) - offset,
+                strip.min.y,
+            ),
+            vec2(thumb_w, thumb_h),
+        );
+        if rect.max.x < strip.min.x || rect.min.x > strip.max.x {
+            continue;
+        }
+        let card_data = build_card(card, data);
+        let mut card_ui = ui.new_child(UiBuilder::new().max_rect(rect));
+        card_ui.set_clip_rect(strip);
+        draw_card(
+            &mut card_ui,
+            &card_data,
+            covers,
+            rect,
+            CornerRadii::same(28.0 * thumb_w / 360.0),
+            None,
+        );
+        let response = ui.interact(rect, id.with(index), Sense::click());
+        if response.clicked() {
+            intents.push(RecapIntent::OpenStory(index));
+        }
+    }
     ui.add_space(8.0);
 }
 
@@ -830,4 +850,125 @@ fn when(ui: &mut Ui, model: &RecapModel, width: f32) {
         2,
         false,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use attic_radio::recap::RecapPeriod;
+
+    use super::*;
+    use crate::screens::NoCovers;
+    use crate::screens::recap::test_data;
+
+    fn ctx() -> egui::Context {
+        let context = egui::Context::default();
+        attic_kit::theme::install(&context);
+        context
+    }
+
+    fn frame(
+        context: &egui::Context,
+        events: Vec<egui::Event>,
+        size: Vec2,
+        add: impl FnOnce(&mut Ui),
+    ) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            events,
+            ..Default::default()
+        };
+        let mut add = Some(add);
+        context
+            .run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    if let Some(add) = add.take() {
+                        add(ui);
+                    }
+                });
+            })
+            .drop_without_applying_deltas();
+    }
+
+    fn click_at(context: &egui::Context, at: Pos2) -> Vec<RecapIntent> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let model = test_data::page();
+        // The first pass sizes the scroll area; clicks land from the second pass on.
+        frame(context, Vec::new(), vec2(1280.0, 800.0), |ui| {
+            let _ = show(ui, &model, &NoCovers);
+        });
+        for events in [
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        ] {
+            let seen = seen.clone();
+            let model = model.clone();
+            frame(context, events, vec2(1280.0, 800.0), move |ui| {
+                *seen.lock().unwrap() = show(ui, &model, &NoCovers);
+            });
+        }
+        seen.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn draws_the_loaded_page_without_panicking() {
+        let context = ctx();
+        let model = test_data::page();
+        for size in [vec2(1280.0, 800.0), vec2(960.0, 640.0)] {
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let slot = seen.clone();
+            let model = model.clone();
+            frame(&context, Vec::new(), size, move |ui| {
+                *slot.lock().unwrap() = show(ui, &model, &NoCovers);
+            });
+            assert!(seen.lock().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn changing_period_and_opening_the_story_report_intents() {
+        let context = ctx();
+        let periods = click_at(&context, pos2(500.0, 140.0));
+        assert!(
+            periods.contains(&RecapIntent::ChangePeriod(RecapPeriod::Month)),
+            "intents: {periods:?}"
+        );
+        let story = click_at(&context, pos2(500.0, 220.0));
+        assert!(
+            story.contains(&RecapIntent::OpenStory(0)),
+            "intents: {story:?}"
+        );
+    }
+
+    #[test]
+    fn loading_and_empty_pages_draw_without_panicking() {
+        let context = ctx();
+        let mut model = test_data::page();
+        model.state = RecapLoadState::Loading;
+        model.data = None;
+        let loading = model.clone();
+        frame(&context, Vec::new(), vec2(1280.0, 800.0), move |ui| {
+            assert!(show(ui, &loading, &NoCovers).is_empty());
+        });
+
+        let mut model = test_data::page();
+        model.state = RecapLoadState::Empty;
+        frame(&context, Vec::new(), vec2(960.0, 640.0), move |ui| {
+            assert!(show(ui, &model, &NoCovers).is_empty());
+        });
+    }
 }
