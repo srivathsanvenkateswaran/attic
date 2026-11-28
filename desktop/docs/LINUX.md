@@ -63,6 +63,31 @@ The tray is the part that depends on the desktop. On KDE Plasma the Status Notif
 
 Dialogs work on both display servers through the portal. The wlroots portal backend does not implement the file chooser interface that `rfd` uses, so a GNOME, KDE or GTK portal backend has to be present. Zenity shows message dialogs and covers file dialogs when the portal is unavailable.
 
+## Fonts
+
+eframe 0.37 has `system_fonts` in its default features; this workspace keeps the defaults on. Its
+`SystemFontProvider` asks fontconfig for a face when a title contains a character the bundled Google
+Sans Flex files lack. Install the scripts Attic's library can show:
+
+```sh
+sudo apt install fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+```
+
+Fedora: `google-noto-sans-fonts google-noto-sans-cjk-fonts google-noto-color-emoji-fonts`. Without
+these, the system provider can only fall back to whatever else is installed. The Debian metadata
+below lists the same packages in `Recommends`, so they arrive with the package but can be removed.
+
+macOS loads Apple Color Emoji from a fixed path, but its glyphs are bitmaps and epaint's
+`color_fonts` feature is off here, so emoji do not render in colour on macOS today.
+
+## X11 and Wayland
+
+winit picks Wayland when `WAYLAND_DISPLAY` is set and X11 otherwise. Starting Attic with `WAYLAND_DISPLAY` unset forces X11. Both backends get a system title bar, keep the rail's mark as the button that opens the application menu, and use MPRIS over D-Bus for media keys and the system Now Playing panel.
+
+The tray is the part that depends on the desktop. On KDE Plasma the Status Notifier Item is built in. On GNOME the shell needs the AppIndicator / KStatusNotifierItem extension (`gnome-shell-extension-appindicator`, or the same extension from GNOME Extensions); without it the tray icon does not appear. Other Wayland compositors need a panel with Status Notifier Item support, such as a recent Waybar. On X11 a classic system tray works with the same AppIndicator library.
+
+Dialogs work on both display servers through the portal. The wlroots portal backend does not implement the file chooser interface that `rfd` uses, so a GNOME, KDE or GTK portal backend has to be present. Zenity shows message dialogs and covers file dialogs when the portal is unavailable.
+
 ## Build and bundle
 
 From the repository root:
@@ -88,6 +113,7 @@ extended-description = "Attic plays the music files on your computer: no account
 section = "sound"
 priority = "optional"
 depends = "$auto, libgtk-3-0t64, libayatana-appindicator3-1, libasound2t64, libdbus-1-3, xdg-desktop-portal, zenity"
+recommends = "fonts-noto-core, fonts-noto-cjk, fonts-noto-color-emoji"
 assets = [
   ["../../target/release/attic", "usr/bin/attic", "755"],
   ["../../packaging/linux/attic.desktop", "usr/share/applications/attic.desktop", "644"],
@@ -103,7 +129,7 @@ assets = [
 ]
 ```
 
-The asset paths are relative to `desktop/crates/attic-app` and assume Cargo's normal workspace target folder, `desktop/target`. Run `cargo deb -p attic-app` from `desktop/` on the Linux machine. The `depends` line uses Ubuntu 24.04 package names; change those names for Fedora or another distribution.
+The asset paths are relative to `desktop/crates/attic-app` and assume Cargo's normal workspace target folder, `desktop/target`. Run `cargo deb -p attic-app` from `desktop/` on the Linux machine. The `depends` and `recommends` lines use Ubuntu 24.04 package names; `desktop/packaging/linux/debian-control` carries the same values for a traditional Debian build. change those names for Fedora or another distribution.
 
 ## What has not been verified here
 

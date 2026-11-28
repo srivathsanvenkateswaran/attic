@@ -24,7 +24,8 @@ Windows and Linux round, which starts when macOS is done.
 
 | # | Finding | Systems | State |
 |---|---|---|---|
-| W1 | Fallback fonts for Tamil, Devanagari, CJK, symbols and emoji are loaded only from macOS paths (`attic-kit/src/theme.rs`); egui has no system font fallback, so those titles render as boxes | Windows, Linux | open |
+| W1 | Fallback fonts for Tamil, Devanagari, CJK, symbols and emoji were loaded only from macOS paths (`attic-kit/src/theme.rs`) | Windows, Linux | Windows now loads Nirmala UI, Yu Gothic/Meiryo, Microsoft YaHei, Malgun Gothic and the Segoe UI symbol and emoji faces from `%WINDIR%\Fonts`, skipping missing files. Linux needs no fixed table: eframe 0.37 has `system_fonts` in its default features and the workspace does not disable defaults, so its `SystemFontProvider` asks fontconfig for missing scripts. Install the Noto packages in `docs/LINUX.md`. Needs a machine to confirm the faces cover every title. |
+
 | W2 | The folder-permission message has only macOS wording (`desktop_empty_folder_denied_body_macos`) | Windows, Linux | open |
 | W3 | "Show in folder" needs a per-system command: `open -R`, `explorer /select,`, the FileManager1 D-Bus call or `xdg-open` on the parent | all | implemented in `attic_platform::reveal`, reached through `AppAction::RevealInFolder`; needs a real machine on each system |
 | W4 | The tray icon on Linux needs `gtk::init` and a GTK main loop on its own thread; winit runs none | Linux | `attic_platform::linux_tray::ensure_gtk_loop` starts a GTK loop on a thread from `Tray::new`; GTK objects are still created on the main thread, so this needs a real Linux desktop to confirm |
@@ -32,6 +33,10 @@ Windows and Linux round, which starts when macOS is done.
 | W6 | The output stream asks for a fixed 256-frame buffer with no fallback; WASAPI shared mode can refuse it and ALSA tends to drop out at 5 ms | Windows, Linux | fixing (audio task) |
 | W7 | Unplugging headphones kept playing on the speakers; Android pauses | all | fixing (audio task) |
 | W8 | Files opened from other apps never reached the app | all | wired in `main` and pumped each frame; bundle checked with `open -a` on macOS: first launch and an already-running app both received the fixture path after re-registering the Apple Event handler at `NSApplicationWillFinishLaunching`; the descriptor list is 1-based; Windows forwarding and Linux single-instance need a real machine |
+
+Emoji do not render in colour on macOS today. Apple Color Emoji stores its glyphs as bitmaps and
+epaint's `color_fonts` feature is off in this workspace, so loading the face does not give egui
+anything it can paint. Enabling that feature needs a separate check of glyph rendering.
 
 ## To review in the Windows and Linux round
 
