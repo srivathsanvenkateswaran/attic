@@ -276,7 +276,17 @@ jobs:
           path: ~/.cache/ort.pyke.io
           key: ort-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
 
-      # Release only: the bundled exe must link against glibc 2.35, not the 24.04 runner's newer one.
+      # Pinned so the AppDir is turned into an AppImage by a tool with a known checksum.
+      - name: Install appimagetool
+        run: |
+          tool="$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          curl --fail --location --silent --show-error --output "$tool" \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          checksum=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+          printf '%s  %s\n' "$checksum" "$tool" | sha256sum -c -
+          chmod +x "$tool"
+          echo "APPIMAGETOOL=$tool" >> "$GITHUB_ENV"
+
       - name: Bundle Linux app
         run: bash scripts/bundle-linux.sh release
 
@@ -284,6 +294,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: attic-linux-x64
-          path: desktop/dist/
+          path: desktop/dist/*.AppImage
           if-no-files-found: error
           retention-days: 7
