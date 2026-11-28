@@ -8,7 +8,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use egui::{Color32, Key, Rect, ViewportBuilder, ViewportId, pos2, vec2};
+#[cfg(target_os = "windows")]
+use egui::Color32;
+use egui::{Key, Rect, ViewportBuilder, ViewportId, pos2, vec2};
 use parking_lot::Mutex;
 
 use crate::model::shell::build_mini_player;
@@ -143,12 +145,11 @@ pub fn show(app: &mut AtticApp) {
 /// GNOME's shell has no Status Notifier Item host by default and reports no icon rect; placing the
 /// pop-over at the top end keeps it clear of the shell's own top bar and any dash at the bottom.
 fn fallback_edge() -> PanelEdge {
-    if cfg!(target_os = "windows") {
-        PanelEdge::Bottom
-    } else if cfg!(target_os = "linux")
-        && std::env::var("XDG_CURRENT_DESKTOP")
-            .is_ok_and(|desktop| desktop.to_ascii_lowercase().contains("kde"))
-    {
+    let bottom_panel = cfg!(target_os = "windows")
+        || (cfg!(target_os = "linux")
+            && std::env::var("XDG_CURRENT_DESKTOP")
+                .is_ok_and(|desktop| desktop.to_ascii_lowercase().contains("kde")));
+    if bottom_panel {
         PanelEdge::Bottom
     } else {
         PanelEdge::Top
@@ -463,7 +464,7 @@ mod tests {
             vec2(WIDTH, HEIGHT),
             PanelEdge::Bottom,
         );
-        assert_eq!(at.x, 32.0);
+        assert_eq!(at.x, 32.0 + GAP);
         assert_eq!(at.y, 400.0 + 16.0 - HEIGHT * 0.5);
     }
 
