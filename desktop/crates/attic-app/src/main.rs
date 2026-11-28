@@ -12,10 +12,14 @@ mod services;
 mod shell;
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use app::DebugLaunch;
 use attic_store::settings::WindowSize;
+use winit::application::ApplicationHandler;
+use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
+use winit::event_loop::ActiveEventLoop;
+use winit::window::WindowId;
 
 /// The 256 px app icon, decoded to the RGBA bytes egui expects.
 fn window_icon() -> Option<Arc<egui::IconData>> {
@@ -120,6 +124,131 @@ impl std::io::Write for LogFile {
     }
 }
 
+/// The first window size and the smallest size it may be dragged to, both in points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct InitialWindow {
+    size: WindowSize,
+    min: egui::Vec2,
+}
+
+/// Fit the requested size into the primary monitor's work area. A smaller work area also lowers
+/// the minimum, so a window that fits on screen can never be dragged below that screen.
+fn fit_window(requested: WindowSize, work_area: Option<egui::Vec2>) -> InitialWindow {
+    let area = work_area.filter(|area| area.x > 0.0 && area.y > 0.0);
+    let width = area.map_or(requested.width as f32, |area| {
+        (requested.width as f32).min(area.x)
+    });
+    let height = area.map_or(requested.height as f32, |area| {
+        (requested.height as f32).min(area.y)
+    });
+    InitialWindow {
+        size: WindowSize {
+            width: width.max(1.0).round() as u32,
+            height: height.max(1.0).round() as u32,
+        },
+        min: egui::vec2(960.0f32.min(width), 640.0f32.min(height)),
+    }
+}
+
+/// Connected monitor rectangles in physical pixels, which is the unit eframe saves positions in.
+fn connected_monitors(event_loop: &ActiveEventLoop) -> Vec<egui::Rect> {
+    event_loop
+        .available_monitors()
+        .map(|monitor| {
+            let size = monitor.size();
+            let position = monitor.position();
+            egui::Rect::from_min_size(
+                egui::pos2(position.x as f32, position.y as f32),
+                egui::vec2(size.width as f32, size.height as f32),
+            )
+        })
+        .collect()
+}
+
+/// The usable area of the primary monitor, in points. winit 0.30 reports the whole display and has
+/// no `work_area`; reserve 32 points of vertical space for a menu bar or taskbar. On the review
+/// laptop (1920x1080 at 150%) this leaves 1280x688. eframe clamps to the full monitor as a backstop.
+fn primary_work_area(event_loop: &ActiveEventLoop) -> Option<egui::Vec2> {
+    const PANEL_RESERVE_PT: f32 = 32.0;
+    let monitor = event_loop
+        .primary_monitor()
+        .or_else(|| event_loop.available_monitors().next())?;
+    let size = monitor.size().to_logical::<f32>(monitor.scale_factor());
+    Some(egui::vec2(
+        size.width.max(1.0),
+        (size.height - PANEL_RESERVE_PT).max(1.0),
+    ))
+}
+
+fn position_on_any_monitor(position: egui::Pos2, monitors: &[egui::Rect]) -> bool {
+    monitors.iter().any(|monitor| monitor.contains(position))
+}
+
+/// Monitor data available only while the event loop is running.
+#[derive(Default)]
+struct Hints {
+    work_area: Option<egui::Vec2>,
+    monitors: Vec<egui::Rect>,
+}
+
+/// Fills [`Hints`] on the first resumed event, then hands every callback to eframe unchanged.
+struct Launcher<'app> {
+    hints: Arc<Mutex<Hints>>,
+    app: eframe::EframeWinitApplication<'app>,
+}
+
+impl ApplicationHandler<eframe::UserEvent> for Launcher<'_> {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        let mut hints = self.hints.lock().expect("hints mutex");
+        hints.monitors = connected_monitors(event_loop);
+        hints.work_area = primary_work_area(event_loop);
+        drop(hints);
+        self.app.resumed(event_loop);
+    }
+
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        self.app.new_events(event_loop, cause);
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: eframe::UserEvent) {
+        self.app.user_event(event_loop, event);
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        self.app.window_event(event_loop, window_id, event);
+    }
+
+    fn device_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        device_id: DeviceId,
+        event: DeviceEvent,
+    ) {
+        self.app.device_event(event_loop, device_id, event);
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.app.about_to_wait(event_loop);
+    }
+
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        self.app.suspended(event_loop);
+    }
+
+    fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+        self.app.exiting(event_loop);
+    }
+
+    fn memory_warning(&mut self, event_loop: &ActiveEventLoop) {
+        self.app.memory_warning(event_loop);
+    }
+}
+
 fn main() -> eframe::Result<()> {
     let data = attic_platform::paths::data_dir().ok();
     init_logging(data.as_deref());
@@ -131,21 +260,57 @@ fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let debug = DebugLaunch::parse(&args);
 
-    let persistence_path = data.as_ref().map(|dir| dir.join("window.ron"));
     let saved_size = data
         .as_ref()
         .and_then(|dir| attic_store::Store::open(&dir.join("attic.db")).ok())
         .and_then(|store| store.window_size().ok().flatten());
-    let size = debug.size.or(saved_size).unwrap_or(WindowSize {
+    let requested = debug.size.or(saved_size).unwrap_or(WindowSize {
         width: 1280,
         height: 800,
     });
+
+    let event_loop =
+        winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event().build()?;
+    let hints = Arc::new(Mutex::new(Hints::default()));
+    let launch_size = Arc::new(Mutex::new(Some(requested)));
+
+    // eframe applies this hook after it restores the saved window settings and before it creates
+    // the window, so the monitor data from the first resumed event is available here.
+    let hook_hints = Arc::clone(&hints);
+    let hook_size = Arc::clone(&launch_size);
+    let exact_debug_size = debug.size.is_some();
+    let fit_on_resume = move |mut builder: egui::ViewportBuilder| {
+        let hints = hook_hints.lock().expect("hints mutex");
+        if !exact_debug_size
+            && let Some(area) = hints.work_area
+            && let Some(size) = builder.inner_size
+        {
+            let fitted = fit_window(
+                WindowSize {
+                    width: size.x.round().max(1.0) as u32,
+                    height: size.y.round().max(1.0) as u32,
+                },
+                Some(area),
+            );
+            builder = builder
+                .with_inner_size([fitted.size.width as f32, fitted.size.height as f32])
+                .with_min_inner_size(fitted.min);
+            *hook_size.lock().expect("size mutex") = Some(fitted.size);
+        }
+        if let Some(position) = builder.position
+            && !position_on_any_monitor(position, &hints.monitors)
+        {
+            log::info!("saved window position {position:?} is off screen; ignoring it");
+            builder.position = None;
+        }
+        builder
+    };
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Attic")
         // Wayland matches this against attic.desktop; eframe also uses it for storage_dir.
         .with_app_id("attic")
-        .with_inner_size([size.width as f32, size.height as f32])
+        .with_inner_size([requested.width as f32, requested.height as f32])
         .with_min_inner_size([960.0, 640.0])
         .with_drag_and_drop(true);
     if let Some(icon) = window_icon() {
@@ -162,23 +327,121 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport,
-        persistence_path,
+        persistence_path: data.as_ref().map(|dir| dir.join("window.ron")),
+        window_builder: Some(Box::new(fit_on_resume)),
         ..Default::default()
     };
-    let launch_size = Some(WindowSize {
-        width: size.width.max(960),
-        height: size.height.max(640),
-    });
-
-    eframe::run_native(
+    let app_size = Arc::clone(&launch_size);
+    let app = eframe::create_native(
         "Attic",
         options,
         Box::new(move |cc| {
-            Ok(Box::new(app::AtticApp::new(
-                cc,
-                debug.clone(),
-                launch_size,
-            )?))
+            let size = app_size.lock().expect("size mutex").unwrap_or(requested);
+            Ok(Box::new(app::AtticApp::new(cc, debug.clone(), Some(size))?))
         }),
-    )
+        &event_loop,
+    );
+    let mut launcher = Launcher { hints, app };
+    event_loop.run_app(&mut launcher)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uses_the_default_size_without_a_monitor() {
+        let fitted = fit_window(
+            WindowSize {
+                width: 1280,
+                height: 800,
+            },
+            None,
+        );
+        assert_eq!(
+            fitted,
+            InitialWindow {
+                size: WindowSize {
+                    width: 1280,
+                    height: 800
+                },
+                min: egui::vec2(960.0, 640.0),
+            }
+        );
+    }
+
+    #[test]
+    fn fits_a_150_percent_laptop_work_area() {
+        let fitted = fit_window(
+            WindowSize {
+                width: 1280,
+                height: 800,
+            },
+            Some(egui::vec2(1280.0, 688.0)),
+        );
+        assert_eq!(
+            fitted.size,
+            WindowSize {
+                width: 1280,
+                height: 688
+            }
+        );
+        assert_eq!(fitted.min, egui::vec2(960.0, 640.0));
+    }
+
+    #[test]
+    fn lowers_the_minimum_on_a_125_percent_laptop() {
+        let fitted = fit_window(
+            WindowSize {
+                width: 1280,
+                height: 800,
+            },
+            Some(egui::vec2(1093.0, 614.0)),
+        );
+        assert_eq!(
+            fitted.size,
+            WindowSize {
+                width: 1093,
+                height: 614
+            }
+        );
+        assert_eq!(fitted.min, egui::vec2(960.0, 614.0));
+    }
+
+    #[test]
+    fn keeps_a_size_that_already_fits() {
+        let fitted = fit_window(
+            WindowSize {
+                width: 1024,
+                height: 600,
+            },
+            Some(egui::vec2(1280.0, 688.0)),
+        );
+        assert_eq!(
+            fitted.size,
+            WindowSize {
+                width: 1024,
+                height: 600
+            }
+        );
+        assert_eq!(fitted.min, egui::vec2(960.0, 600.0));
+    }
+
+    #[test]
+    fn ignores_a_saved_position_off_every_connected_monitor() {
+        let monitors = [
+            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 1080.0)),
+            egui::Rect::from_min_size(egui::pos2(1920.0, 0.0), egui::vec2(1280.0, 800.0)),
+        ];
+        assert!(position_on_any_monitor(
+            egui::pos2(2100.0, 100.0),
+            &monitors
+        ));
+        assert!(!position_on_any_monitor(
+            egui::pos2(3400.0, 100.0),
+            &monitors
+        ));
+        assert!(!position_on_any_monitor(egui::pos2(0.0, 0.0), &[]));
+    }
 }
