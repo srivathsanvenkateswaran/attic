@@ -16,6 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use arboard::ImageData;
 use attic_kit::Scheme;
 use attic_kit::color::seed_from_pixels;
+use attic_library::artwork::Cover;
 use attic_platform::dialogs::{DialogOutcome, FileFilter, PendingDialog};
 use attic_radio::recap::RecapPeriod;
 use egui::{ColorImage, Context, Pos2, Rect, TextureId, TextureOptions, vec2};
@@ -60,6 +61,8 @@ struct PendingShare {
     bytes: Vec<u8>,
     text: ShareImageText,
 }
+
+type DecodedCovers = RefCell<HashMap<(CoverKey, u32), Option<Arc<Cover>>>>;
 
 static PENDING: Mutex<Option<PendingShare>> = Mutex::new(None);
 
@@ -114,7 +117,8 @@ struct OffscreenCovers<'a> {
     library: &'a LibraryService,
     app_covers: &'a CoverTextures,
     context: Arc<Mutex<Option<Context>>>,
-    textures: RefCell<HashMap<CoverKey, TextureHandleHolder>>,
+    textures: RefCell<HashMap<(CoverKey, u32), TextureHandleHolder>>,
+    decoded: DecodedCovers,
 }
 
 struct TextureHandleHolder(egui::TextureHandle);
@@ -130,37 +134,51 @@ impl<'a> OffscreenCovers<'a> {
             app_covers,
             context,
             textures: RefCell::new(HashMap::new()),
+            decoded: RefCell::new(HashMap::new()),
         }
     }
 
-    fn cover(&self, key: &CoverKey, size: u32) -> Option<Arc<attic_library::artwork::Cover>> {
-        self.library.cover(key, size)
+    fn cover(&self, key: &CoverKey, size: u32) -> Option<Arc<Cover>> {
+        let cache_key = (key.clone(), size);
+        if let Some(cover) = self.decoded.borrow().get(&cache_key) {
+            return cover.clone();
+        }
+        let cover = self
+            .library
+            .cover(key, size)
+            .or_else(|| self.library.cover_now(key, size));
+        self.decoded.borrow_mut().insert(cache_key, cover.clone());
+        cover
     }
 }
 
 impl Covers for OffscreenCovers<'_> {
     fn texture(&self, key: &CoverKey, size_pt: f32) -> Option<TextureId> {
-        if let Some(holder) = self.textures.borrow().get(key) {
+        let size = cover_bucket(size_pt, PIXELS_PER_POINT);
+        let image_key = (key.clone(), size);
+        if let Some(holder) = self.textures.borrow().get(&image_key) {
             return Some(holder.0.id());
         }
         let ctx = self.context.lock().clone()?;
-        let size = cover_bucket(size_pt, PIXELS_PER_POINT);
         let cover = self.cover(key, size)?;
         let width = cover.width as usize;
         let height = cover.height as usize;
-        if width == 0 || height != width || cover.pixels.len() != width * height * 4 {
+        let expected = width
+            .checked_mul(height)
+            .and_then(|count| count.checked_mul(4));
+        if width == 0 || height == 0 || expected != Some(cover.pixels.len()) {
             return None;
         }
         let image = ColorImage::from_rgba_unmultiplied([width, height], &cover.pixels);
         let handle = ctx.load_texture(
-            format!("share cover {key:?}"),
+            format!("share cover {key:?} at {size}"),
             image,
             TextureOptions::LINEAR,
         );
         let id = handle.id();
         self.textures
             .borrow_mut()
-            .insert(key.clone(), TextureHandleHolder(handle));
+            .insert(image_key, TextureHandleHolder(handle));
         Some(id)
     }
 
@@ -285,14 +303,30 @@ fn now_secs() -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use attic_store::Store;
     use egui::Color32;
 
     use super::*;
+    use crate::covers::CoverTextures;
+    use crate::model::recap::CardContent;
     use crate::screens::NoCovers;
     use crate::screens::recap::{card_seed, test_data};
 
-    fn rendered(card: &RecapCardData, covers: &dyn Covers) -> Option<image::RgbaImage> {
-        match render_with(card, covers, None) {
+    fn fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../attic-library/tests/artwork_lyrics/fixtures")
+            .join(name)
+    }
+
+    fn rendered(
+        card: &RecapCardData,
+        covers: &dyn Covers,
+        context: Option<Arc<Mutex<Option<Context>>>>,
+    ) -> Option<image::RgbaImage> {
+        match render_with(card, covers, context) {
             Ok(bytes) => Some(image::load_from_memory(&bytes).expect("a PNG").to_rgba8()),
             Err(ShareError::Render(message)) => {
                 eprintln!("no GPU for the share image test here: {message}");
@@ -305,7 +339,7 @@ mod tests {
     #[test]
     fn renders_a_card_at_three_times_the_canvas_size() {
         let card = test_data::cards()[1].clone();
-        let Some(image) = rendered(&card, &NoCovers) else {
+        let Some(image) = rendered(&card, &NoCovers, None) else {
             return;
         };
         assert_eq!((image.width(), image.height()), (1080, 1920));
@@ -314,7 +348,7 @@ mod tests {
     #[test]
     fn the_card_fills_every_edge_of_the_share_image() {
         let card = test_data::cards()[1].clone();
-        let Some(image) = rendered(&card, &NoCovers) else {
+        let Some(image) = rendered(&card, &NoCovers, None) else {
             return;
         };
         let ground = Scheme::from_seed(card_seed(&card, &NoCovers), true).primary;
@@ -336,5 +370,40 @@ mod tests {
                 "pixel ({x},{y}) is not the card colour"
             );
         }
+    }
+
+    #[test]
+    fn the_share_image_shows_art_the_window_never_loaded() {
+        let dir = tempfile::tempdir().expect("a temporary music folder");
+        let song = dir.path().join("Song.mp3");
+        fs::copy(fixture("mp3_cover.mp3"), &song).expect("a song with embedded art");
+        let store = Store::open(&dir.path().join("attic.sqlite")).expect("a store");
+        let library =
+            LibraryService::with_cache_dir(store, dir.path().join("cache")).expect("a service");
+        let key = CoverKey::Path(song);
+        let mut card = test_data::cards()[2].clone();
+        card.cover = Some(key.clone());
+        if let CardContent::TopSong(data) = &mut card.content {
+            data.cover = Some(key.clone());
+        } else {
+            panic!("card 2 is the top song card");
+        }
+        let app_covers = CoverTextures::new(Context::default(), library.clone());
+        let context = Arc::new(Mutex::new(None));
+        let covers = OffscreenCovers::new(&library, &app_covers, context.clone());
+        let Some(image) = rendered(&card, &covers, Some(context)) else {
+            return;
+        };
+        let art = image::open(fixture("cover.jpg"))
+            .expect("the fixture art")
+            .to_rgba8();
+        let expected = art.get_pixel(art.width() / 2, art.height() / 2).0;
+        let pixel = image.get_pixel(540, 540);
+        assert!(
+            (0..3).all(|channel| pixel.0[channel].abs_diff(expected[channel]) <= 12),
+            "the cover area is the placeholder: {:?}, expected {:?}",
+            pixel.0,
+            expected
+        );
     }
 }

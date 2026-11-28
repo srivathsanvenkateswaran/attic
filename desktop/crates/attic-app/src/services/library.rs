@@ -466,6 +466,19 @@ impl LibraryService {
             .flatten()
     }
 
+    /// Decodes a cover on the calling thread, without waiting for a [`LibraryEvent::CoverReady`].
+    /// The share image renders offscreen and cannot ask a frame to wait for a queued decode.
+    pub fn cover_now(&self, key: &CoverKey, size_px: u32) -> Option<Arc<Cover>> {
+        let source = self.resolve_source(key)?;
+        let job = CoverJob {
+            key: key.clone(),
+            size_px: size_px.max(1),
+            seq: 0,
+            source,
+        };
+        decode_cover(&self.0.cover.cache, &job)
+    }
+
     fn resolve_source(&self, key: &CoverKey) -> Option<CoverSource> {
         match key {
             CoverKey::Path(path) => Some(CoverSource::File(path.clone())),
