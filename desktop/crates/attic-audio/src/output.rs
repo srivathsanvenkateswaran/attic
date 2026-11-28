@@ -99,6 +99,24 @@ fn decide_change(
     }
 }
 
+/// The host whose error vocabulary is being classified. Kept as data so the mapping can be tested
+/// on a machine that has none of these hosts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AudioHost {
+    /// CoreAudio and hosts that report a lost device as a plain stream error.
+    Generic,
+    /// WASAPI: a default-device change arrives as StreamInvalidated or DeviceNotAvailable.
+    Wasapi,
+}
+
+const fn current_host() -> AudioHost {
+    if cfg!(target_os = "windows") {
+        AudioHost::Wasapi
+    } else {
+        AudioHost::Generic
+    }
+}
+
 /// How the stream callback treats one cpal error before it reaches the engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ErrorEffect {
@@ -110,12 +128,19 @@ enum ErrorEffect {
     Fail,
 }
 
-fn classify_error(kind: cpal::ErrorKind) -> ErrorEffect {
+fn classify_error(kind: cpal::ErrorKind, host: AudioHost) -> ErrorEffect {
     match kind {
         cpal::ErrorKind::DeviceChanged => ErrorEffect::Reroute,
         // ALSA sends every xrun to the callback and then calls prepare() itself. A denied
         // real-time promotion only costs latency. Neither means the stream was lost.
         cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied => ErrorEffect::Ignore,
+        // WASAPI never rebinds its IAudioClient, so it reports a route change this way instead of
+        // sending DeviceChanged. The two errors mean something else on the other hosts.
+        cpal::ErrorKind::StreamInvalidated | cpal::ErrorKind::DeviceNotAvailable
+            if host == AudioHost::Wasapi =>
+        {
+            ErrorEffect::Reroute
+        }
         _ => ErrorEffect::Fail,
     }
 }
@@ -374,7 +399,7 @@ fn try_build(
             stream_config,
             sample_format,
             move |data: &mut Data, _info| fill_output(data, &mut consumer, channels, sample_format),
-            move |error| match classify_error(error.kind()) {
+            move |error| match classify_error(error.kind(), current_host()) {
                 ErrorEffect::Ignore => callback_transient.report(error.kind()),
                 ErrorEffect::Reroute => callback_changed.store(true, Ordering::Relaxed),
                 ErrorEffect::Fail => callback_failed.store(true, Ordering::Relaxed),
@@ -434,8 +459,8 @@ fn fill_typed<T: SizedSample + FromSample<f32>>(
 #[cfg(test)]
 mod tests {
     use super::{
-        BufferSizeChoice, ErrorEffect, OutputDecision, TRANSIENT_LOG_INTERVAL_MS, buffer_choices,
-        classify_error, decide_change, transient_due,
+        AudioHost, BufferSizeChoice, ErrorEffect, OutputDecision, TRANSIENT_LOG_INTERVAL_MS,
+        buffer_choices, classify_error, decide_change, transient_due,
     };
 
     #[test]
@@ -481,28 +506,64 @@ mod tests {
 
     #[test]
     fn stream_errors_are_classified_before_they_reach_the_engine() {
+        let host = AudioHost::Generic;
         assert_eq!(
-            classify_error(cpal::ErrorKind::DeviceChanged),
+            classify_error(cpal::ErrorKind::DeviceChanged, host),
             ErrorEffect::Reroute
         );
         // ALSA reports every xrun to the callback before it prepares the device itself, and a
         // denied real-time promotion leaves the stream usable. Neither may stop playback.
-        assert_eq!(classify_error(cpal::ErrorKind::Xrun), ErrorEffect::Ignore);
         assert_eq!(
-            classify_error(cpal::ErrorKind::RealtimeDenied),
+            classify_error(cpal::ErrorKind::Xrun, host),
             ErrorEffect::Ignore
         );
         assert_eq!(
-            classify_error(cpal::ErrorKind::BackendError),
+            classify_error(cpal::ErrorKind::RealtimeDenied, host),
+            ErrorEffect::Ignore
+        );
+        assert_eq!(
+            classify_error(cpal::ErrorKind::BackendError, host),
             ErrorEffect::Fail
         );
         assert_eq!(
-            classify_error(cpal::ErrorKind::DeviceNotAvailable),
+            classify_error(cpal::ErrorKind::DeviceNotAvailable, host),
             ErrorEffect::Fail
         );
         assert_eq!(
-            classify_error(cpal::ErrorKind::StreamInvalidated),
+            classify_error(cpal::ErrorKind::StreamInvalidated, host),
             ErrorEffect::Fail
+        );
+    }
+
+    #[test]
+    fn wasapi_device_changes_reroute_instead_of_failing() {
+        // WASAPI never sends DeviceChanged. A new default arrives as StreamInvalidated and the
+        // removal of the last default as DeviceNotAvailable; both take the reroute path so
+        // `previous_id_present` decides between carrying on and pausing.
+        assert_eq!(
+            classify_error(cpal::ErrorKind::StreamInvalidated, AudioHost::Wasapi),
+            ErrorEffect::Reroute
+        );
+        assert_eq!(
+            classify_error(cpal::ErrorKind::DeviceNotAvailable, AudioHost::Wasapi),
+            ErrorEffect::Reroute
+        );
+        // Those errors keep their old meaning on hosts where they are not route changes.
+        assert_eq!(
+            classify_error(cpal::ErrorKind::StreamInvalidated, AudioHost::Generic),
+            ErrorEffect::Fail
+        );
+        assert_eq!(
+            classify_error(cpal::ErrorKind::DeviceNotAvailable, AudioHost::Generic),
+            ErrorEffect::Fail
+        );
+        assert_eq!(
+            decide_change(false, true, false, true),
+            OutputDecision::SwitchAndKeepPlaying
+        );
+        assert_eq!(
+            decide_change(false, true, false, false),
+            OutputDecision::SwitchAndPause
         );
     }
 
