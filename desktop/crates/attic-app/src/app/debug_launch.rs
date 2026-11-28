@@ -3,6 +3,8 @@
 //!
 //! - `--attic-folder PATH` add a music folder without opening the native picker. Repeatable.
 //! - `--attic-play N` play song N of the library once the first scan finishes.
+//! - `--attic-seed-listens N` append N realistic listens for scanned fixture songs, through the
+//!   store's listening-log API. For screenshots; no song is played.
 //! - `--attic-screen NAME` open a tab, route, overlay, dialog or menu. `story` reaches the Recap
 //!   story, `firstrun`, `scanning`, `empty` and `drop` the window states, and `songmenu:KEY` the
 //!   song menu. Dialog names include `newplaylist`, `addtoplaylist`, `deleteplaylist`,
@@ -15,7 +17,17 @@
 
 use std::path::PathBuf;
 
-use attic_store::settings::{ThemeMode, WindowSize};
+use attic_core::{
+    listen_tracker::{FINISHED, SKIPPED},
+    models::Library,
+    records::ListeningEvent,
+};
+use attic_store::{
+    Store,
+    settings::{ThemeMode, WindowSize},
+};
+
+use crate::services::home::now_millis;
 
 use crate::route::{Dialog, Overlay, PopupMenu, Route, Tab};
 
@@ -44,6 +56,7 @@ pub enum WindowDebug {
 pub struct DebugLaunch {
     pub folders: Vec<PathBuf>,
     pub play: Option<usize>,
+    pub seed_listens: Option<usize>,
     pub screen: Option<LaunchScreen>,
     pub theme: Option<ThemeMode>,
     pub size: Option<WindowSize>,
@@ -78,6 +91,11 @@ impl DebugLaunch {
                 "--attic-play" => {
                     if let Some(number) = value(&mut index) {
                         launch.play = number.parse().ok();
+                    }
+                }
+                "--attic-seed-listens" => {
+                    if let Some(number) = value(&mut index) {
+                        launch.seed_listens = number.parse().ok();
                     }
                 }
                 "--attic-screen" => {
@@ -202,6 +220,47 @@ fn size(text: &str) -> Option<WindowSize> {
     Some(WindowSize { width, height })
 }
 
+/// Writes listens for the scanned fixture songs through the same store call the player uses.
+/// The ages are spread across the week, month, year and older log so every Recap period has data.
+pub fn seed_listens(store: &Store, library: &Library, count: usize) {
+    let keys: Vec<String> = library
+        .tracks
+        .iter()
+        .map(|track| track.key.clone())
+        .collect();
+    if keys.is_empty() {
+        return;
+    }
+    let now = now_millis();
+    for index in 0..count {
+        let key = keys[index % keys.len()].clone();
+        let days_ago = match index {
+            0..=5 => (index / 2) as i64,
+            6..=8 => (10 + index - 6) as i64,
+            9..=10 => (120 + index - 9) as i64,
+            _ => 500,
+        };
+        let listened_ms = if index % 4 == 3 { 40_000 } else { 180_000 };
+        let event = ListeningEvent {
+            id: 0,
+            track_key: key,
+            started_at: now - days_ago * 86_400_000 - i64::from((index % 3) as i32) * 3_600_000,
+            listened_ms,
+            duration_ms: 240_000,
+            outcome: if listened_ms == 180_000 {
+                FINISHED.to_owned()
+            } else {
+                SKIPPED.to_owned()
+            },
+            context_name: None,
+            radio_cross: false,
+        };
+        if let Err(error) = store.insert_event(&event) {
+            log::warn!("cannot seed a listening event: {error}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,6 +277,8 @@ mod tests {
             "--attic-folder=/tmp/other",
             "--attic-play",
             "7",
+            "--attic-seed-listens",
+            "12",
             "--attic-screen",
             "album:KEY",
             "--attic-theme",
@@ -235,6 +296,7 @@ mod tests {
             vec![PathBuf::from("/tmp/music"), PathBuf::from("/tmp/other")]
         );
         assert_eq!(launch.play, Some(7));
+        assert_eq!(launch.seed_listens, Some(12));
         assert_eq!(
             launch.screen,
             Some(LaunchScreen::Route(Route::Album("KEY".into())))
@@ -249,6 +311,42 @@ mod tests {
         );
         assert_eq!(launch.screenshot, Some(PathBuf::from("/tmp/shot.png")));
         assert_eq!(launch.wait_ms, 900);
+    }
+
+    #[test]
+    fn seeded_listens_land_in_the_store_with_library_keys() {
+        let store = attic_store::open(std::path::Path::new(":memory:")).unwrap();
+        let library = attic_core::models::Library::new(
+            vec![attic_core::models::Track {
+                key: "albums/artist - tone.mp3".to_owned(),
+                media_id: 7,
+                title: "tone".to_owned(),
+                artist: "artist".to_owned(),
+                artist_keys: Vec::new(),
+                album: None,
+                album_key: None,
+                folder: None,
+                track_number: None,
+                duration_ms: 240_000,
+                year: None,
+                date_added_sec: 0,
+                genre: None,
+                composer: None,
+                path: PathBuf::from("albums/artist - tone.mp3"),
+            }],
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        seed_listens(&store, &library, 3);
+        let events = store.all_events().unwrap();
+        assert_eq!(3, events.len());
+        assert!(
+            events
+                .iter()
+                .all(|event| event.track_key == library.tracks[0].key)
+        );
+        assert!(events.iter().all(|event| event.listened_ms >= 30_000));
     }
 
     #[test]
