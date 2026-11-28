@@ -692,10 +692,117 @@ pub fn title_strip(ui: &mut Ui) -> Response {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     fn window() -> Rect {
         Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0))
+    }
+
+    fn shot_menu_id() -> Id {
+        Id::NULL.with("kit-menu-shot")
+    }
+
+    /// Render the menu in a kit harness, next to the design frame named in the brief.
+    fn shoot_kit_menu() -> Result<PathBuf, String> {
+        let app_scheme = crate::Scheme::app(false);
+        let at = pos2(650.0, 200.0);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_pixels_per_point(2.0)
+            .with_max_steps(240)
+            .wgpu()
+            .with_context_setup(move |ctx| {
+                crate::install(ctx);
+                crate::set_app_scheme(ctx, &app_scheme);
+                open_context_menu(ctx, shot_menu_id(), at);
+            })
+            .build_ui(move |ui| {
+                let fill = scheme(ui).surface;
+                ui.painter().rect_filled(ui.max_rect(), 0.0, fill);
+                let _ = menu(ui, shot_menu_id(), MenuAnchor::AtPointer(at), |menu| {
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::Bedtime),
+                        label: "Sleep timer",
+                        shortcut: Some("12 min left"),
+                        ..MenuItem::new("")
+                    });
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::Equalizer),
+                        label: "Equaliser",
+                        shortcut: Some("This song · Vocal"),
+                        ..MenuItem::new("")
+                    });
+                    menu.divider();
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::PlaylistPlay),
+                        label: "Play next",
+                        ..MenuItem::new("")
+                    });
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::QueueMusic),
+                        label: "Add to queue",
+                        ..MenuItem::new("")
+                    });
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::Sensors),
+                        label: "Start radio",
+                        ..MenuItem::new("")
+                    });
+                    menu.divider();
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::Favorite),
+                        label: "Remove from favourites",
+                        ..MenuItem::new("")
+                    });
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::PlaylistAdd),
+                        label: "Add to playlist",
+                        ..MenuItem::new("")
+                    });
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::Language),
+                        label: "Language: Tamil",
+                        ..MenuItem::new("")
+                    });
+                    menu.divider();
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::Album),
+                        label: "Go to album",
+                        shortcut: Some("Paper Lanterns"),
+                        ..MenuItem::new("")
+                    });
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::Person),
+                        label: "Go to artist",
+                        shortcut: Some("Anbulla"),
+                        ..MenuItem::new("")
+                    });
+                    menu.item(MenuItem {
+                        symbol: Some(Symbol::Share),
+                        label: "Share",
+                        ..MenuItem::new("")
+                    });
+                });
+            });
+        harness.run_steps(30);
+        let image = harness.render()?;
+        let dir = std::env::var_os("ATTIC_SHOTS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/tmp/attic-shots"));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("kit-menu-after.png");
+        image.save(&path).map_err(|e| e.to_string())?;
+        Ok(path)
+    }
+
+    #[test]
+    fn shot_kit_menu() {
+        match shoot_kit_menu() {
+            Ok(path) => assert!(path.exists()),
+            Err(message) => eprintln!("no GPU for screenshots here: {message}"),
+        }
     }
 
     #[test]
