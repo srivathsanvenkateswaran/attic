@@ -286,6 +286,37 @@ fn every_debug_screen_draws_without_panicking() {
 }
 
 #[test]
+fn about_opens_its_own_viewport() {
+    let mut app = test_app();
+    assert!(!app.about_window);
+    app.dispatch(AppAction::OpenDialog(crate::route::Dialog::About));
+    assert!(app.about_window);
+    assert!(app.router.dialog.is_none());
+}
+
+#[test]
+fn start_mix_forwards_the_context_home_reported() {
+    let mut app = test_app();
+    let track = app.services.library.library().tracks[0].clone();
+    let context = attic_core::strings::fmt(attic_core::strings::CONTEXT_RADIO, &[&track.title]);
+    super::intents::apply(
+        &mut app,
+        vec![super::intents::UiEvent::Home(vec![
+            crate::screens::home::Intent::StartMix {
+                key: track.key.clone(),
+                context,
+            },
+        ])],
+    );
+    assert_eq!(app.actions.len(), 1);
+    assert!(matches!(
+        &app.actions[0],
+        AppAction::StartRadio { seed, first_keys }
+            if seed.key() == track.key && seed.title() == track.title && first_keys == &vec![track.key.clone()]
+    ));
+}
+
+#[test]
 fn debug_names_cover_the_documented_screens() {
     use super::debug_launch::{LaunchScreen, screen};
     assert!(matches!(
