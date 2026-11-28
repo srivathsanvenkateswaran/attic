@@ -107,11 +107,15 @@ enum AudioHost {
     Generic,
     /// WASAPI: a default-device change arrives as StreamInvalidated or DeviceNotAvailable.
     Wasapi,
+    /// PipeWire with ALSA as fallback: the stream follows the default sink.
+    Linux,
 }
 
 const fn current_host() -> AudioHost {
     if cfg!(target_os = "windows") {
         AudioHost::Wasapi
+    } else if cfg!(target_os = "linux") {
+        AudioHost::Linux
     } else {
         AudioHost::Generic
     }
@@ -135,9 +139,11 @@ fn classify_error(kind: cpal::ErrorKind, host: AudioHost) -> ErrorEffect {
         // real-time promotion only costs latency. Neither means the stream was lost.
         cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied => ErrorEffect::Ignore,
         // WASAPI never rebinds its IAudioClient, so it reports a route change this way instead of
-        // sending DeviceChanged. The two errors mean something else on the other hosts.
-        cpal::ErrorKind::StreamInvalidated | cpal::ErrorKind::DeviceNotAvailable
-            if host == AudioHost::Wasapi =>
+        // sending DeviceChanged. PipeWire reports a removed default sink as DeviceNotAvailable.
+        // These errors mean something else on the other hosts.
+        cpal::ErrorKind::StreamInvalidated if host == AudioHost::Wasapi => ErrorEffect::Reroute,
+        cpal::ErrorKind::DeviceNotAvailable
+            if matches!(host, AudioHost::Wasapi | AudioHost::Linux) =>
         {
             ErrorEffect::Reroute
         }
@@ -556,6 +562,34 @@ mod tests {
         assert_eq!(
             classify_error(cpal::ErrorKind::DeviceNotAvailable, AudioHost::Generic),
             ErrorEffect::Fail
+        );
+        assert_eq!(
+            decide_change(false, true, false, true),
+            OutputDecision::SwitchAndKeepPlaying
+        );
+        assert_eq!(
+            decide_change(false, true, false, false),
+            OutputDecision::SwitchAndPause
+        );
+    }
+
+    #[test]
+    fn pipewire_device_removal_reroutes_instead_of_failing() {
+        // With cpal's pipewire feature on Linux the host follows the default sink. A change of
+        // default arrives as DeviceChanged and its removal as DeviceNotAvailable. Both must take
+        // the reroute path so a plugged-in device keeps playing and an unplugged one pauses.
+        assert_eq!(
+            classify_error(cpal::ErrorKind::DeviceChanged, AudioHost::Linux),
+            ErrorEffect::Reroute
+        );
+        assert_eq!(
+            classify_error(cpal::ErrorKind::DeviceNotAvailable, AudioHost::Linux),
+            ErrorEffect::Reroute
+        );
+        // A PipeWire xrun still does not fail the stream.
+        assert_eq!(
+            classify_error(cpal::ErrorKind::Xrun, AudioHost::Linux),
+            ErrorEffect::Ignore
         );
         assert_eq!(
             decide_change(false, true, false, true),

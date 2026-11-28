@@ -99,6 +99,8 @@ jobs:
             libayatana-appindicator3-dev \
             libxdo-dev \
             libdbus-1-dev \
+            libpipewire-0.3-dev \
+            clang \
             pkg-config \
             cmake
 

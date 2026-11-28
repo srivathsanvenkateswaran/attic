@@ -16,3 +16,8 @@ parking_lot.workspace = true
 thiserror.workspace = true
 log.workspace = true
 serde.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# PipeWire follows the default sink and reports route changes. cpal prefers it over ALSA when the
+# feature is on and still falls back to ALSA when PipeWire is not running.
+cpal = { workspace = true, features = ["pipewire"] }
