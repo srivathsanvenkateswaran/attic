@@ -27,6 +27,7 @@ OutputDir=..\..\dist
 OutputBaseFilename=Attic-{#AppVersion}-setup
 Compression=lzma2
 SolidCompression=yes
+ChangesAssociations=yes
 UninstallDisplayIcon={app}\{#AppExe}
 
 [Files]
