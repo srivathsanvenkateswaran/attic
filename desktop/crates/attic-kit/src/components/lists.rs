@@ -742,7 +742,7 @@ pub fn reorderable_items<T>(
     let order = state.active.then_some(&lift_order[..]);
 
     let rows = virtual_rows(ui, id, items, row_height, order, |ui, index, item, rect| {
-        let response = ui.allocate_rect(rect, Sense::click_and_drag());
+        let response = ui.interact(rect, id.with(index).with("drag"), Sense::click_and_drag());
         let lifted = state.active && index == state.from;
         liftable_cell(ui, index, items.len(), lifted, |ui| {
             cell(ui, index, item, lifted);
