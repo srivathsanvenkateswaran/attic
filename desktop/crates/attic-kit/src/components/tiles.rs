@@ -22,6 +22,9 @@ use crate::shapes::{self, CornerRadii};
 use crate::typography::{TypeStyle, font_name_for};
 use crate::{Symbol, TextStyle};
 
+/// egui treats `usize::MAX` as "do not wrap"; one less wraps with no practical line limit.
+const WRAP_ALL_LINES: usize = usize::MAX - 1;
+
 /// The options of [`tile`], porting `Tile`'s named parameters.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileOpts {
@@ -1556,7 +1559,7 @@ pub fn recap_card(
     let text_width = (card_rect.width() - 24.0 - 20.0 - 16.0 - 72.0).max(1.0);
     let title_size = foundation::measure_text(ui, TextStyle::RecapCardTitle, title, text_width, 2);
     let body_size =
-        foundation::measure_text(ui, TextStyle::BodyMedium, body, text_width, usize::MAX);
+        foundation::measure_text(ui, TextStyle::BodyMedium, body, text_width, WRAP_ALL_LINES);
     let card_height = 20.0 + title_size.y.max(28.0) + 6.0 + body_size.y + 20.0;
     let card_rect = Rect::from_min_size(card_rect.min, vec2(card_rect.width(), card_height));
     let response = ui.allocate_response(
@@ -1599,7 +1602,7 @@ pub fn recap_card(
             vec2(text_rect.width(), body_size.y),
         ),
         Align::LEFT,
-        usize::MAX,
+        WRAP_ALL_LINES,
     );
     let art_rect = Rect::from_center_size(
         pos2(card_rect.max.x - 20.0 - 36.0, card_rect.center().y),
@@ -2335,6 +2338,42 @@ mod tests {
             .inner
         });
         assert!(clicked);
+    }
+
+    #[test]
+    fn recap_card_wraps_the_body_and_grows_with_it() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let body = "18,420 minutes. See your top songs and cards to share.";
+        let mut card = Rect::NOTHING;
+        let painted = painted_text(&ctx, vec2(600.0, 300.0), |ui| {
+            ui.allocate_ui_with_layout(vec2(408.0, 300.0), Layout::top_down(Align::LEFT), |ui| {
+                card = recap_card(ui, "Your 2026 so far", body, |ui, size| {
+                    ui.allocate_space(vec2(size, size));
+                })
+                .rect;
+            });
+        });
+        let wrapped = painted
+            .iter()
+            .find(|(_, text, _)| text.contains("18,420 minutes"))
+            .expect("the body is painted");
+        assert!(
+            wrapped.0.height() > 20.0,
+            "the body takes more than one line: {:?}",
+            wrapped.0
+        );
+        assert!(
+            card.height() >= 20.0 + 28.0 + 6.0 + wrapped.0.height() + 20.0 - 1.0,
+            "the card grows to the wrapped body: {:?}",
+            card
+        );
+        assert!(
+            wrapped.0.min.x >= card.min.x + 24.0 - 1.0
+                && wrapped.0.max.x <= card.max.x - 20.0 - 16.0 - 72.0 + 1.0,
+            "the body stays clear of the art: {:?}",
+            wrapped.0
+        );
     }
 
     #[test]
