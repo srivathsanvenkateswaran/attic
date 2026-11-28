@@ -174,6 +174,12 @@ impl Canvas {
             .height()
     }
 
+    /// Paint a galley at a point. `ui.put` centres the label in its child layout.
+    fn galley(self, ui: &Ui, at: Pos2, job: LayoutJob, color: Color32) {
+        let galley = ui.painter().layout_job(job);
+        ui.painter().galley(at, galley, color);
+    }
+
     /// Text at the rect's top, wrapping up to `lines`.
     fn text(
         self,
@@ -188,10 +194,10 @@ impl Canvas {
             return;
         }
         let job = self.job(style, text, color, rect.width(), lines);
-        ui.put(rect, egui::Label::new(job).selectable(false));
+        self.galley(ui, rect.min, job, color);
     }
 
-    /// Text centred vertically in the rect.
+    /// Text centred in the rect.
     fn text_center(
         self,
         ui: &mut Ui,
@@ -205,12 +211,12 @@ impl Canvas {
             return;
         }
         let job = self.job(style, text, color, rect.width(), lines);
-        let height = ui.painter().layout_job(job.clone()).rect.height();
-        let at = Rect::from_min_size(
-            pos2(rect.min.x, rect.center().y - height * 0.5),
-            vec2(rect.width(), height),
+        let galley = ui.painter().layout_job(job);
+        let at = pos2(
+            rect.center().x - galley.rect.width() * 0.5,
+            rect.center().y - galley.rect.height() * 0.5,
         );
-        ui.put(at, egui::Label::new(job).selectable(false));
+        ui.painter().galley(at, galley, color);
     }
 
     /// One line, shrunk to fit instead of wrapping or eliding.
@@ -240,16 +246,13 @@ impl Canvas {
             job = LayoutJob::single_section(text.to_owned(), format);
             job.wrap.max_width = f32::INFINITY;
         }
-        if center {
-            let height = ui.painter().layout_job(job.clone()).rect.height();
-            let at = Rect::from_min_size(
-                pos2(rect.min.x, rect.center().y - height * 0.5),
-                rect.size(),
-            );
-            ui.put(at, egui::Label::new(job).selectable(false));
+        let galley = ui.painter().layout_job(job);
+        let y = if center {
+            rect.center().y - galley.rect.height() * 0.5
         } else {
-            ui.put(rect, egui::Label::new(job).selectable(false));
-        }
+            rect.min.y
+        };
+        ui.painter().galley(pos2(rect.min.x, y), galley, color);
     }
 
     /// A square cover at a canvas rect. The texture is asked for at the drawn size.

@@ -69,6 +69,9 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 }
 
 /// Text at an exact rect, through the kit's job and font.
+///
+/// The galley is painted at the rect's start edge. `ui.put` would centre the label in a
+/// centred-and-justified child layout and advance the page's cursor.
 fn put(
     ui: &mut Ui,
     rect: Rect,
@@ -82,16 +85,34 @@ fn put(
         return;
     }
     let job = text_job(style, text, color, rect.width(), lines, Align::LEFT);
-    let height = ui.painter().layout_job(job.clone()).rect.height();
-    let at = if center && height < rect.height() {
-        Rect::from_min_size(
-            pos2(rect.min.x, rect.center().y - height * 0.5),
-            rect.size(),
-        )
+    let galley = ui.painter().layout_job(job);
+    let y = if center {
+        rect.center().y - galley.rect.height() * 0.5
     } else {
-        rect
+        rect.min.y
     };
-    ui.put(at, egui::Label::new(job).selectable(false));
+    ui.painter().galley(pos2(rect.min.x, y), galley, color);
+}
+
+/// Text centred in its rect, for figures in stat cells.
+fn put_centered(
+    ui: &mut Ui,
+    rect: Rect,
+    style: TextStyle,
+    text: &str,
+    color: egui::Color32,
+    lines: usize,
+) {
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let job = text_job(style, text, color, rect.width(), lines, Align::LEFT);
+    let galley = ui.painter().layout_job(job);
+    let at = pos2(
+        rect.center().x - galley.rect.width() * 0.5,
+        rect.center().y - galley.rect.height() * 0.5,
+    );
+    ui.painter().galley(at, galley, color);
 }
 
 /// The column's left edge and width in a content area.
@@ -421,8 +442,13 @@ fn deck(ui: &mut Ui, at: Pos2, model: &RecapModel, covers: &dyn ScreenCovers) {
         );
         let inner = Rect::from_min_size(origin + vec2(3.0, 3.0), vec2(w, h));
         let card_data = build_card(card, data);
+        // `draw_card` narrows the clip rect of the ui it is given. Give each card its own child
+        // ui so the deck cannot clip the stats and the rest of the page, and don't let the card's
+        // own cursor advance the page's cursor.
+        let mut card_ui = ui.new_child(UiBuilder::new().max_rect(inner));
+        card_ui.spacing_mut().item_spacing = Vec2::ZERO;
         draw_card(
-            ui,
+            &mut card_ui,
             &card_data,
             covers,
             inner,
@@ -454,7 +480,7 @@ fn stat_cell(ui: &mut Ui, cell: StatCell<'_>) {
     attic_kit::shapes::paint_filled(ui.painter(), &outline, cell.fill);
     let text_w = rect.width() - 2.0 * cell.side;
     let label_h = measure_text(ui, cell.label_style, cell.label, text_w, 1).y;
-    put(
+    put_centered(
         ui,
         Rect::from_min_size(
             pos2(rect.min.x + cell.side, rect.center().y - 38.0),
@@ -464,9 +490,8 @@ fn stat_cell(ui: &mut Ui, cell: StatCell<'_>) {
         &cell.value,
         cell.ink,
         1,
-        true,
     );
-    put(
+    put_centered(
         ui,
         Rect::from_min_size(
             pos2(rect.min.x + cell.side, rect.center().y + 12.0),
@@ -476,7 +501,6 @@ fn stat_cell(ui: &mut Ui, cell: StatCell<'_>) {
         cell.label,
         cell.label_ink,
         1,
-        false,
     );
 }
 
@@ -557,7 +581,7 @@ fn stats(ui: &mut Ui, data: &crate::model::recap::RecapData, labels: &RecapStatL
             .0;
         let outline = COOKIE.outline(rect, 0.0);
         attic_kit::shapes::paint_filled(ui.painter(), &outline, colors.primary_container);
-        put(
+        put_centered(
             ui,
             Rect::from_min_size(
                 pos2(rect.min.x + 10.0, rect.center().y - 30.0),
@@ -567,9 +591,8 @@ fn stats(ui: &mut Ui, data: &crate::model::recap::RecapData, labels: &RecapStatL
             &grouped(data.recap.artist_count as i64),
             colors.on_primary_container,
             1,
-            true,
         );
-        put(
+        put_centered(
             ui,
             Rect::from_min_size(
                 pos2(rect.min.x + 10.0, rect.center().y + 12.0),
@@ -579,7 +602,6 @@ fn stats(ui: &mut Ui, data: &crate::model::recap::RecapData, labels: &RecapStatL
             &labels.artists,
             colors.on_primary_container,
             1,
-            false,
         );
         stat_cell(
             ui,

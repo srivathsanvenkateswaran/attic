@@ -255,6 +255,17 @@ mod screenshots {
     }
 
     #[test]
+    fn recap_page_full_length() {
+        let model = test_data::page();
+        save(
+            "recap-page-full",
+            shots::shoot("recap-page-full", 1280.0, 2400.0, false, move |ui| {
+                let _ = show(ui, &model, &NoCovers);
+            }),
+        );
+    }
+
+    #[test]
     fn recap_story() {
         let model = test_data::story();
         for (name, width, height, dark) in [
