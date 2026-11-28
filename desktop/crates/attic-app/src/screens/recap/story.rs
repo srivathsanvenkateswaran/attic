@@ -111,9 +111,10 @@ fn put(
     ui.painter().galley(pos2(rect.min.x, y), galley, color);
 }
 
-/// The phone frame: as tall as the window allows below the title strip.
+/// The phone frame: as tall as the window allows below the title strip. The overlay `Area` shrinks
+/// to what its contents allocate, so the frame comes from the viewport, not the area's last size.
 fn frame_rect(ui: &Ui) -> Rect {
-    let full = ui.available_rect_before_wrap();
+    let full = ui.ctx().viewport_rect();
     let height = (full.height() - space::TITLE_STRIP).max(0.0);
     let width = height * 411.0 / 914.0;
     Rect::from_center_size(
@@ -160,6 +161,11 @@ pub fn show_story(
 ) -> Vec<StoryIntent> {
     let mut intents = Vec::new();
     let frame = frame_rect(ui);
+    // Keep the overlay area at window height; the cards are placed by rect and do not grow it.
+    ui.allocate_space(Vec2::new(
+        0.0,
+        (ui.ctx().viewport_rect().height() - space::TITLE_STRIP).max(0.0),
+    ));
     let Some(page) = model.current() else {
         return intents;
     };
@@ -203,7 +209,7 @@ pub fn show_story(
             colors.surface_container
         };
         ui.painter()
-            .rect_filled(ui.available_rect_before_wrap(), 0.0, ground);
+            .rect_filled(ui.ctx().viewport_rect(), 0.0, ground);
 
         let mut body = ui.new_child(UiBuilder::new().max_rect(frame));
         body.spacing_mut().item_spacing = Vec2::ZERO;
