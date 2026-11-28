@@ -440,6 +440,7 @@ mod tests {
     use attic_core::{RawTrack, Track, library_builder};
     use attic_kit::Scheme;
     use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2};
+    use egui_kittest::{Harness, kittest::Queryable};
 
     use super::*;
     use crate::model::search::{NoResults, SearchResults};
@@ -629,6 +630,28 @@ mod tests {
         intents
     }
 
+    fn click_label(
+        model: &SearchModel,
+        state: &mut SearchViewState,
+        size: Vec2,
+        label: &str,
+    ) -> Vec<SearchIntent> {
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_accessibility_check(false)
+            .with_context_setup(attic_kit::install)
+            .build_ui_state(
+                |ui, intents: &mut Vec<SearchIntent>| {
+                    intents.extend(show(ui, model, &NoCovers, state));
+                },
+                Vec::new(),
+            );
+        harness.run_steps(2);
+        harness.get_by_label(label).click();
+        harness.run_steps(2);
+        harness.state().clone()
+    }
+
     fn click(at: Pos2) -> Vec<Event> {
         vec![
             Event::PointerMoved(at),
@@ -746,7 +769,8 @@ mod tests {
         };
         assert!(frame(&ctx, &model, &mut state, Vec::new()).is_empty());
 
-        let intents = frame(&ctx, &model, &mut state, click(Pos2::new(209.0, 200.0)));
+        let label = strings::fmt(strings::MORE_OPTIONS_FOR_CD, &[&"Kadai Kaatu"]);
+        let intents = click_label(&model, &mut state, Vec2::new(1184.0, 800.0), &label);
         assert_eq!(
             intents,
             vec![SearchIntent::SongMenu {
