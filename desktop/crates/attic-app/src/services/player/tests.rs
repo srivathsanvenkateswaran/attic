@@ -26,7 +26,7 @@ use crate::services::radio::{PlayerRadioFeed, RadioController};
 use super::{
     EqPill, PlayerCommand, PlayerEvent, PlayerSources, PlayerState, RadioFeed, RadioSeed,
     RadioStart, RepeatMode,
-    service::{EnginePort, PlayerCore},
+    service::{EnginePort, PlayerCore, now_playing_fields},
 };
 
 struct FakePort {
@@ -72,6 +72,40 @@ impl EnginePort for FakePort {
     fn state(&self) -> EngineState {
         self.state.lock().clone()
     }
+}
+
+#[test]
+fn windows_metadata_clears_stale_fields_and_uses_a_placeholder_cover() {
+    let placeholder = Path::new("/assets/attic.png");
+    let fields = now_playing_fields("Song", Some("Artist"), None, None, Some(placeholder), true);
+    assert_eq!(fields.title, "Song");
+    assert_eq!(fields.artist, Some("Artist"));
+    // souvlaki's Windows backend skips None fields, so blank text must be sent as "".
+    assert_eq!(fields.album, Some(""));
+    assert_eq!(fields.cover, Some(placeholder));
+
+    let blank = now_playing_fields("Song", Some(""), Some(""), None, Some(placeholder), true);
+    assert_eq!(blank.artist, Some(""));
+    assert_eq!(blank.album, Some(""));
+    assert_eq!(blank.cover, Some(placeholder));
+
+    // A real cover wins over the placeholder.
+    let cover = Path::new("/music/song.jpg");
+    let with_cover = now_playing_fields(
+        "Song",
+        Some("Artist"),
+        Some("Album"),
+        Some(cover),
+        Some(placeholder),
+        true,
+    );
+    assert_eq!(with_cover.cover, Some(cover));
+
+    // macOS and Linux keep sending None for values the song does not have.
+    let other = now_playing_fields("Song", Some(""), Some(""), None, Some(placeholder), false);
+    assert_eq!(other.artist, None);
+    assert_eq!(other.album, None);
+    assert_eq!(other.cover, None);
 }
 
 fn load_key(commands: &[EngineCommand]) -> Option<(String, i64, bool)> {

@@ -529,13 +529,15 @@ fn output_loss_pauses_and_keeps_the_position() {
         sample_rate: RATE,
         channels: CHANNELS,
     };
-    assert!(apply_output_change(
+    let reaction = apply_output_change(
         &mut sink,
         OutputChange::ReopenedPaused(format, ring, "unplugged".to_owned()),
         &mut producer,
         &mut block,
         &mut events,
-    ));
+    );
+    assert!(reaction.state_due);
+    assert!(!reaction.close_output);
 
     let after = sink.state();
     assert!(!after.playing);
@@ -577,22 +579,28 @@ fn a_new_device_keeps_playing_but_a_lost_stream_pauses() {
     let mut producer = Some(ring);
     let mut block = vec![0.0; 512 * CHANNELS];
 
-    assert!(apply_output_change(
+    let reopened = apply_output_change(
         &mut sink,
         OutputChange::Reopened(format, rtrb::RingBuffer::new(65_536).0),
         &mut producer,
         &mut block,
         &mut events,
-    ));
+    );
+    assert!(reopened.state_due);
+    assert!(!reopened.close_output);
     assert!(sink.state().playing);
 
-    assert!(apply_output_change(
+    let lost = apply_output_change(
         &mut sink,
         OutputChange::Lost("no default device".to_owned()),
         &mut producer,
         &mut block,
         &mut events,
-    ));
+    );
+    assert!(lost.state_due);
+    // A lost stream must be dropped, or `poll` is never called and a later Play renders into a
+    // dead ring. Dropping it lets the 250 ms poll reopen the stream.
+    assert!(lost.close_output);
     assert!(!sink.state().playing);
     assert!(producer.is_none());
 }

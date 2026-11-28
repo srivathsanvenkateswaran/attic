@@ -10,7 +10,7 @@ The Linux port is assembled on macOS from the same workspace as the macOS app. I
 | `rfd` 0.18 | left at its defaults, `xdg-portal` and `wayland` | File dialogs go through the XDG Desktop Portal, not GTK. This version of `rfd` does not use `ashpd`; it declares the portal D-Bus calls itself, loads libdbus at runtime and falls back to Zenity. A GTK build dependency is avoided, but a portal backend and Zenity are still needed at runtime. |
 | `tray-icon` 0.27 | left at its default, `libappindicator` | The tray needs GTK 3 development files at build time and either `libayatana-appindicator3.so.1` or `libappindicator3.so.1` at runtime. Its `libappindicator` feature turns on `muda/gtk3`, so the native menus need GTK as well. The alternative `ksni` backend removes GTK, but it delivers tray click events and would change the click behaviour this app relies on, so it was not chosen. |
 | `eframe` 0.37, `winit` 0.30 | defaults: `wgpu`, `x11`, `wayland` | winit loads X11 and Wayland libraries at runtime. wgpu needs a Vulkan loader and driver, or Mesa. Checking `attic-platform` on its own makes `rfd` ask pkg-config for `wayland-client`; a full app build also enables winit's `wayland-dlopen` and skips that probe. |
-| `cpal` 0.18 | default ALSA backend | `alsa-sys` asks pkg-config for ALSA at build time. On a PipeWire system, install `pipewire-alsa` so ALSA applications have a device. |
+| `cpal` 0.18 | `pipewire` feature on Linux, ALSA still built | cpal prefers PipeWire and falls back to ALSA. PipeWire follows the default sink and reports route changes, so unplugging headphones pauses playback. The PipeWire bindings need `libpipewire-0.3-dev` and `clang` at build time. `alsa-sys` still asks pkg-config for ALSA; install `pipewire-alsa` to give the ALSA fallback a device. |
 | `rusqlite` (bundled), the Opus build | build tools | Bundled SQLite and libopus compile C and need a compiler, `cmake` and `pkg-config`. |
 
 ## Build packages
@@ -19,17 +19,17 @@ Ubuntu 24.04:
 
 ```sh
 sudo apt update
-sudo apt install build-essential cmake pkg-config \
+sudo apt install build-essential cmake pkg-config clang \
   libgtk-3-dev libayatana-appindicator3-dev \
-  libasound2-dev libwayland-dev
+  libasound2-dev libpipewire-0.3-dev libwayland-dev
 ```
 
 Fedora 40:
 
 ```sh
-sudo dnf install gcc gcc-c++ cmake pkgconf-pkg-config \
+sudo dnf install gcc gcc-c++ cmake pkgconf-pkg-config clang \
   gtk3-devel libayatana-appindicator-gtk3-devel \
-  alsa-lib-devel wayland-devel
+  alsa-lib-devel pipewire-devel wayland-devel
 ```
 
 ## Runtime packages

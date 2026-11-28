@@ -193,17 +193,18 @@ jobs:
           workspaces: desktop
           key: ${{ env.CACHE_KEY }}
 
-      # The list comes from desktop/docs/LINUX.md. souvlaki uses zbus, so no libdbus headers; muda
-      # and tray-icon still need GTK and appindicator (the ksni switch has not landed). winit uses
-      # wayland-sys, which needs the Wayland headers at build time.
+      # The list comes from desktop/docs/LINUX.md. MPRIS and the tray (ksni) use zbus, so no libdbus
+      # or appindicator headers; rfd still builds its GTK dialogs. winit needs the Wayland headers and
+      # cpal's PipeWire backend needs libpipewire and clang.
       - name: Install Linux build libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             libasound2-dev \
             libgtk-3-dev \
-            libayatana-appindicator3-dev \
             libwayland-dev \
+            libpipewire-0.3-dev \
+            clang \
             pkg-config \
             cmake
 
@@ -244,8 +245,9 @@ jobs:
           sudo apt-get install -y \
             libasound2-dev \
             libgtk-3-dev \
-            libayatana-appindicator3-dev \
             libwayland-dev \
+            libpipewire-0.3-dev \
+            clang \
             pkg-config \
             cmake
 
