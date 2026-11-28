@@ -12,6 +12,7 @@ use egui::{Event, Key, Modifiers, Pos2, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
+use crate::model::settings::backup::BackupStatus;
 use crate::route::{Dialog, Overlay, PopupMenu, Route, Tab};
 use crate::services::Services;
 use crate::services::player::PlayerCommand;
@@ -127,6 +128,19 @@ fn press_key(h: &mut Harness<'_, AtticApp>, key: Key) {
 fn dispatch(h: &mut Harness<'_, AtticApp>, action: AppAction) {
     h.state_mut().actions.push(action);
     settle(h);
+}
+
+#[test]
+fn backup_status_reaches_the_settings_rows() {
+    let mut app = test_app();
+    app.backup_status = BackupStatus::Reading;
+    let rows = super::draw::test_backup_rows(&app);
+    assert!(!rows.enabled);
+    assert_eq!(None, rows.save_status);
+    assert_eq!(
+        Some(attic_core::strings::SETTINGS_BACKUP_RESTORING),
+        rows.restore_status
+    );
 }
 
 #[test]

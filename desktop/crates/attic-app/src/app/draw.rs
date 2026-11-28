@@ -66,6 +66,7 @@ struct Snapshots {
     scan: ScanStatus,
     saved_lyrics: HashSet<String>,
     bulk_lyrics: BulkStatus,
+    backup: BackupStatus,
     settings: crate::model::settings::settings::SettingsValues,
     mood_prompt_dismissed: bool,
 }
@@ -126,6 +127,7 @@ impl Snapshots {
                 .into_iter()
                 .collect(),
             bulk_lyrics: app.services.lyrics.bulk_status(),
+            backup: app.backup_status.clone(),
             settings: crate::model::settings::settings::SettingsValues {
                 theme_mode: app.theme,
                 autoplay: store.autoplay().unwrap_or(true),
@@ -347,7 +349,7 @@ fn build_settings(snaps: &Snapshots, _views: &UiState) -> SettingsState {
         analysis: &snaps.analysis,
         equaliser: &eq_row,
         interests: &snaps.interests,
-        backup: &BackupStatus::Idle,
+        backup: &snaps.backup,
         last_scan_at: snaps.scan.last_scan_at,
         home: snaps.home.as_deref(),
     })
@@ -1072,6 +1074,13 @@ pub(crate) fn test_popup_models(app: &AtticApp) -> (bool, bool) {
 pub(crate) fn test_rescan_summary(app: &AtticApp) -> String {
     let snaps = Snapshots::new(app);
     build_settings(&snaps, &app.views).rescan.summary
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn test_backup_rows(app: &AtticApp) -> crate::model::settings::settings::BackupRows {
+    let snaps = Snapshots::new(app);
+    build_settings(&snaps, &app.views).backup
 }
 
 fn draw_dialog(

@@ -41,6 +41,7 @@ use self::screenshot::Screenshot;
 
 use crate::covers::CoverTextures;
 use crate::model::recap::StoryModel;
+use crate::model::settings::backup::BackupStatus;
 use crate::route::Router;
 use crate::screens::recap::StoryViewState;
 use crate::services::Services;
@@ -86,6 +87,9 @@ pub struct AtticApp {
     pub tray: Option<Tray>,
     pub media: Option<MediaControls>,
     pub pending: actions::PendingFiles,
+    /// Where backing up or restoring has got to. Lives here, not in a screen, so leaving Settings
+    /// keeps the dialog that is due.
+    pub backup_status: BackupStatus,
     pub restore_path: Option<PathBuf>,
     pub debug: DebugLaunch,
     pub window: WindowState,
@@ -224,6 +228,7 @@ impl AtticApp {
             tray,
             media,
             pending: actions::PendingFiles::default(),
+            backup_status: BackupStatus::Idle,
             restore_path: None,
             library_rx,
             equaliser_rx,
