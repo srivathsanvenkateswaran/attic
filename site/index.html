@@ -640,6 +640,10 @@
             <dd>Both styles are drawn in <a href="https://github.com/srivathsanvenkateswaran/attic/tree/main/design"><code>design/</code></a> as FigCraft files: every screen in light and dark, the components, and the colour, type and shape foundations. FigCraft is free and open source.</dd>
           </div>
           <div>
+            <dt>Desktop app</dt>
+            <dd>Attic for desktop, written in Rust, lives in <a href="https://github.com/srivathsanvenkateswaran/attic/tree/main/desktop"><code>desktop/</code></a>. It runs on macOS; Windows and Linux builds haven't been tested on real machines yet, so reports from those systems help. There is no download yet.</dd>
+          </div>
+          <div>
             <dt>Licences</dt>
             <dd>Song analysis uses the Discogs-EffNet model by the Music Technology Group, Universitat Pompeu Fabra, and mood scores use nine of the MTG's Essentia classifier models trained on it, all licensed for non-commercial use, and ONNX Runtime under the MIT License. The Onest and Google Sans Flex fonts are under the SIL Open Font License and the Material Symbols icons under the Apache License 2.0. <a href="https://github.com/srivathsanvenkateswaran/attic/tree/main/third_party">See the notices</a>.</dd>
           </div>
@@ -653,7 +657,11 @@
         <div class="faq-list">
           <details>
             <summary>Is there an iPhone version?</summary>
-            <p>No. Attic is for Android only.</p>
+            <p>No. Attic is for Android, with a <a href="#desktop-faq">desktop version</a> on the way.</p>
+          </details>
+          <details id="desktop-faq">
+            <summary>Is there a desktop version?</summary>
+            <p>It's coming, with no download yet. Attic for desktop has the same library, radio, mixes, mood mixes, transitions, equaliser and lyrics, in the Expressive style, light and dark. You add your music folders, a mini player sits in the macOS menu bar, the keyboard's media keys work, and backup files move between the phone and the computer in both directions. As on the phone, nothing leaves the computer except lyrics lookups. It has been built and run on macOS 13.4 or later. Windows and Linux builds are coming; they haven't been tested on real machines yet. The source and build steps are in <a href="https://github.com/srivathsanvenkateswaran/attic/tree/main/desktop"><code>desktop/</code></a> on GitHub.</p>
           </details>
           <details>
             <summary>Does it stream music?</summary>
