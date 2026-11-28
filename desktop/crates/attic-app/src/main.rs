@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 mod app;
+mod covers;
 mod model;
 mod route;
 mod screens;
