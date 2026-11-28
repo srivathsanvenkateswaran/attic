@@ -74,12 +74,30 @@ pub struct ScanStats {
     pub skipped: usize,
 }
 
+/// A music folder the walk could not list because the system refused access.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionDenied {
+    pub path: PathBuf,
+}
+
+impl PermissionDenied {
+    /// The added folder an unreadable walk entry belongs to, when the reason is refused access.
+    pub fn of_entry(error: &walkdir::Error, root: &Path) -> Option<Self> {
+        let denied = error.io_error()?.kind() == std::io::ErrorKind::PermissionDenied;
+        denied.then(|| Self {
+            path: root.to_path_buf(),
+        })
+    }
+}
+
 /// The tracks found in one scan and their ReplayGain tags, keyed by `relative_path + display_name`.
 #[derive(Debug, Clone)]
 pub struct ScanResult {
     pub tracks: Vec<RawTrack>,
     pub replay_gain: HashMap<String, ReplayGainTags>,
     pub stats: ScanStats,
+    /// Folders the system refused to list, so the app can offer its privacy settings.
+    pub denied: Vec<PermissionDenied>,
 }
 
 /// Scans every added folder, reading tags in parallel and reusing the cache for unchanged files.
@@ -90,7 +108,7 @@ pub fn scan(
     mut on_progress: impl FnMut(ScanProgress),
 ) -> Result<ScanResult, ScanError> {
     let cache = load_cache(cache_dir)?;
-    let candidates = find_files(roots, &mut on_progress);
+    let (candidates, denied) = find_files(roots, &mut on_progress);
     let (stats, resolved) = read_tags(candidates, &cache, &mut on_progress);
 
     let mut tracks = Vec::with_capacity(resolved.len());
@@ -122,6 +140,7 @@ pub fn scan(
         tracks,
         replay_gain,
         stats,
+        denied,
     })
 }
 
@@ -142,9 +161,14 @@ struct Candidate {
     date_added_sec: i64,
 }
 
-/// Walks the roots, pruning hidden and excluded folders and keeping playable files.
-fn find_files(roots: &Roots, on_progress: &mut impl FnMut(ScanProgress)) -> Vec<Candidate> {
+/// Walks the roots, pruning hidden and excluded folders and keeping playable files. Refused folders
+/// come back beside the candidates, so one unreadable folder does not hide the rest of the library.
+fn find_files(
+    roots: &Roots,
+    on_progress: &mut impl FnMut(ScanProgress),
+) -> (Vec<Candidate>, Vec<PermissionDenied>) {
     let mut candidates = Vec::new();
+    let mut denied: Vec<PermissionDenied> = Vec::new();
     let mut files_seen = 0usize;
     for root in roots.list() {
         if !root.path.is_dir() {
@@ -158,8 +182,13 @@ fn find_files(roots: &Roots, on_progress: &mut impl FnMut(ScanProgress)) -> Vec<
         {
             let entry = match entry {
                 Ok(entry) => entry,
-                Err(e) => {
-                    log::warn!("skipping unreadable folder entry: {e}");
+                Err(error) => {
+                    if let Some(reason) = PermissionDenied::of_entry(&error, &root.path)
+                        && !denied.contains(&reason)
+                    {
+                        denied.push(reason);
+                    }
+                    log::warn!("skipping unreadable folder entry: {error}");
                     continue;
                 }
             };
@@ -207,7 +236,7 @@ fn find_files(roots: &Roots, on_progress: &mut impl FnMut(ScanProgress)) -> Vec<
         }
     }
     candidates.sort_by(|a, b| a.path.cmp(&b.path));
-    candidates
+    (candidates, denied)
 }
 
 type ResolvedFiles = Vec<(Candidate, (FileTags, ReplayGainTags))>;

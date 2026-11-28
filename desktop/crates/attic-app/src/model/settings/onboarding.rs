@@ -226,6 +226,7 @@ mod tests {
             path: PathBuf::from(path),
             volume: String::new(),
             missing,
+            denied: false,
             songs,
         }
     }

@@ -28,7 +28,7 @@ use crate::screens::song_menu::SongMenuIntent;
 use crate::services::player::RadioSeed;
 
 use super::AtticApp;
-use super::actions::{AppAction, PRIVACY_URL};
+use super::actions::{AppAction, PRIVACY_SETTINGS_URL};
 use super::state::SongMenuContext;
 
 /// What a frame asked for. Each variant holds one screen's intents, so the mapping stays beside the
@@ -196,6 +196,12 @@ fn song_seed(app: &AtticApp, key: &str, context: Option<&str>) -> RadioSeed {
     }
 }
 
+/// The song's language as the menu shows it, including any guess from the library.
+fn language_for_key(app: &AtticApp, key: &str) -> Option<String> {
+    let track = app.services.library.library().track(key)?.clone();
+    super::draw::resolved_language(app, &track, key)
+}
+
 fn open_menu_at(
     app: &mut AtticApp,
     key: String,
@@ -223,12 +229,7 @@ fn open_menu_at(
         }
         MenuReplacement::LanguagePicker => {
             let key = app.views.song_menu_context.key.clone();
-            let current = app
-                .services
-                .user_data
-                .snapshot()
-                .language(&key)
-                .map(str::to_owned);
+            let current = language_for_key(app, &key);
             app.router.open_dialog(Dialog::Language { key, current });
         }
         MenuReplacement::SleepTimer => app.router.open_dialog(Dialog::SleepTimer),
@@ -388,7 +389,12 @@ fn home(app: &mut AtticApp, events: Vec<crate::screens::home::Intent>) {
                 app.views.settings.scroll_to = None;
                 act(app, AppAction::Navigate(Route::Settings));
             }
-            Intent::OpenPrivacySettings => act(app, AppAction::OpenUrl(PRIVACY_URL.to_owned())),
+            Intent::OpenPrivacySettings => {
+                // The pane only exists on macOS; other systems get the generic explanation and no link.
+                if cfg!(target_os = "macos") {
+                    act(app, AppAction::OpenUrl(PRIVACY_SETTINGS_URL.to_owned()));
+                }
+            }
             Intent::DismissFolderProblem { key } => {
                 app.ctx.data_mut(|data| {
                     data.insert_temp(egui::Id::NULL.with("home/dismissed_folder_problem"), key);
@@ -1123,7 +1129,9 @@ fn empty(app: &mut AtticApp, events: Vec<EmptyIntent>) {
             }
             EmptyIntent::LibrarySettings => act(app, AppAction::Navigate(Route::Settings)),
             EmptyIntent::OpenPrivacySettings => {
-                act(app, AppAction::OpenUrl(PRIVACY_URL.to_owned()))
+                if cfg!(target_os = "macos") {
+                    act(app, AppAction::OpenUrl(PRIVACY_SETTINGS_URL.to_owned()));
+                }
             }
         }
     }
@@ -1145,12 +1153,7 @@ fn song_menu(app: &mut AtticApp, events: Vec<SongMenuIntent>) {
             SongMenuIntent::ToggleLike(key) => act(app, AppAction::ToggleLike { key }),
             SongMenuIntent::AddToPlaylist(key) => open_playlist_picker(app, vec![key]),
             SongMenuIntent::PickLanguage(key) => {
-                let current = app
-                    .services
-                    .user_data
-                    .snapshot()
-                    .language(&key)
-                    .map(str::to_owned);
+                let current = language_for_key(app, &key);
                 app.router.open_dialog(Dialog::Language { key, current });
             }
             SongMenuIntent::RemoveFromPlaylist { key, playlist_id } => {
@@ -1346,6 +1349,8 @@ fn sleep_timer(app: &mut AtticApp, events: Vec<SleepTimerIntent>) {
         match intent {
             SleepTimerIntent::Choose(choice) => {
                 act(app, AppAction::SetSleepTimer(choice));
+                app.router
+                    .snackbar(crate::model::settings::sleep_timer::choice_message(choice));
                 act(app, AppAction::CloseDialog);
             }
             SleepTimerIntent::Cancel => act(app, AppAction::CloseDialog),

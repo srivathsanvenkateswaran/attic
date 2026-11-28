@@ -23,8 +23,8 @@ use crate::model::settings::equaliser::{EqualiserPageState, EqualiserSheetState}
 use crate::model::settings::licences::{self, LicenceState, OpenSourceNotice};
 use crate::model::settings::settings::SettingsState;
 use crate::model::sheets::{
-    AddSongsModel, EqualiserMenuInfo, LanguagePickerModel, PlaylistNameModel, ShareModel,
-    TrackMenuInput, TrackMenuModel,
+    AddSongsModel, LanguagePickerModel, PlaylistNameModel, ShareModel, TrackMenuInput,
+    TrackMenuModel,
 };
 use crate::model::shell::{
     Destination, Overlays, ShellInputs, ShellModel, WindowState as AppWindowState,
@@ -36,7 +36,7 @@ use crate::services::equaliser::UserPreset;
 use crate::services::home::Feed;
 use crate::services::library::{FolderState, ScanStatus};
 use crate::services::lyrics::{BulkStatus, LyricsSnapshot};
-use crate::services::player::{EqPill, PlayerState};
+use crate::services::player::PlayerState;
 use crate::services::user_data::UserDataSnapshot;
 use crate::shell::frame::{ShellSlots, ShellSnackbar};
 
@@ -57,7 +57,6 @@ struct Snapshots {
     genres: Option<Arc<Vec<attic_core::genres::Genre>>>,
     equaliser: EqualiserState,
     presets: Vec<UserPreset>,
-    eq_preset_name: String,
     home: Option<PathBuf>,
     recent: Vec<String>,
     radio_seed: Option<String>,
@@ -116,10 +115,6 @@ impl Snapshots {
             genres: app.services.genres.genres(),
             equaliser: app.services.equaliser.state(),
             presets: app.services.equaliser.user_presets(),
-            eq_preset_name: crate::model::settings::equaliser::preset_name_of(
-                app.services.equaliser.default_curve(),
-                &app.services.equaliser.user_presets(),
-            ),
             home: std::env::var_os("HOME").map(PathBuf::from),
             recent: app.services.user_data.recent_keys().unwrap_or_default(),
             radio_seed,
@@ -546,11 +541,7 @@ fn build_dialog(
             DialogModel::Language(crate::model::sheets::build_language_picker(
                 current.as_deref(),
                 library.track(key).map(|track| track.title.as_str()),
-                if snaps.user.languages.contains_key(key) {
-                    crate::model::sheets::LanguageSource::Manual
-                } else {
-                    crate::model::sheets::LanguageSource::Guessed
-                },
+                crate::model::sheets::LanguageSource::of(snaps.user.language_source(key)),
             ))
         }
         Dialog::Share { key } => {
@@ -560,20 +551,39 @@ fn build_dialog(
     })
 }
 
+/// The language a song resolves to, including the folder, album and lyrics guesses. The picker and
+/// the song menu both use this, so an unlabelled song shows the same code in both places.
+pub(crate) fn resolved_language(
+    app: &AtticApp,
+    track: &attic_core::models::Track,
+    key: &str,
+) -> Option<String> {
+    let lyrics = app.services.store.lyrics(key).unwrap_or(None);
+    let text = lyrics
+        .as_ref()
+        .and_then(|row| row.plain.as_deref().or(row.synced.as_deref()));
+    app.services.user_data.resolved_language(
+        track.folder.as_deref(),
+        track.album.as_deref(),
+        key,
+        text,
+        lyrics.as_ref().is_some_and(|row| row.instrumental),
+    )
+}
+
 fn build_track_menu(app: &AtticApp, snaps: &Snapshots, key: &str) -> Option<TrackMenuModel> {
     let library = &*snaps.library;
     let track = library.track(key)?;
     let context = &app.views.song_menu_context;
-    let language = snaps.user.language(key);
-    let eq = &snaps.equaliser;
-    let info = EqualiserMenuInfo {
-        on: eq.on,
-        pill: match snaps.player.eq_pill {
-            EqPill::Song | EqPill::Album => crate::services::equaliser::EqPill::Song,
-            EqPill::Default | EqPill::None => crate::services::equaliser::EqPill::Default,
+    let language = resolved_language(app, track, key);
+    let equaliser = crate::model::settings::equaliser::build_menu_state(
+        &crate::model::settings::equaliser::MenuInput {
+            state: &snaps.equaliser,
+            user_presets: &snaps.presets,
+            track,
+            library,
         },
-        preset_name: &snaps.eq_preset_name,
-    };
+    );
     Some(crate::model::sheets::build_track_menu(
         track,
         library,
@@ -583,8 +593,8 @@ fn build_track_menu(app: &AtticApp, snaps: &Snapshots, key: &str) -> Option<Trac
             playlist_id: context.playlist_id,
             from_queue: context.from_queue,
             from_now_playing: context.from_now_playing,
-            language,
-            equaliser: Some(info),
+            language: language.as_deref(),
+            equaliser: Some(equaliser),
             replacement: Default::default(),
             now_elapsed_ms: app.elapsed_ms(),
         },
@@ -1075,6 +1085,34 @@ pub(crate) fn test_popup_models(app: &AtticApp) -> (bool, bool) {
 #[cfg(test)]
 pub(crate) fn test_radio_seed(app: &AtticApp) -> Option<String> {
     Snapshots::new(app).radio_seed
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn test_track_menu(
+    app: &AtticApp,
+    key: &str,
+) -> Option<crate::model::sheets::TrackMenuModel> {
+    let snaps = Snapshots::new(app);
+    build_track_menu(app, &snaps, key)
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn test_language_dialog(
+    app: &AtticApp,
+    key: &str,
+    current: Option<&str>,
+) -> Option<crate::model::sheets::LanguagePickerModel> {
+    let snaps = Snapshots::new(app);
+    let dialog = Dialog::Language {
+        key: key.to_owned(),
+        current: current.map(str::to_owned),
+    };
+    match build_dialog(&dialog, &snaps, &app.views, app.elapsed_ms())? {
+        DialogModel::Language(model) => Some(model),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

@@ -95,6 +95,29 @@ fn builds_tracks_keys_and_replay_gain_from_the_fixtures() {
 }
 
 #[test]
+#[cfg(unix)]
+fn reports_a_folder_the_system_refuses_to_list() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TempDir::new().unwrap();
+    let denied = temp.path().join("Downloads");
+    fs::create_dir(&denied).unwrap();
+    fs::set_permissions(&denied, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(
+        fs::read_dir(&denied).is_err(),
+        "the folder must be unreadable"
+    );
+
+    let roots = roots_for(&denied);
+    let result = scan_silent(&roots, &temp.path().join("cache")).unwrap();
+    fs::set_permissions(&denied, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(result.denied.len(), 1);
+    assert_eq!(result.denied[0].path, denied.canonicalize().unwrap());
+    assert!(result.tracks.is_empty());
+}
+
+#[test]
 fn skips_hidden_excluded_and_non_audio_files() {
     let temp = TempDir::new().unwrap();
     let result = scan_silent(&roots_for(&fixture_root()), &temp.path().join("cache")).unwrap();

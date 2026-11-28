@@ -283,9 +283,55 @@ pub struct EmptyLibrary {
     pub actions: Vec<EmptyAction>,
 }
 
+/// The folders the system refused to list, in the order they were added.
+fn denied_folders(folders: &[FolderState]) -> Vec<&FolderState> {
+    folders.iter().filter(|folder| folder.denied).collect()
+}
+
 /// The folder names to name in a missing-folder state, in the order the folders were added.
 fn missing_folders(folders: &[FolderState]) -> Vec<&FolderState> {
     folders.iter().filter(|folder| folder.missing).collect()
+}
+
+fn folder_name(folder: &FolderState) -> String {
+    folder
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| folder.path.to_string_lossy().into_owned())
+}
+
+fn denied_copy(folders: &[FolderState]) -> (String, &'static str) {
+    let name = folder_name(denied_folders(folders)[0]);
+    let body = if cfg!(target_os = "macos") {
+        strings::DESKTOP_EMPTY_FOLDER_DENIED_BODY_MACOS
+    } else {
+        strings::DESKTOP_EMPTY_FOLDER_DENIED_BODY
+    };
+    (
+        strings::fmt(strings::DESKTOP_EMPTY_FOLDER_DENIED_TITLE, &[&name]),
+        body,
+    )
+}
+
+fn denied_actions(folders: &[FolderState]) -> Vec<EmptyAction> {
+    let folder = denied_folders(folders)
+        .first()
+        .map(|folder| folder.path.clone());
+    let mut actions = Vec::new();
+    if cfg!(target_os = "macos") {
+        actions.push(EmptyAction {
+            label: strings::DESKTOP_OPEN_PRIVACY_SETTINGS,
+            kind: EmptyActionKind::OpenPrivacySettings,
+            folder: None,
+        });
+    }
+    actions.push(EmptyAction {
+        label: strings::DESKTOP_TRY_AGAIN,
+        kind: EmptyActionKind::Retry,
+        folder,
+    });
+    actions
 }
 
 fn missing_copy(folders: &[FolderState]) -> (String, &'static str) {
@@ -324,12 +370,18 @@ fn missing_actions(folders: &[FolderState]) -> Vec<EmptyAction> {
     ]
 }
 
-/// Picks the empty state's cause. Call when the published library has no songs.
-///
-/// A folder the system refuses to list would take priority over a missing one, but the folder
-/// snapshot has no flag for it: `FolderState` only says `missing`. The refused-folder variant is
-/// kept for the screen, and the store's folder state needs a `denied` bit before it can be shown.
+/// Picks the empty state's cause. Call when the published library has no songs. A folder the
+/// system refuses to list comes before a missing folder, which comes before a library with no songs.
 pub fn build_empty_library(folders: &[FolderState], _library: &Library) -> EmptyLibrary {
+    if !denied_folders(folders).is_empty() {
+        let (title, body) = denied_copy(folders);
+        return EmptyLibrary {
+            picture: EmptyPicture::RefusedLock,
+            title,
+            body: body.to_owned(),
+            actions: denied_actions(folders),
+        };
+    }
     if !missing_folders(folders).is_empty() {
         let (title, body) = missing_copy(folders);
         return EmptyLibrary {
@@ -384,20 +436,38 @@ pub fn build_folder_problem(folders: &[FolderState], library: &Library) -> Optio
     if library.tracks.is_empty() {
         return None;
     }
-    let missing = missing_folders(folders);
-    if missing.is_empty() {
-        return None;
-    }
-    let (title, body) = missing_copy(folders);
+    let denied = denied_folders(folders);
+    let problem = if denied.is_empty() {
+        let missing = missing_folders(folders);
+        if missing.is_empty() {
+            return None;
+        }
+        (
+            missing
+                .iter()
+                .map(|folder| folder.path.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("\n"),
+            missing_copy(folders),
+            missing_actions(folders),
+        )
+    } else {
+        (
+            denied
+                .iter()
+                .map(|folder| folder.path.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("\n"),
+            denied_copy(folders),
+            denied_actions(folders),
+        )
+    };
+    let (key, (title, body), actions) = problem;
     Some(FolderProblem {
-        key: missing
-            .iter()
-            .map(|folder| folder.path.to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("\n"),
+        key,
         title,
         body: body.to_owned(),
-        actions: missing_actions(folders),
+        actions,
     })
 }
 
@@ -728,6 +798,7 @@ mod tests {
                 "primary".to_owned()
             },
             missing,
+            denied: false,
             songs: 5,
         }
     }
@@ -901,6 +972,46 @@ mod tests {
         assert!(
             build_folder_problem(&[folder("/music/Hindi", true)], &Library::default()).is_none()
         );
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_read_takes_over_the_empty_library() {
+        let denied = FolderState {
+            denied: true,
+            songs: 0,
+            ..folder("/music/Downloads", false)
+        };
+        let state = build_empty_library(std::slice::from_ref(&denied), &Library::default());
+        assert_eq!(state.picture, EmptyPicture::RefusedLock);
+        assert_eq!(state.title, "Attic can't read Downloads");
+        if cfg!(target_os = "macos") {
+            assert_eq!(state.body, strings::DESKTOP_EMPTY_FOLDER_DENIED_BODY_MACOS);
+            assert_eq!(
+                state
+                    .actions
+                    .iter()
+                    .map(|action| action.kind)
+                    .collect::<Vec<_>>(),
+                vec![EmptyActionKind::OpenPrivacySettings, EmptyActionKind::Retry]
+            );
+        } else {
+            assert_eq!(state.body, strings::DESKTOP_EMPTY_FOLDER_DENIED_BODY);
+            assert_eq!(
+                state
+                    .actions
+                    .iter()
+                    .map(|action| action.kind)
+                    .collect::<Vec<_>>(),
+                vec![EmptyActionKind::Retry]
+            );
+        }
+        let both = build_empty_library(
+            &[folder("/music/Hindi", true), denied.clone()],
+            &Library::default(),
+        );
+        assert_eq!(both.picture, EmptyPicture::RefusedLock);
+        let card = build_folder_problem(&[denied], &library()).expect("a Home card");
+        assert_eq!(card.title, "Attic can't read Downloads");
     }
 
     #[test]

@@ -18,6 +18,7 @@ use crate::model::settings::backup::BackupStatus;
 use crate::route::{Dialog, Overlay, PopupMenu, Route, Tab};
 use crate::services::Services;
 use crate::services::player::PlayerCommand;
+use crate::services::user_data::SOURCE_IMPORTED;
 
 use super::actions::AppAction;
 use super::{AtticApp, PlatformHandles, WindowState};
@@ -813,6 +814,203 @@ fn about_opens_its_own_viewport() {
     app.dispatch(AppAction::OpenDialog(crate::route::Dialog::About));
     assert!(app.about_window);
     assert!(app.router.dialog.is_none());
+}
+
+#[test]
+fn the_language_labels_file_is_imported_at_startup() {
+    let _app = assembled_app();
+    let data = attic_platform::paths::data_dir().expect("data folder");
+    let file = data.join("language-labels.tsv");
+    let key = "Music/Artist/Album/01 Sine.mp3";
+    std::fs::write(&file, format!("{key}\tta\n")).expect("labels file");
+
+    let services = Services::new().expect("services");
+    let until = Instant::now() + Duration::from_secs(5);
+    while services.user_data.snapshot().language(key).is_none() && Instant::now() < until {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(Some("ta"), services.user_data.snapshot().language(key));
+    assert_eq!(
+        Some(SOURCE_IMPORTED),
+        services.user_data.snapshot().language_source(key)
+    );
+    std::fs::remove_file(&file).expect("remove labels file");
+}
+
+fn save_tamil_lyrics(app: &AtticApp, key: &str) {
+    use attic_core::records::Lyrics;
+
+    app.services
+        .store
+        .save_lyrics(&Lyrics {
+            track_key: key.to_owned(),
+            synced: None,
+            plain: Some("இரவு ரயில் நிலையம்".to_owned()),
+            instrumental: false,
+            found: true,
+            fetched_at: 0,
+            source: "lrclib".to_owned(),
+        })
+        .expect("Tamil lyrics");
+}
+
+#[test]
+fn the_privacy_settings_action_opens_the_system_pane_on_macos() {
+    use crate::screens::first_run::EmptyIntent;
+
+    let url = "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders";
+    let mut app = test_app();
+    super::intents::apply(
+        &mut app,
+        vec![
+            super::intents::UiEvent::Empty(vec![EmptyIntent::OpenPrivacySettings]),
+            super::intents::UiEvent::Home(vec![crate::screens::home::Intent::OpenPrivacySettings]),
+        ],
+    );
+    if cfg!(target_os = "macos") {
+        assert_eq!(
+            app.actions
+                .iter()
+                .filter_map(|action| match action {
+                    AppAction::OpenUrl(link) => Some(link.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            vec![url, url]
+        );
+    } else {
+        assert!(app.actions.is_empty());
+    }
+}
+
+#[test]
+fn choosing_a_sleep_timer_posts_its_message() {
+    use crate::screens::dialogs::SleepTimerIntent;
+    use attic_core::sleep_timer::SleepChoice;
+
+    let mut app = test_app();
+    super::intents::apply(
+        &mut app,
+        vec![super::intents::UiEvent::SleepTimer(vec![
+            SleepTimerIntent::Choose(SleepChoice::Minutes30),
+        ])],
+    );
+    assert!(
+        app.actions
+            .iter()
+            .any(|action| matches!(action, AppAction::SetSleepTimer(SleepChoice::Minutes30)))
+    );
+    assert_eq!(
+        Some("Music will pause in 30 minutes"),
+        app.router.snackbars.last().map(|bar| bar.message.as_str())
+    );
+
+    super::intents::apply(
+        &mut app,
+        vec![super::intents::UiEvent::SleepTimer(vec![
+            SleepTimerIntent::Choose(SleepChoice::Off),
+        ])],
+    );
+    assert_eq!(
+        Some("Sleep timer off"),
+        app.router.snackbars.last().map(|bar| bar.message.as_str())
+    );
+}
+
+#[test]
+fn the_song_menu_equaliser_row_shows_the_clicked_songs_own_state() {
+    use attic_audio::eq::{EqTarget, preset_by_id};
+
+    let app = test_app();
+    let track = app.services.library.library().tracks[0].clone();
+    let album = track.album_key.clone().expect("the fixture album");
+    app.services.equaliser.set_on(true).expect("switch on");
+    app.services
+        .equaliser
+        .set(
+            EqTarget::Album(album),
+            preset_by_id("vocal").expect("vocal preset").curve,
+        )
+        .expect("album setting");
+
+    let menu = super::draw::test_track_menu(&app, &track.key).expect("song menu");
+    assert_eq!(
+        Some("This album · Vocal".to_owned()),
+        menu.equaliser.map(|eq| eq.value)
+    );
+
+    app.services
+        .equaliser
+        .set(
+            EqTarget::Song(track.key.clone()),
+            preset_by_id("bass_boost").expect("bass preset").curve,
+        )
+        .expect("song setting");
+    let menu = super::draw::test_track_menu(&app, &track.key).expect("song menu");
+    assert_eq!(
+        Some("This song · Bass boost".to_owned()),
+        menu.equaliser.map(|eq| eq.value)
+    );
+}
+
+#[test]
+fn a_song_menu_shows_the_language_guessed_from_lyrics() {
+    let app = test_app();
+    let key = app.services.library.library().tracks[0].key.clone();
+    save_tamil_lyrics(&app, &key);
+
+    let menu = super::draw::test_track_menu(&app, &key).expect("song menu");
+    assert_eq!(Some("ta".to_owned()), menu.language_code);
+    assert_eq!(attic_core::strings::LANGUAGE_TAMIL, menu.language_name);
+}
+
+#[test]
+fn the_language_picker_checks_the_guessed_language() {
+    let mut app = test_app();
+    let key = app.services.library.library().tracks[0].key.clone();
+    save_tamil_lyrics(&app, &key);
+
+    super::intents::apply(
+        &mut app,
+        vec![super::intents::UiEvent::SongMenu(vec![
+            crate::screens::song_menu::SongMenuIntent::PickLanguage(key.clone()),
+        ])],
+    );
+    let current = match &app.router.dialog {
+        Some(Dialog::Language {
+            key: dialog_key,
+            current,
+        }) => {
+            assert_eq!(&key, dialog_key);
+            current.clone()
+        }
+        other => panic!("expected the language dialog, got {other:?}"),
+    };
+    assert_eq!(Some("ta".to_owned()), current);
+    let dialog = super::draw::test_language_dialog(&app, &key, current.as_deref())
+        .expect("language dialog model");
+    assert!(dialog.choices[0].selected);
+}
+
+#[test]
+fn an_imported_language_is_not_shown_as_a_manual_correction() {
+    use attic_core::records::SongLanguage;
+
+    let app = test_app();
+    let track = app.services.library.library().tracks[0].clone();
+    app.services
+        .store
+        .save_language(&SongLanguage {
+            track_key: track.key.clone(),
+            language: "ta".to_owned(),
+            source: SOURCE_IMPORTED.to_owned(),
+        })
+        .expect("imported label");
+    app.services.user_data.refresh().expect("refresh");
+
+    let model = super::draw::test_language_dialog(&app, &track.key, Some("ta"))
+        .expect("language dialog model");
+    assert_eq!(crate::model::sheets::LanguageSource::Imported, model.source);
 }
 
 #[test]

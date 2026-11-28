@@ -25,6 +25,10 @@ Release builds write a rotating log to `attic.log` in the app data folder: macOS
 `$XDG_DATA_HOME/attic/data`. With `ATTIC_HOME` it lands in `$ATTIC_HOME/data`. The file is capped
 at 1 MiB and keeps one previous copy as `attic.log.1`. Debug builds log to the terminal.
 
+Language labels can be supplied in `language-labels.tsv` in the data folder beside `attic.db`, one
+`path<TAB>language` pair per line. Android reads the same file name from its external files folder.
+The file is imported at launch; corrections made in the app are kept.
+
 ## Windows
 
 Build on Windows with the MSVC toolchain, Rust 1.90+ and PowerShell. Run the script from a Visual
