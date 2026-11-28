@@ -7,8 +7,8 @@
 
 use egui::text::LayoutJob;
 use egui::{
-    Align, Color32, Event, Id, Key, Layout, Pos2, Rect, Response, Sense, Ui, UiBuilder, Vec2, pos2,
-    vec2,
+    Align, Align2, Color32, Event, Id, Key, Layout, Pos2, Rect, Response, Sense, Ui, UiBuilder,
+    Vec2, pos2, vec2,
 };
 
 use crate::foundation::focus::{focus_ring, focus_ring_if_focused, set_keyboard_focus};
@@ -1076,12 +1076,15 @@ pub fn search_field(
     style.visuals.text_cursor.off_duration = 0.5;
     let response = ui
         .scope_builder(UiBuilder::new().style(style), |ui| {
+            // The text box is as tall as the pill, so the editor must centre its own galley;
+            // the default alignment pins a single line to the box's top edge.
             let editor = egui::TextEdit::singleline(query)
                 .id(edit_id)
                 .frame(egui::Frame::new())
                 .margin(0.0)
                 .font(TextStyle::BodyLarge.type_style().font_id())
                 .text_color(colors.on_surface)
+                .align(Align2::LEFT_CENTER)
                 .min_size(text_rect.size());
             ui.put(text_rect, editor)
         })
@@ -1587,6 +1590,34 @@ mod tests {
         frame(size, egui::RawInput::default(), add)
     }
 
+    /// Run one headless frame and return the painted text galleys as (rect, text) pairs.
+    fn text_galleys(
+        ctx: &egui::Context,
+        size: Vec2,
+        add: impl FnOnce(&mut Ui),
+    ) -> Vec<(Rect, String)> {
+        let mut add = Some(add);
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            if let Some(add) = add.take() {
+                ui.scope_builder(
+                    UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, size)),
+                    add,
+                );
+            }
+        });
+        let mut galleys = Vec::new();
+        for clipped in &output.shapes {
+            if let egui::epaint::Shape::Text(text) = &clipped.shape {
+                galleys.push((
+                    text.galley.rect.translate(text.pos.to_vec2()),
+                    text.galley.text().to_owned(),
+                ));
+            }
+        }
+        output.drop_without_applying_deltas();
+        galleys
+    }
+
     fn pointer_input(pos: Pos2, action: u8) -> egui::RawInput {
         let events = match action {
             0 => vec![Event::PointerMoved(pos)],
@@ -1707,6 +1738,39 @@ mod tests {
         assert_eq!(end.width(), 12.0);
         assert_eq!(pill.max.x - text.max.x, 16.0);
         assert!(text.width() > end.width());
+    }
+
+    #[test]
+    fn search_field_centres_text_and_placeholder_in_the_pill() {
+        let ctx = context();
+        let size = vec2(720.0, 56.0);
+        let mut query = String::from("ka");
+        let painted = text_galleys(&ctx, size, |ui| {
+            search_field(ui, &mut query, "Search your music", SearchLead::Glyph);
+        });
+        let (text, _) = painted
+            .iter()
+            .find(|(_, text)| text == "ka")
+            .expect("the query is painted");
+        assert!(
+            (text.center().y - 28.0).abs() <= 1.0,
+            "the query sits at {:?}, not the pill's centre",
+            text
+        );
+
+        let mut empty = String::new();
+        let painted = text_galleys(&ctx, size, |ui| {
+            search_field(ui, &mut empty, "Search your music", SearchLead::Glyph);
+        });
+        let (placeholder, _) = painted
+            .iter()
+            .find(|(_, text)| text == "Search your music")
+            .expect("the placeholder is painted");
+        assert!(
+            (placeholder.center().y - 28.0).abs() <= 1.0,
+            "the placeholder sits at {:?}, not the pill's centre",
+            placeholder
+        );
     }
 
     #[test]

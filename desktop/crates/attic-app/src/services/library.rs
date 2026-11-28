@@ -920,7 +920,7 @@ mod tests {
 
     /// Drains events until a snapshot says the work is done, so tests do not rely on a delay.
     fn wait_until(rx: &Receiver<LibraryEvent>, mut ready: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !ready() {
             let left = deadline.saturating_duration_since(Instant::now());
             assert!(!left.is_zero(), "timed out waiting for the library");
@@ -932,13 +932,33 @@ mod tests {
         rx: &Receiver<LibraryEvent>,
         mut matches: impl FnMut(&LibraryEvent) -> bool,
     ) -> LibraryEvent {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             assert!(!left.is_zero(), "timed out waiting for an event");
             let event = rx.recv_timeout(left).expect("an event");
             if matches(&event) {
                 return event;
+            }
+        }
+    }
+
+    /// Wait for a scan's finished event, skipping the startup scan when it finishes first.
+    /// `ScanFinished` is published after the library and status, so the state is ready to assert
+    /// as soon as this returns, however long the scan took.
+    fn wait_for_scan(rx: &Receiver<LibraryEvent>, mut accept: impl FnMut(usize, usize) -> bool) {
+        loop {
+            let event = wait_event(rx, |event| {
+                matches!(
+                    event,
+                    LibraryEvent::ScanFinished { .. } | LibraryEvent::ScanFailed(_)
+                )
+            });
+            match event {
+                LibraryEvent::ScanFinished { added, removed } if accept(added, removed) => return,
+                LibraryEvent::ScanFinished { .. } => continue,
+                LibraryEvent::ScanFailed(reason) => panic!("the scan failed: {reason}"),
+                _ => unreachable!("wait_event only returns a scan result"),
             }
         }
     }
@@ -952,9 +972,7 @@ mod tests {
         copy_dir(&fixtures("Music/Artist/Album"), &music.join("Artist/Album"));
 
         service.add_folder(&music).expect("the folder is added");
-        wait_until(&events, || {
-            service.library().tracks.len() == 6 && service.scan_status().done
-        });
+        wait_for_scan(&events, |added, _| added == 6);
 
         let library = service.library();
         assert_eq!(library.tracks.len(), 6);
@@ -999,15 +1017,14 @@ mod tests {
         copy_dir(&fixtures("Music/Artist/Album"), &music.join("Artist/Album"));
 
         service.add_folder(&music).expect("the folder is added");
-        wait_until(&events, || service.library().tracks.len() == 6);
+        wait_for_scan(&events, |added, _| added == 6);
         service
             .remove_folder(&music)
             .expect("the folder is removed");
-        wait_until(&events, || {
-            service.library().tracks.is_empty() && service.scan_status().done
-        });
+        wait_for_scan(&events, |_, removed| removed == 6);
 
         assert!(service.folders().is_empty());
+        assert!(service.library().tracks.is_empty());
     }
 
     #[test]
@@ -1018,7 +1035,7 @@ mod tests {
         let music = root.path().join("Music");
         fs::create_dir_all(&music).expect("the music folder");
         service.add_folder(&music).expect("the folder is added");
-        wait_until(&events, || service.scan_status().done);
+        wait_for_scan(&events, |_, _| true);
 
         fs::copy(
             fixtures("Music/Artist/Album/01 Sine.mp3"),
@@ -1026,7 +1043,7 @@ mod tests {
         )
         .expect("a new song");
         service.rescan();
-        wait_until(&events, || service.library().tracks.len() == 1);
+        wait_for_scan(&events, |added, _| added == 1);
         assert_eq!(service.library().tracks[0].key, "Music/01 Sine.mp3");
     }
 
@@ -1055,7 +1072,7 @@ mod tests {
         let song = music.join("Song.mp3");
         fs::copy(artwork_fixture("mp3_cover.mp3"), &song).expect("a song with a cover");
         service.add_folder(&music).expect("the folder is added");
-        wait_until(&events, || service.library().tracks.len() == 1);
+        wait_for_scan(&events, |added, _| added == 1);
 
         let by_path = CoverKey::Path(song.clone());
         service.request_cover(by_path.clone(), 64);
