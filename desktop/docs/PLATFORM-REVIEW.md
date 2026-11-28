@@ -26,7 +26,7 @@ Windows and Linux round, which starts when macOS is done.
 |---|---|---|---|
 | W1 | Fallback fonts for Tamil, Devanagari, CJK, symbols and emoji are loaded only from macOS paths (`attic-kit/src/theme.rs`); egui has no system font fallback, so those titles render as boxes | Windows, Linux | open |
 | W2 | The folder-permission message has only macOS wording (`desktop_empty_folder_denied_body_macos`) | Windows, Linux | open |
-| W3 | "Show in folder" needs a per-system command: `open -R`, `explorer /select,`, the FileManager1 D-Bus call or `xdg-open` on the parent | all | check when the shell lands |
+| W3 | "Show in folder" needs a per-system command: `open -R`, `explorer /select,`, the FileManager1 D-Bus call or `xdg-open` on the parent | all | implemented in `attic_platform::reveal`, reached through `AppAction::RevealInFolder`; needs a real machine on each system |
 | W4 | The tray icon on Linux needs `gtk::init` and a GTK main loop on its own thread; winit runs none | Linux | open |
 | W5 | The app menu from the rail's mark should be drawn with the kit's menu: muda's popup needs a GTK window on Linux | Windows, Linux | open |
 | W6 | The output stream asks for a fixed 256-frame buffer with no fallback; WASAPI shared mode can refuse it and ALSA tends to drop out at 5 ms | Windows, Linux | fixing (audio task) |

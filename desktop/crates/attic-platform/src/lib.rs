@@ -9,5 +9,6 @@ pub mod menus;
 pub mod open_files;
 pub mod paths;
 pub mod power;
+pub mod reveal;
 pub mod thread_priority;
 pub mod tray;

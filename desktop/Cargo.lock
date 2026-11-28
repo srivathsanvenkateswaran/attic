@@ -663,6 +663,7 @@ dependencies = [
  "eframe",
  "egui",
  "env_logger",
+ "gtk",
  "image",
  "interprocess",
  "libc",
@@ -680,6 +681,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tray-icon",
  "windows-sys 0.61.2",
+ "zbus",
 ]
 
 [[package]]

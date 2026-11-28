@@ -206,6 +206,8 @@ pub enum AppAction {
     CloseWindow,
     Quit,
     OpenUrl(String),
+    /// Select a file or folder in the system's file manager.
+    RevealInFolder(PathBuf),
 }
 
 impl AtticApp {
@@ -529,6 +531,11 @@ impl AtticApp {
             }
             AppAction::Quit => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             AppAction::OpenUrl(url) => open_url(&url),
+            AppAction::RevealInFolder(path) => {
+                if let Err(error) = attic_platform::reveal::reveal(&path) {
+                    log::warn!("cannot show {} in the file manager: {error}", path.display());
+                }
+            }
         }
     }
 

@@ -40,6 +40,9 @@ windows-sys = { version = "0.61", features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 # MPRIS over zbus: pure Rust, so no libdbus headers are needed to build the media controls.
 souvlaki = { workspace = true, features = ["use_zbus"] }
+zbus = "5"
+# The AppIndicator backend drives GTK on Linux. The tray needs an event loop alongside winit's.
+gtk = "0.19"
 
 [dev-dependencies]
 eframe.workspace = true
