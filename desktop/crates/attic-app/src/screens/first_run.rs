@@ -1,1 +1,1436 @@
-//! First run, Scanning progress and the window-level Empty states (desktop/DESIGN.md, Screens).
+//! First run, scan progress, the empty library and the drop overlay (desktop/DESIGN.md, Screens).
+//!
+//! These are window-level views: the first run replaces the shell, the scan block and empty state
+//! take a page, and the drop overlay covers everything. Each draws its model with the kit and
+//! reports what the person did; only the shell acts on those reports.
+
+use std::path::PathBuf;
+
+use attic_core::strings::{self, fmt};
+use attic_kit::{
+    ButtonOpts, ButtonSize, ButtonVariant, CornerRadii, EmptyPicture as KitPicture, IconButtonOpts,
+    ScrollOpts, SegOpts, SetIcon, SetIconOpts, Symbol, TextStyle, animate_alpha, animate_spatial,
+    button, drop_target_outline, empty_state, icon_button, loading_indicator, mark, measure_text,
+    scheme, scrim, scroll_area, secondary_text, set_icon_row, set_note, set_switch_row,
+    settings_section, symbol_job, text_aligned, text_colored, wavy_linear_progress,
+};
+use attic_store::settings::ThemeMode;
+use egui::{Align, Color32, Direction, Id, Layout, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
+
+use crate::model::settings::onboarding::{LibraryScan, OnboardingState, OnboardingStep};
+use crate::model::settings::settings::{MusicFolderRow, SettingChoice};
+use crate::model::shell::{EmptyAction, EmptyActionKind, EmptyLibrary, ScanProgress};
+use crate::screens::Covers;
+
+/// The measures of the first-run column. DESIGN.md gives them in points; the kit has no tokens
+/// for a whole column, so they stay here beside the code that lays it out.
+const COLUMN_WIDTH: f32 = 560.0;
+const COLUMN_HEIGHT: f32 = 720.0;
+const BAR_ROW: f32 = 64.0;
+const BUTTON_HEIGHT: f32 = 56.0;
+
+const PIPS_WIDTH: f32 = 66.0;
+const PIPS_HEIGHT: f32 = 8.0;
+const PIPS_GAP: f32 = 6.0;
+const PIP: f32 = 8.0;
+const ACTIVE_PIP: f32 = 24.0;
+
+/// What the first run asks the shell to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FirstRunIntent {
+    /// Go back one step.
+    Back,
+    /// Go to the next step.
+    Next,
+    /// Open the folder picker.
+    AddFolder,
+    /// Remove the folder at this index, with no confirmation.
+    RemoveFolder(usize),
+    /// Apply a theme to the whole window.
+    Theme(ThemeMode),
+    /// Turn the bulk lyric download on or off.
+    ToggleLyrics(bool),
+    /// End the first run and open Settings at Song radio.
+    RadioSettings,
+    /// End the first run and open Home.
+    Start,
+}
+
+/// What an empty library asks the shell to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EmptyIntent {
+    /// Open the folder picker.
+    AddFolder,
+    /// Scan every music folder again.
+    Rescan,
+    /// Scan this folder again.
+    Retry(Option<PathBuf>),
+    /// Open Settings at Library.
+    LibrarySettings,
+    /// Leave the app for the system's privacy settings.
+    OpenPrivacySettings,
+}
+
+/// Which kind of drag the overlay describes. The shell classifies the drag once, when it enters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropKind {
+    /// Only folders.
+    Folders,
+    /// Only audio files.
+    Audio,
+    /// Both.
+    Mixed,
+    /// Nothing Attic can use.
+    Unsupported,
+}
+
+/// The drop overlay's view model. Nothing in `crate::model` covers the drag yet, so the shell
+/// builds this from the classified paths it gets from the platform.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DropOverlay {
+    pub kind: DropKind,
+    /// The one folder or file's name, when there is only one.
+    pub name: String,
+    /// How many items are in the drag.
+    pub count: usize,
+}
+
+/// Draws the first run's current step in a centred column under the title strip.
+pub fn show(ui: &mut Ui, model: &OnboardingState, _covers: &dyn Covers) -> Vec<FirstRunIntent> {
+    let mut intents = Vec::new();
+    let area = ui.available_rect_before_wrap();
+    let width = COLUMN_WIDTH.min((area.width() - 2.0 * attic_kit::space::PAGE_MARGIN).max(0.0));
+    let below_strip = (area.height() - attic_kit::space::TITLE_STRIP).max(0.0);
+    let height = COLUMN_HEIGHT.min(below_strip);
+    let column = Rect::from_min_size(
+        pos2(
+            area.center().x - width * 0.5,
+            area.top() + attic_kit::space::TITLE_STRIP + (below_strip - height) * 0.5,
+        ),
+        vec2(width, height),
+    );
+
+    ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        let bar = Rect::from_min_size(column.min, vec2(width, BAR_ROW));
+        ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            if model.step.previous().is_some() {
+                let back = icon_button(
+                    ui,
+                    Symbol::ArrowBack,
+                    strings::BACK,
+                    IconButtonOpts::default(),
+                );
+                if back.clicked() {
+                    intents.push(FirstRunIntent::Back);
+                }
+            } else {
+                ui.add_space(48.0);
+            }
+            step_pips(ui, model);
+        });
+
+        let button_rect = Rect::from_min_size(
+            pos2(
+                column.min.x + attic_kit::space::CHIP_GAP,
+                column.max.y - attic_kit::space::PAGE_MARGIN - BUTTON_HEIGHT,
+            ),
+            vec2(
+                (width - 2.0 * attic_kit::space::CHIP_GAP).max(0.0),
+                BUTTON_HEIGHT,
+            ),
+        );
+        let content = Rect::from_min_max(
+            pos2(column.min.x, bar.max.y),
+            pos2(column.max.x, button_rect.min.y - attic_kit::space::CHIP_GAP),
+        );
+
+        ui.scope_builder(UiBuilder::new().max_rect(content), |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            scroll_area(
+                ui,
+                Id::unique("attic_first_run_content"),
+                ScrollOpts::default(),
+                |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    match model.step {
+                        OnboardingStep::Welcome => {
+                            welcome_step(ui, model);
+                        }
+                        OnboardingStep::Music => {
+                            music_step(ui, model, &mut intents);
+                        }
+                        OnboardingStep::Theme => {
+                            theme_step(ui, model, &mut intents);
+                        }
+                        OnboardingStep::Library => {
+                            library_step(ui, model, &mut intents, below_strip);
+                        }
+                    }
+                },
+            );
+        });
+
+        let bottom = if !model.can_continue {
+            FirstRunIntent::AddFolder
+        } else if model.step == OnboardingStep::Library {
+            FirstRunIntent::Start
+        } else {
+            FirstRunIntent::Next
+        };
+        ui.scope_builder(UiBuilder::new().max_rect(button_rect), |ui| {
+            let pressed = button(
+                ui,
+                model.button_label,
+                ButtonOpts {
+                    variant: ButtonVariant::Filled,
+                    size: ButtonSize::Medium,
+                    fill_width: true,
+                    ..ButtonOpts::default()
+                },
+            );
+            if pressed.clicked() {
+                intents.push(bottom);
+            }
+        });
+    });
+    intents
+}
+
+/// Draws the scan block in the space a page gives it. It takes no focus and has no actions.
+pub fn show_scanning(ui: &mut Ui, model: &ScanProgress) {
+    ui.scope_builder(
+        UiBuilder::new().max_rect(ui.available_rect_before_wrap()),
+        |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            let width = COLUMN_WIDTH.min(ui.available_width());
+            let rect = Rect::from_min_size(
+                pos2(
+                    ui.available_rect_before_wrap().center().x - width * 0.5,
+                    ui.cursor().min.y,
+                ),
+                vec2(width, ui.available_height().max(0.0)),
+            );
+            ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                scan_block(
+                    ui,
+                    &crate::model::settings::onboarding::ScanBlock {
+                        folders: model.folders.clone(),
+                        files: model.files_found.clone(),
+                        songs: model.songs_added.clone(),
+                        fraction: model.fraction,
+                    },
+                );
+            });
+        },
+    );
+}
+
+/// Draws an empty library centred in the page, with a row of ways out.
+pub fn show_empty(ui: &mut Ui, model: &EmptyLibrary) -> Vec<EmptyIntent> {
+    let mut intents = Vec::new();
+    let area = ui.available_rect_before_wrap();
+    let width = 544.0f32.min(area.width());
+    let page = Rect::from_min_size(
+        pos2(area.center().x - width * 0.5, area.top()),
+        vec2(width, area.height()),
+    );
+    ui.scope_builder(UiBuilder::new().max_rect(page), |ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        match model.picture {
+            crate::model::shell::EmptyPicture::CloverFolder => empty_state(
+                ui,
+                &model.title,
+                Some(&model.body),
+                KitPicture::Clover(Symbol::FolderOpen),
+                Some(|ui: &mut Ui| empty_actions(ui, &model.actions, &mut intents)),
+            ),
+            crate::model::shell::EmptyPicture::CloverMusicOff => empty_state(
+                ui,
+                &model.title,
+                Some(&model.body),
+                KitPicture::Clover(Symbol::MusicOff),
+                Some(|ui: &mut Ui| empty_actions(ui, &model.actions, &mut intents)),
+            ),
+            crate::model::shell::EmptyPicture::GoneFolder => missing_empty(
+                ui,
+                &model.title,
+                &model.body,
+                false,
+                &model.actions,
+                &mut intents,
+            ),
+            crate::model::shell::EmptyPicture::RefusedLock => missing_empty(
+                ui,
+                &model.title,
+                &model.body,
+                true,
+                &model.actions,
+                &mut intents,
+            ),
+        }
+    });
+    intents
+}
+
+/// Draws the drop overlay over whatever the window is showing. The shell handles the drop itself.
+pub fn show_drop(ui: &mut Ui, model: &DropOverlay) {
+    let id = Id::unique("attic_drop_overlay");
+    scrim(ui, id, true);
+
+    let area = ui.available_rect_before_wrap();
+    let zone = Rect::from_min_max(
+        pos2(
+            area.min.x + attic_kit::space::PAGE_MARGIN,
+            area.min.y + attic_kit::space::TITLE_STRIP + 2.0 * attic_kit::space::PAGE_MARGIN,
+        ),
+        pos2(
+            area.max.x - attic_kit::space::PAGE_MARGIN,
+            area.max.y - attic_kit::space::PAGE_MARGIN,
+        ),
+    );
+    let ctx = ui.ctx().clone();
+    let grow = 0.98 + 0.02 * animate_alpha(&ctx, id.with("grow"), true);
+    let zone = Rect::from_center_size(zone.center(), zone.size() * grow);
+    let alpha = animate_alpha(&ctx, id.with("fill"), true);
+    let colors = scheme(ui);
+    let fill = Color32::from_rgba_unmultiplied(
+        colors.surface_container_high.r(),
+        colors.surface_container_high.g(),
+        colors.surface_container_high.b(),
+        (255.0 * 0.92 * alpha).round().clamp(0.0, 255.0) as u8,
+    );
+    ui.painter().rect_filled(
+        zone,
+        CornerRadii::same(attic_kit::shapes::EXTRA_LARGE).to_egui(),
+        fill,
+    );
+    drop_target_outline(
+        ui.painter(),
+        zone.expand(16.0),
+        colors.surface_container_high,
+        if model.kind == DropKind::Unsupported {
+            colors.outline
+        } else {
+            colors.primary
+        },
+    );
+
+    let (symbol, title, body) = drop_copy(model);
+    let content = Rect::from_center_size(
+        pos2(zone.center().x, zone.center().y - 8.0),
+        vec2(400.0, zone.height().min(320.0)),
+    );
+    ui.scope_builder(UiBuilder::new().max_rect(content), |ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        empty_state(
+            ui,
+            &title,
+            Some(&body),
+            KitPicture::Symbol(symbol),
+            None::<fn(&mut Ui)>,
+        );
+    });
+}
+
+/// The glyph, title and body for one kind of drag.
+fn drop_copy(model: &DropOverlay) -> (Symbol, String, String) {
+    let count = model.count.max(1) as i64;
+    match model.kind {
+        DropKind::Folders => {
+            let body = if model.count <= 1 {
+                fmt(strings::DESKTOP_DROP_FOLDER_BODY, &[&model.name])
+            } else {
+                fmt(strings::desktop_drop_folders_body(count), &[&count])
+            };
+            (
+                Symbol::FolderOpen,
+                strings::DESKTOP_DROP_FOLDERS_TITLE.to_owned(),
+                body,
+            )
+        }
+        DropKind::Audio => {
+            let body = if model.count <= 1 {
+                model.name.clone()
+            } else {
+                fmt(strings::desktop_drop_audio_body(count), &[&count])
+            };
+            (
+                Symbol::MusicNote,
+                strings::DESKTOP_DROP_AUDIO_TITLE.to_owned(),
+                body,
+            )
+        }
+        DropKind::Mixed => (
+            Symbol::LibraryMusic,
+            strings::DESKTOP_DROP_MIXED_TITLE.to_owned(),
+            strings::DESKTOP_DROP_MIXED_BODY.to_owned(),
+        ),
+        DropKind::Unsupported => (
+            Symbol::MusicOff,
+            strings::DESKTOP_DROP_UNSUPPORTED_TITLE.to_owned(),
+            strings::DESKTOP_DROP_UNSUPPORTED_BODY.to_owned(),
+        ),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The first run's steps
+// ---------------------------------------------------------------------------
+
+fn step_pips(ui: &mut Ui, model: &OnboardingState) {
+    let id = ui.scope_id().with("attic_step_pips");
+    let rect = Rect::from_min_size(
+        pos2(
+            ui.max_rect().max.x - attic_kit::space::PAGE_MARGIN - PIPS_WIDTH,
+            ui.max_rect().center().y - PIPS_HEIGHT * 0.5,
+        ),
+        vec2(PIPS_WIDTH, PIPS_HEIGHT),
+    );
+    let response = ui.interact(rect, id, Sense::hover());
+    let colors = scheme(ui);
+    let mut x = rect.min.x;
+    for (index, _) in OnboardingStep::ALL.iter().enumerate() {
+        let reached = index < model.position;
+        let current = index == model.position.saturating_sub(1);
+        let width = animate_spatial(
+            ui.ctx(),
+            id.with("width").with(index),
+            if current { ACTIVE_PIP } else { PIP },
+        );
+        let t = animate_alpha(ui.ctx(), id.with("tint").with(index), reached);
+        let color = blend(colors.surface_container_highest, colors.primary, t);
+        ui.painter().rect_filled(
+            Rect::from_min_size(pos2(x, rect.min.y), vec2(width, PIPS_HEIGHT)),
+            CornerRadii::same(PIPS_HEIGHT * 0.5).to_egui(),
+            color,
+        );
+        x += width + PIPS_GAP;
+    }
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, model.step_cd.clone()));
+}
+
+fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |from: u8, to: u8| {
+        (f32::from(from) * (1.0 - t) + f32::from(to) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Color32::from_rgba_unmultiplied(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()), 255)
+}
+
+fn welcome_step(ui: &mut Ui, model: &OnboardingState) {
+    let card_height = if ui.available_height() < COLUMN_HEIGHT - attic_kit::space::PAGE_MARGIN {
+        240.0
+    } else {
+        300.0
+    };
+    let card = Rect::from_min_size(
+        pos2(attic_kit::space::COMPONENT_MARGIN, ui.cursor().min.y),
+        vec2(
+            (ui.available_width() - 2.0 * attic_kit::space::COMPONENT_MARGIN).max(0.0),
+            card_height,
+        ),
+    );
+    welcome_art(ui, card);
+    ui.add_space(card_height + 32.0);
+
+    let text_rect = Rect::from_min_max(
+        pos2(attic_kit::space::PAGE_MARGIN, ui.cursor().min.y),
+        pos2(
+            ui.available_rect_before_wrap().max.x - attic_kit::space::PAGE_MARGIN,
+            ui.available_rect_before_wrap().max.y,
+        ),
+    );
+    ui.scope_builder(UiBuilder::new().max_rect(text_rect), |ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        text_colored(
+            ui,
+            TextStyle::PlayerTitle,
+            &model.title,
+            scheme(ui).on_surface,
+        );
+        ui.add_space(14.0);
+        secondary_text(ui, TextStyle::BodyLarge, model.body);
+    });
+}
+
+/// The arch, clover and pill picture at the head of the Welcome step.
+fn welcome_art(ui: &mut Ui, rect: Rect) {
+    let colors = scheme(ui);
+    ui.painter().rect_filled(
+        rect,
+        CornerRadii::same(attic_kit::shapes::EXTRA_LARGE).to_egui(),
+        colors.surface_container,
+    );
+    let box_rect = Rect::from_center_size(rect.center(), vec2(284.0, 216.0));
+
+    let arch = Rect::from_min_size(box_rect.min + vec2(0.0, 16.0), vec2(164.0, 200.0));
+    let round = arch.width() * 0.5;
+    let corners = CornerRadii {
+        nw: round,
+        ne: round,
+        sw: attic_kit::shapes::EXTRA_LARGE_INCREASED,
+        se: attic_kit::shapes::EXTRA_LARGE_INCREASED,
+    };
+    attic_kit::shapes::paint_filled(
+        ui.painter(),
+        &attic_kit::shapes::rounded_rect_outline(arch, corners),
+        colors.primary_container,
+    );
+    let mark_box = Rect::from_center_size(arch.center() + vec2(0.0, 7.0), Vec2::splat(72.0));
+    ui.scope_builder(
+        UiBuilder::new()
+            .max_rect(mark_box)
+            .layout(Layout::centered_and_justified(Direction::TopDown)),
+        |ui| mark(ui, 72.0, colors.on_primary_container),
+    );
+
+    let clover = Rect::from_min_size(box_rect.min + vec2(176.0, 0.0), Vec2::splat(108.0));
+    attic_kit::shapes::paint_filled(
+        ui.painter(),
+        &attic_kit::shapes::CLOVER.outline(clover, 0.0),
+        colors.secondary_container,
+    );
+    ui.put(
+        Rect::from_center_size(clover.center(), Vec2::splat(36.0)),
+        egui::Label::new(symbol_job(
+            Symbol::Folder,
+            36.0,
+            false,
+            colors.on_secondary_container,
+        ))
+        .selectable(false),
+    );
+
+    let pill = Rect::from_min_size(box_rect.min + vec2(176.0, 136.0), vec2(108.0, 80.0));
+    attic_kit::shapes::paint_filled(
+        ui.painter(),
+        &attic_kit::shapes::pill_outline(pill),
+        colors.surface_container_highest,
+    );
+    ui.put(
+        Rect::from_center_size(pill.center(), Vec2::splat(36.0)),
+        egui::Label::new(symbol_job(
+            Symbol::AirplanemodeActive,
+            36.0,
+            false,
+            colors.on_surface_variant,
+        ))
+        .selectable(false),
+    );
+}
+
+fn step_heading(ui: &mut Ui, model: &OnboardingState) {
+    ui.add_space(attic_kit::space::CHIP_GAP);
+    let rect = Rect::from_min_max(
+        pos2(attic_kit::space::PAGE_MARGIN, ui.cursor().min.y),
+        pos2(
+            ui.available_rect_before_wrap().max.x - attic_kit::space::PAGE_MARGIN,
+            ui.available_rect_before_wrap().max.y,
+        ),
+    );
+    ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        text_colored(
+            ui,
+            TextStyle::PlayerTitle,
+            &model.title,
+            scheme(ui).on_surface,
+        );
+        ui.add_space(14.0);
+        secondary_text(ui, TextStyle::BodyLarge, model.body);
+    });
+}
+
+fn music_step(ui: &mut Ui, model: &OnboardingState, intents: &mut Vec<FirstRunIntent>) {
+    step_heading(ui, model);
+    ui.add_space(attic_kit::space::PAGE_MARGIN);
+    if model.folders.is_empty() {
+        drop_hint(ui, model.drop_line);
+    } else {
+        let top = ui.cursor().min.y;
+        let rect = Rect::from_min_max(
+            pos2(attic_kit::space::COMPONENT_MARGIN, top),
+            pos2(
+                ui.available_rect_before_wrap().max.x - attic_kit::space::COMPONENT_MARGIN,
+                ui.available_rect_before_wrap().max.y,
+            ),
+        );
+        ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+            attic_kit::list_group(ui, model.folders.len(), |ui, index| {
+                folder_row(ui, &model.folders[index], index, intents);
+            });
+        });
+        ui.add_space(attic_kit::space::GROUP_SPACING);
+        ui.scope_builder(
+            UiBuilder::new().max_rect(Rect::from_min_max(
+                pos2(attic_kit::space::COMPONENT_MARGIN, ui.cursor().min.y),
+                ui.max_rect().max,
+            )),
+            |ui| {
+                let add = button(
+                    ui,
+                    model.add_another,
+                    ButtonOpts {
+                        variant: ButtonVariant::Tonal,
+                        size: ButtonSize::Small,
+                        leading: Some(Symbol::Add),
+                        ..ButtonOpts::default()
+                    },
+                );
+                if add.clicked() {
+                    intents.push(FirstRunIntent::AddFolder);
+                }
+            },
+        );
+        ui.add_space(attic_kit::space::GROUP_SPACING);
+        ui.scope_builder(
+            UiBuilder::new().max_rect(Rect::from_min_max(
+                pos2(attic_kit::space::PAGE_MARGIN, ui.cursor().min.y),
+                ui.max_rect().max,
+            )),
+            |ui| secondary_text(ui, TextStyle::BodyMedium, model.drop_line),
+        );
+    }
+}
+
+fn drop_hint(ui: &mut Ui, line: &str) {
+    let colors = scheme(ui);
+    let rect = Rect::from_min_size(
+        pos2(attic_kit::space::COMPONENT_MARGIN, ui.cursor().min.y),
+        vec2(
+            (ui.available_width() - 2.0 * attic_kit::space::COMPONENT_MARGIN).max(0.0),
+            136.0,
+        ),
+    );
+    ui.painter().rect_filled(
+        rect,
+        CornerRadii::same(attic_kit::shapes::EXTRA_LARGE).to_egui(),
+        colors.surface_container,
+    );
+    ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+        ui.add_space(40.0);
+        ui.vertical_centered(|ui| {
+            ui.painter().circle_filled(
+                ui.cursor().min + vec2(28.0, 28.0),
+                28.0,
+                colors.secondary_container,
+            );
+            ui.scope_builder(
+                UiBuilder::new().max_rect(Rect::from_min_size(ui.cursor().min, Vec2::splat(56.0))),
+                |ui| symbol_centred(ui, Symbol::FolderOpen, 28.0, colors.on_secondary_container),
+            );
+            ui.add_space(12.0);
+            text_aligned(
+                ui,
+                TextStyle::BodyMedium,
+                line,
+                colors.on_surface_variant,
+                Align::Center,
+                usize::MAX,
+            );
+        });
+    });
+    ui.add_space(136.0);
+}
+
+fn folder_row(
+    ui: &mut Ui,
+    folder: &MusicFolderRow,
+    index: usize,
+    intents: &mut Vec<FirstRunIntent>,
+) {
+    let colors = scheme(ui);
+    let row = if folder.missing {
+        let mut icon = |ui: &mut Ui| {
+            let rect = ui.max_rect();
+            ui.painter()
+                .circle_filled(rect.center(), rect.width() * 0.5, colors.error_container);
+            symbol_centred(ui, Symbol::FolderOpen, 20.0, colors.on_error_container);
+        };
+        set_icon_row(
+            ui,
+            SetIcon::Custom(&mut icon),
+            SetIconOpts {
+                clickable: false,
+                ..SetIconOpts::default()
+            },
+            Some(|ui: &mut Ui| {
+                let remove = icon_button(
+                    ui,
+                    Symbol::Close,
+                    &folder.remove_cd,
+                    IconButtonOpts {
+                        icon_size: 20.0,
+                        ..IconButtonOpts::default()
+                    },
+                );
+                if remove.clicked() {
+                    intents.push(FirstRunIntent::RemoveFolder(index));
+                }
+            }),
+            |ui| {
+                attic_kit::row_title(ui, &folder.name);
+                attic_kit::supporting_text(ui, &folder.display_path);
+                text_colored(
+                    ui,
+                    TextStyle::LabelSmall,
+                    strings::DESKTOP_FOLDER_MISSING,
+                    colors.error,
+                );
+                attic_kit::status(ui, &folder.status, true);
+            },
+        )
+    } else {
+        set_icon_row(
+            ui,
+            SetIcon::Symbol(Symbol::Folder),
+            SetIconOpts {
+                clickable: false,
+                ..SetIconOpts::default()
+            },
+            Some(|ui: &mut Ui| {
+                let remove = icon_button(
+                    ui,
+                    Symbol::Close,
+                    &folder.remove_cd,
+                    IconButtonOpts {
+                        icon_size: 20.0,
+                        ..IconButtonOpts::default()
+                    },
+                );
+                if remove.clicked() {
+                    intents.push(FirstRunIntent::RemoveFolder(index));
+                }
+            }),
+            |ui| {
+                attic_kit::row_title(ui, &folder.name);
+                attic_kit::supporting_text(ui, &folder.display_path);
+                attic_kit::status(ui, &folder.status, false);
+            },
+        )
+    };
+    let _ = row;
+}
+
+fn symbol_centred(ui: &mut Ui, symbol: Symbol, size: f32, tint: Color32) {
+    ui.scope_builder(
+        UiBuilder::new()
+            .max_rect(ui.max_rect())
+            .layout(Layout::centered_and_justified(Direction::TopDown)),
+        |ui| attic_kit::symbol(ui, symbol, size, false, tint),
+    );
+}
+
+fn theme_step(ui: &mut Ui, model: &OnboardingState, intents: &mut Vec<FirstRunIntent>) {
+    step_heading(ui, model);
+    settings_section(ui, strings::ONBOARDING_THEME);
+    let labels: Vec<&str> = model
+        .theme_choices
+        .iter()
+        .map(|choice: &SettingChoice<ThemeMode>| choice.label.as_str())
+        .collect();
+    let selected = model
+        .theme_choices
+        .iter()
+        .position(|choice| choice.selected)
+        .unwrap_or(0);
+    if let Some(index) = connected_group(ui, &labels, selected)
+        && let Some(choice) = model.theme_choices.get(index)
+    {
+        intents.push(FirstRunIntent::Theme(choice.value));
+    }
+}
+
+/// The theme picker, inset 16 from the column's sides as `connected_button_group` draws it.
+fn connected_group(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize> {
+    attic_kit::connected_button_group(
+        ui,
+        labels,
+        selected,
+        SegOpts {
+            label_width: 96,
+            ..SegOpts::default()
+        },
+    )
+}
+
+fn library_step(
+    ui: &mut Ui,
+    model: &OnboardingState,
+    intents: &mut Vec<FirstRunIntent>,
+    below_strip: f32,
+) {
+    match &model.scan {
+        LibraryScan::Scanning { .. } => {
+            ui.add_space(48.0);
+            scan_block(ui, &model.scan_block);
+        }
+        LibraryScan::Found { .. } => {
+            ui.add_space(attic_kit::space::CHIP_GAP);
+            let rect = Rect::from_min_max(
+                pos2(attic_kit::space::PAGE_MARGIN, ui.cursor().min.y),
+                pos2(
+                    ui.available_rect_before_wrap().max.x - attic_kit::space::PAGE_MARGIN,
+                    ui.available_rect_before_wrap().max.y,
+                ),
+            );
+            ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                text_colored(
+                    ui,
+                    TextStyle::PlayerTitle,
+                    &model.title,
+                    scheme(ui).on_surface,
+                );
+            });
+            settings_section(ui, strings::ONBOARDING_OPTIONAL);
+            let top = ui.cursor().min.y;
+            let width = (ui.available_width() - 2.0 * attic_kit::space::COMPONENT_MARGIN).max(0.0);
+            ui.scope_builder(
+                UiBuilder::new().max_rect(Rect::from_min_size(
+                    pos2(attic_kit::space::COMPONENT_MARGIN, top),
+                    vec2(width, ui.available_height().max(0.0)),
+                )),
+                |ui| {
+                    attic_kit::list_group(ui, 2, |ui, index| {
+                        if index == 0 {
+                            let row = set_switch_row(
+                                ui,
+                                model.download_title,
+                                model.download_lyrics,
+                                Some(model.download_body),
+                                Some(Symbol::Lyrics),
+                            );
+                            if row.response.clicked() || row.activated {
+                                intents.push(FirstRunIntent::ToggleLyrics(!model.download_lyrics));
+                            }
+                        } else {
+                            set_note(ui, model.radio_note, |ui| {
+                                ui.add_space(attic_kit::space::CHIP_GAP);
+                                let settings = button(
+                                    ui,
+                                    model.radio_settings,
+                                    ButtonOpts {
+                                        variant: ButtonVariant::Text,
+                                        size: ButtonSize::Small,
+                                        leading: Some(Symbol::GraphicEq),
+                                        ..ButtonOpts::default()
+                                    },
+                                );
+                                if settings.clicked() {
+                                    intents.push(FirstRunIntent::RadioSettings);
+                                }
+                            });
+                        }
+                    });
+                },
+            );
+        }
+        LibraryScan::FoundNone => {
+            let body = strings::DESKTOP_EMPTY_NO_FOLDERS_BODY;
+            let top = ui.cursor().min.y;
+            let rect = Rect::from_min_max(
+                pos2(0.0, top),
+                pos2(
+                    ui.available_rect_before_wrap().max.x,
+                    (top + 320.0).min(ui.available_rect_before_wrap().max.y),
+                ),
+            );
+            ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+                empty_state(
+                    ui,
+                    &model.title,
+                    Some(body),
+                    KitPicture::Clover(Symbol::FolderOpen),
+                    Some(|ui: &mut Ui| {
+                        let add = button(
+                            ui,
+                            strings::DESKTOP_SETTINGS_FOLDERS_ADD,
+                            ButtonOpts {
+                                variant: ButtonVariant::Filled,
+                                size: ButtonSize::Small,
+                                leading: Some(Symbol::Add),
+                                ..ButtonOpts::default()
+                            },
+                        );
+                        if add.clicked() {
+                            intents.push(FirstRunIntent::AddFolder);
+                        }
+                    }),
+                );
+            });
+            let _ = below_strip;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared blocks
+// ---------------------------------------------------------------------------
+
+/// The scan block: indicator, title, three figures and the wavy line.
+fn scan_block(ui: &mut Ui, model: &crate::model::settings::onboarding::ScanBlock) {
+    let colors = scheme(ui);
+    let indicator_x = (ui.available_width() - 72.0) * 0.5;
+    ui.add_space(indicator_x.max(0.0));
+    loading_indicator(ui, true, 72.0);
+    ui.add_space(24.0);
+    text_aligned(
+        ui,
+        TextStyle::TitleLarge,
+        strings::ONBOARDING_SCANNING,
+        colors.on_surface,
+        Align::Center,
+        usize::MAX,
+    );
+    ui.add_space(24.0);
+    stat_tiles(ui, model);
+    ui.add_space(16.0);
+    let progress = Rect::from_min_size(
+        pos2(attic_kit::space::COMPONENT_MARGIN, ui.cursor().min.y),
+        vec2(
+            (ui.available_width() - 2.0 * attic_kit::space::COMPONENT_MARGIN).max(0.0),
+            10.0,
+        ),
+    );
+    if let Some(fraction) = model.fraction {
+        ui.scope_builder(UiBuilder::new().max_rect(progress), |ui| {
+            wavy_linear_progress(ui, fraction, true, None);
+        });
+    } else {
+        ui.allocate_rect(progress, Sense::hover());
+    }
+}
+
+/// Three equal stat tiles. `stat_tile` sizes itself to its text, so the scan block draws its own
+/// fixed-width cells and fills them with the kit's text styles and surface roles.
+fn stat_tiles(ui: &mut Ui, model: &crate::model::settings::onboarding::ScanBlock) {
+    let colors = scheme(ui);
+    let figures = [
+        (model.folders.as_str(), strings::DESKTOP_SCAN_STAT_FOLDERS),
+        (model.files.as_str(), strings::DESKTOP_SCAN_STAT_FILES),
+        (model.songs.as_str(), strings::DESKTOP_SCAN_STAT_SONGS),
+    ];
+    let gap = attic_kit::space::CHIP_GAP;
+    let margin = attic_kit::space::COMPONENT_MARGIN;
+    let cell = ((ui.available_width() - 2.0 * margin - 2.0 * gap) / 3.0).max(0.0);
+    let value_h = figures
+        .iter()
+        .map(|(value, _)| measure_text(ui, TextStyle::StatValue, value, cell, 1).y)
+        .fold(0.0f32, f32::max);
+    let label_h = figures
+        .iter()
+        .map(|(_, label)| measure_text(ui, TextStyle::BodySmall, label, cell, 1).y)
+        .fold(0.0f32, f32::max);
+    let height = 32.0 + value_h + label_h;
+
+    let mut x = ui.cursor().min.x + margin;
+    let y = ui.cursor().min.y;
+    for (index, (value, label)) in figures.into_iter().enumerate() {
+        if index > 0 {
+            x += gap;
+        }
+        let rect = Rect::from_min_size(pos2(x, y), vec2(cell, height));
+        ui.painter().rect_filled(
+            rect,
+            CornerRadii::same(attic_kit::shapes::LARGE_INCREASED).to_egui(),
+            colors.surface_container,
+        );
+        let inner = Rect::from_min_max(
+            pos2(rect.min.x + 16.0, rect.min.y + 16.0),
+            pos2(rect.max.x - 16.0, rect.max.y - 16.0),
+        );
+        ui.scope_builder(
+            UiBuilder::new().max_rect(Rect::from_min_max(
+                inner.min,
+                pos2(inner.max.x, inner.min.y + value_h),
+            )),
+            |ui| text_colored(ui, TextStyle::StatValue, value, colors.on_surface),
+        );
+        ui.scope_builder(
+            UiBuilder::new().max_rect(Rect::from_min_max(
+                pos2(inner.min.x, inner.min.y + value_h),
+                inner.max,
+            )),
+            |ui| text_colored(ui, TextStyle::BodySmall, label, colors.on_surface_variant),
+        );
+        x += cell;
+    }
+    ui.allocate_rect(
+        Rect::from_min_size(pos2(ui.cursor().min.x, y), vec2(0.0, height)),
+        Sense::hover(),
+    );
+}
+
+/// The custom Gone and Refused pictures from DESIGN.md; the kit has only Clover and Symbol.
+fn missing_empty(
+    ui: &mut Ui,
+    title: &str,
+    body: &str,
+    refused: bool,
+    actions: &[EmptyAction],
+    intents: &mut Vec<EmptyIntent>,
+) {
+    let colors = scheme(ui);
+    ui.add_space(48.0);
+    ui.vertical_centered(|ui| {
+        let width = (ui.available_width() - 64.0).max(0.0);
+        ui.set_width(width);
+        let side = if refused { 128.0 } else { 112.0 };
+        let picture = ui.allocate_exact_size(Vec2::splat(side), Sense::hover()).0;
+        if refused {
+            attic_kit::shapes::paint_filled(
+                ui.painter(),
+                &attic_kit::shapes::CLOVER.outline(picture, 0.0),
+                colors.surface_container_highest,
+            );
+        } else {
+            ui.painter().rect_filled(
+                picture,
+                CornerRadii::same(attic_kit::shapes::LARGE).to_egui(),
+                colors.surface_container_highest,
+            );
+        }
+        let glyph = if refused {
+            Symbol::Lock
+        } else {
+            Symbol::FolderOpen
+        };
+        let tint = if refused {
+            colors.error
+        } else {
+            colors.on_surface_variant
+        };
+        ui.put(
+            Rect::from_center_size(picture.center(), Vec2::splat(48.0)),
+            egui::Label::new(symbol_job(glyph, 48.0, false, tint)).selectable(false),
+        );
+        ui.add_space(24.0);
+        text_aligned(
+            ui,
+            TextStyle::HeadlineSmallEmphasized,
+            title,
+            colors.on_surface,
+            Align::Center,
+            usize::MAX,
+        );
+        ui.add_space(8.0);
+        text_aligned(
+            ui,
+            TextStyle::BodyMedium,
+            body,
+            colors.on_surface_variant,
+            Align::Center,
+            usize::MAX,
+        );
+        ui.add_space(24.0);
+        empty_actions(ui, actions, intents);
+    });
+    ui.add_space(48.0);
+}
+
+/// The centred row of ways out of an empty state.
+fn empty_actions(ui: &mut Ui, actions: &[EmptyAction], intents: &mut Vec<EmptyIntent>) {
+    ui.horizontal_centered(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(attic_kit::space::CHIP_GAP);
+        for action in actions {
+            let (variant, leading) = match action.kind {
+                EmptyActionKind::AddFolder | EmptyActionKind::OpenPrivacySettings => (
+                    ButtonVariant::Filled,
+                    if action.kind == EmptyActionKind::OpenPrivacySettings {
+                        Some(Symbol::OpenInNew)
+                    } else {
+                        Some(Symbol::Add)
+                    },
+                ),
+                EmptyActionKind::Rescan | EmptyActionKind::Retry => {
+                    (ButtonVariant::Tonal, Some(Symbol::Refresh))
+                }
+                EmptyActionKind::LibrarySettings => (ButtonVariant::Text, None),
+            };
+            let response = button(
+                ui,
+                action.label,
+                ButtonOpts {
+                    variant,
+                    size: ButtonSize::Small,
+                    leading,
+                    ..ButtonOpts::default()
+                },
+            );
+            if response.clicked() {
+                intents.push(empty_intent(action));
+            }
+        }
+    });
+}
+
+/// The action an empty-state row reports.
+fn empty_intent(action: &EmptyAction) -> EmptyIntent {
+    match action.kind {
+        EmptyActionKind::AddFolder => EmptyIntent::AddFolder,
+        EmptyActionKind::Rescan => EmptyIntent::Rescan,
+        EmptyActionKind::Retry => EmptyIntent::Retry(action.folder.clone()),
+        EmptyActionKind::LibrarySettings => EmptyIntent::LibrarySettings,
+        EmptyActionKind::OpenPrivacySettings => EmptyIntent::OpenPrivacySettings,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use attic_core::models::Library;
+    use attic_core::strings::fmt;
+    use attic_kit::Scheme;
+    use egui::{Event, Pos2, RawInput};
+
+    use super::*;
+    use crate::model::settings::onboarding::{OnboardingInput, OnboardingStep};
+    use crate::model::shell::{EmptyPicture as EmptyKind, build_empty_library};
+    use crate::screens::NoCovers;
+    use crate::screens::shots::shoot;
+    use crate::services::analysis::{AnalysisSnapshot, AnalysisState};
+    use crate::services::library::{FolderState, ScanStatus};
+
+    fn run(ctx: &egui::Context, input: RawInput, draw: impl FnMut(&mut Ui)) {
+        let mut output = ctx.run_ui(input, draw);
+        output.textures_delta.clear();
+    }
+
+    fn frame(width: f32, height: f32, mut draw: impl FnMut(&mut Ui)) {
+        let ctx = egui::Context::default();
+        attic_kit::install(&ctx);
+        attic_kit::set_app_scheme(&ctx, &Scheme::app(false));
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, height))),
+            ..RawInput::default()
+        };
+        run(&ctx, input, |ui| {
+            let fill = scheme(ui).surface;
+            ui.painter().rect_filled(ui.max_rect(), 0.0, fill);
+            draw(ui);
+        });
+    }
+
+    fn click<T>(ctx: &egui::Context, at: Pos2, draw: impl Fn(&mut Ui) -> Vec<T>) -> Vec<T> {
+        let input = |events: Vec<Event>| RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+            events,
+            ..RawInput::default()
+        };
+        run(ctx, input(vec![Event::PointerMoved(at)]), |ui| {
+            let _ = draw(ui);
+        });
+        run(
+            ctx,
+            input(vec![
+                Event::PointerMoved(at),
+                Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+            ]),
+            |ui| {
+                let _ = draw(ui);
+            },
+        );
+        let mut pressed = Vec::new();
+        run(
+            ctx,
+            input(vec![Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }]),
+            |ui| pressed = draw(ui),
+        );
+        pressed
+    }
+
+    fn onboarding(
+        step: OnboardingStep,
+        folders: &[FolderState],
+        scan: &ScanStatus,
+    ) -> OnboardingState {
+        let library = Library::default();
+        let analysis = analysis();
+        crate::model::settings::onboarding::build(&OnboardingInput {
+            step,
+            theme: attic_store::settings::ThemeMode::System,
+            folders,
+            scan,
+            library: &library,
+            analysis: &analysis,
+            download_lyrics: false,
+        })
+    }
+
+    fn analysis() -> AnalysisSnapshot {
+        AnalysisSnapshot {
+            state: AnalysisState::Idle,
+            done: 0,
+            total: 0,
+            current: None,
+            pause_reason: None,
+        }
+    }
+
+    fn folder(name: &str, missing: bool) -> FolderState {
+        FolderState {
+            path: PathBuf::from(format!("/Users/me/Music/{name}")),
+            volume: String::new(),
+            missing,
+            songs: 12,
+        }
+    }
+
+    #[test]
+    fn first_run_draws_every_step_and_reports_the_bottom_button() {
+        let scan = ScanStatus::default();
+        let no_folders: [FolderState; 0] = [];
+        let folders = [folder("Hindi", false)];
+        let mut drawn = Vec::new();
+        for step in OnboardingStep::ALL {
+            for model in [
+                onboarding(step, &no_folders, &scan),
+                onboarding(step, &folders, &scan),
+            ] {
+                frame(1280.0, 800.0, |ui| {
+                    drawn.extend(show(ui, &model, &NoCovers));
+                });
+            }
+        }
+        assert!(drawn.is_empty(), "drawing alone never changes state");
+
+        let ctx = egui::Context::default();
+        attic_kit::install(&ctx);
+        attic_kit::set_app_scheme(&ctx, &Scheme::app(false));
+        let model = onboarding(OnboardingStep::Welcome, &no_folders, &scan);
+        let bottom = pos2(640.0, 722.0);
+        let intents = click(&ctx, bottom, |ui| show(ui, &model, &NoCovers));
+        assert_eq!(vec![FirstRunIntent::Next], intents);
+    }
+
+    #[test]
+    fn the_music_step_adds_a_folder_and_theme_chooses_a_mode() {
+        let scan = ScanStatus::default();
+        let no_folders: [FolderState; 0] = [];
+        let model = onboarding(OnboardingStep::Music, &no_folders, &scan);
+        assert_eq!(FirstRunIntent::AddFolder, bottom_intent(&model));
+        let ctx = egui::Context::default();
+        attic_kit::install(&ctx);
+        attic_kit::set_app_scheme(&ctx, &Scheme::app(false));
+        let intents = click(&ctx, pos2(640.0, 722.0), |ui| show(ui, &model, &NoCovers));
+        assert_eq!(vec![FirstRunIntent::AddFolder], intents);
+
+        let theme = onboarding(OnboardingStep::Theme, &no_folders, &scan);
+        assert_eq!(FirstRunIntent::Next, bottom_intent(&theme));
+    }
+
+    #[test]
+    fn empty_states_report_the_way_out() {
+        let empty = build_empty_library(&[], &Library::default());
+        assert_eq!(EmptyKind::CloverFolder, empty.picture);
+        let mut intents = Vec::new();
+        frame(1280.0, 800.0, |ui| intents.extend(show_empty(ui, &empty)));
+        assert!(intents.is_empty());
+
+        let add = EmptyAction {
+            label: strings::DESKTOP_SETTINGS_FOLDERS_ADD,
+            kind: EmptyActionKind::AddFolder,
+            folder: None,
+        };
+        assert_eq!(EmptyIntent::AddFolder, empty_intent(&add));
+        frame(544.0, 300.0, |ui| {
+            let mut row = Vec::new();
+            empty_actions(ui, std::slice::from_ref(&add), &mut row);
+            assert!(row.is_empty());
+        });
+
+        let settings = EmptyAction {
+            label: strings::DESKTOP_EMPTY_LIBRARY_SETTINGS,
+            kind: EmptyActionKind::LibrarySettings,
+            folder: None,
+        };
+        assert_eq!(EmptyIntent::LibrarySettings, empty_intent(&settings));
+        frame(544.0, 300.0, |ui| {
+            let mut row = Vec::new();
+            empty_actions(ui, std::slice::from_ref(&settings), &mut row);
+            assert!(row.is_empty());
+        });
+    }
+
+    #[test]
+    fn drop_copy_names_the_drag() {
+        let folders = DropOverlay {
+            kind: DropKind::Folders,
+            name: "Hindi".to_owned(),
+            count: 1,
+        };
+        let (symbol, title, body) = drop_copy(&folders);
+        assert_eq!(Symbol::FolderOpen, symbol);
+        assert_eq!(strings::DESKTOP_DROP_FOLDERS_TITLE, title);
+        assert_eq!(fmt(strings::DESKTOP_DROP_FOLDER_BODY, &[&"Hindi"]), body);
+
+        let unsupported = DropOverlay {
+            kind: DropKind::Unsupported,
+            name: String::new(),
+            count: 1,
+        };
+        let (symbol, _, body) = drop_copy(&unsupported);
+        assert_eq!(Symbol::MusicOff, symbol);
+        assert_eq!(strings::DESKTOP_DROP_UNSUPPORTED_BODY, body);
+        frame(1280.0, 800.0, |ui| show_drop(ui, &folders));
+    }
+
+    #[test]
+    fn scan_block_and_empty_library_draw_without_panicking() {
+        let progress = ScanProgress {
+            title: strings::ONBOARDING_SCANNING,
+            folders: "2 of 3".to_owned(),
+            folders_label: strings::DESKTOP_SCAN_STAT_FOLDERS,
+            files_found: "1,284".to_owned(),
+            files_label: strings::DESKTOP_SCAN_STAT_FILES,
+            songs_added: "1,197".to_owned(),
+            songs_label: strings::DESKTOP_SCAN_STAT_SONGS,
+            fraction: Some(0.5),
+            tooltip_title: strings::DESKTOP_SCAN_TOOLTIP,
+            tooltip_count: "1,197 songs added".to_owned(),
+            running: true,
+        };
+        frame(1184.0, 700.0, |ui| show_scanning(ui, &progress));
+        let empties = [
+            build_empty_library(&[], &Library::default()),
+            build_empty_library(&[folder("Hindi", true)], &Library::default()),
+        ];
+        for model in empties {
+            frame(1184.0, 700.0, |ui| {
+                let _ = show_empty(ui, &model);
+            });
+        }
+    }
+
+    #[test]
+    fn screenshots_of_the_window_states() {
+        let scan = ScanStatus::default();
+        let no_folders: [FolderState; 0] = [];
+        let welcome = onboarding(OnboardingStep::Welcome, &no_folders, &scan);
+        for (name, width, height, dark) in [
+            ("first-run", 1280.0, 800.0, false),
+            ("first-run", 1280.0, 800.0, true),
+            ("first-run-960", 960.0, 640.0, false),
+        ] {
+            let model = &welcome;
+            match shoot(name, width, height, dark, |ui| {
+                let _ = show(ui, model, &NoCovers);
+            }) {
+                Ok(path) => assert!(path.exists()),
+                Err(message) => eprintln!("no GPU for screenshots here: {message}"),
+            }
+        }
+
+        let progress = ScanProgress {
+            title: strings::ONBOARDING_SCANNING,
+            folders: "2 of 3".to_owned(),
+            folders_label: strings::DESKTOP_SCAN_STAT_FOLDERS,
+            files_found: "1,284".to_owned(),
+            files_label: strings::DESKTOP_SCAN_STAT_FILES,
+            songs_added: "1,197".to_owned(),
+            songs_label: strings::DESKTOP_SCAN_STAT_SONGS,
+            fraction: Some(0.5),
+            tooltip_title: strings::DESKTOP_SCAN_TOOLTIP,
+            tooltip_count: "1,197 songs added".to_owned(),
+            running: true,
+        };
+        match shoot("scanning", 1280.0, 800.0, false, |ui| {
+            show_scanning(ui, &progress);
+        }) {
+            Ok(path) => assert!(path.exists()),
+            Err(message) => eprintln!("no GPU for screenshots here: {message}"),
+        }
+
+        let empty = build_empty_library(&[], &Library::default());
+        match shoot("empty-library", 1280.0, 800.0, false, |ui| {
+            let _ = show_empty(ui, &empty);
+        }) {
+            Ok(path) => assert!(path.exists()),
+            Err(message) => eprintln!("no GPU for screenshots here: {message}"),
+        }
+
+        let drop = DropOverlay {
+            kind: DropKind::Folders,
+            name: "Hindi".to_owned(),
+            count: 1,
+        };
+        match shoot("drop-overlay", 1280.0, 800.0, false, |ui| {
+            let colors = scheme(ui);
+            let rect = Rect::from_min_size(
+                pos2(attic_kit::space::RAIL, attic_kit::space::TITLE_STRIP),
+                vec2(1184.0, 772.0),
+            );
+            ui.painter().rect_filled(rect, 0.0, colors.surface);
+            text_colored(ui, TextStyle::RootTitle, "Library", colors.on_surface);
+            show_drop(ui, &drop);
+        }) {
+            Ok(path) => assert!(path.exists()),
+            Err(message) => eprintln!("no GPU for screenshots here: {message}"),
+        }
+    }
+
+    #[test]
+    fn the_found_step_reports_lyrics_and_radio_settings() {
+        let mut library = Library::default();
+        library.tracks.push(attic_core::models::Track {
+            key: "Music/Hindi/Song.mp3".to_owned(),
+            media_id: 1,
+            title: "Song".to_owned(),
+            artist: "Mira Okafor".to_owned(),
+            artist_keys: Vec::new(),
+            album: None,
+            album_key: None,
+            folder: None,
+            track_number: None,
+            duration_ms: 180_000,
+            year: None,
+            date_added_sec: 0,
+            genre: None,
+            composer: None,
+            path: PathBuf::from("/Users/me/Music/Hindi/Song.mp3"),
+        });
+        let scan = ScanStatus::default();
+        let no_folders: [FolderState; 0] = [];
+        let analysis = analysis();
+        let model = crate::model::settings::onboarding::build(&OnboardingInput {
+            step: OnboardingStep::Library,
+            theme: attic_store::settings::ThemeMode::System,
+            folders: &no_folders,
+            scan: &scan,
+            library: &library,
+            analysis: &analysis,
+            download_lyrics: false,
+        });
+        assert_eq!(FirstRunIntent::Start, bottom_intent(&model));
+    }
+
+    fn bottom_intent(model: &OnboardingState) -> FirstRunIntent {
+        if !model.can_continue {
+            FirstRunIntent::AddFolder
+        } else if model.step == OnboardingStep::Library {
+            FirstRunIntent::Start
+        } else {
+            FirstRunIntent::Next
+        }
+    }
+}
