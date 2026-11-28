@@ -26,8 +26,8 @@ if [ -z "$version" ]; then
   exit 1
 fi
 
-echo "+ cargo build -p attic-app ${profile_flag[*]}"
-cargo build -p attic-app "${profile_flag[@]}"
+echo "+ cargo build -p attic-app ${profile_flag[@]+"${profile_flag[@]}"}"
+cargo build -p attic-app ${profile_flag[@]+"${profile_flag[@]}"}
 
 binary="$CARGO_TARGET_DIR/$mode/attic"
 if [ ! -f "$binary" ]; then
