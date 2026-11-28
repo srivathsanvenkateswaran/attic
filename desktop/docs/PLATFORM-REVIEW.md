@@ -16,9 +16,12 @@ Windows and Linux round, which starts when macOS is done.
 | Audio output | CoreAudio (cpal) | WASAPI shared mode (cpal) | ALSA, PulseAudio or PipeWire through ALSA (cpal) |
 | Power for analysis | `pmset -g batt` | GetSystemPowerStatus | /sys/class/power_supply |
 | Background priority | QoS utility | THREAD_MODE_BACKGROUND_BEGIN | nice 10 |
-| App data | ~/Library/Application Support/Attic | %APPDATA%\attic\Attic | $XDG_DATA_HOME/attic |
+| App data | `~/Library/Application Support/app.attic.Attic` | `%APPDATA%\attic\Attic\data` | `$XDG_DATA_HOME/attic`, usually `~/.local/share/attic` |
+| Cache | `~/Library/Caches/app.attic.Attic` | `%LOCALAPPDATA%\attic\Attic\cache` | `$XDG_CACHE_HOME/attic`, usually `~/.cache/attic` |
 | Opening files from other apps | Apple Event (kAEOpenDocuments) | command line, single instance | command line, single instance |
 | Packaging | Attic.app, ad-hoc signed | zip and Inno Setup installer | AppDir, AppImage, .deb notes |
+
+`ProjectDirs::from("app", "attic", "Attic")` joins the qualifier, organisation and app on macOS, uses the organisation and app on Windows, and only the lowercased app name on Linux. With `ATTIC_HOME` set, all three systems use `$ATTIC_HOME/data`, `$ATTIC_HOME/cache` and `$ATTIC_HOME/config`.
 
 ## Findings so far
 
