@@ -469,7 +469,7 @@ fn build_dialog(
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.to_string_lossy().into_owned()),
         ),
-        Dialog::AddToPlaylist { keys } | Dialog::PlaylistPicker { keys } => {
+        Dialog::PlaylistPicker { keys } => {
             DialogModel::PlaylistPicker(crate::model::sheets::build_playlist_picker(
                 library,
                 &snaps.user,
@@ -607,9 +607,7 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
     if std::mem::take(&mut app.views.pending_debug_menu)
         && matches!(
             app.router.menu,
-            Some(PopupMenu::Track { .. })
-                | Some(PopupMenu::NowPlaying)
-                | Some(PopupMenu::QueueRow { .. })
+            Some(PopupMenu::Track { .. }) | Some(PopupMenu::QueueRow { .. })
         )
     {
         let anchor = attic_kit::MenuAnchor::AtPointer(ctx.viewport_rect().center());
@@ -723,7 +721,6 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
             .and_then(|dialog| build_dialog(dialog, &snaps, &app.views, app.elapsed_ms()));
         let menu_key = match &app.router.menu {
             Some(PopupMenu::Track { key }) => Some(key.clone()),
-            Some(PopupMenu::NowPlaying) => snaps.player.current_key.clone(),
             Some(PopupMenu::QueueRow { index }) => snaps.player.keys.get(*index).cloned(),
             _ => None,
         };
@@ -1066,7 +1063,6 @@ pub(crate) fn test_popup_models(app: &AtticApp) -> (bool, bool) {
     let snaps = Snapshots::new(app);
     let key = match &app.router.menu {
         Some(PopupMenu::Track { key }) => Some(key.clone()),
-        Some(PopupMenu::NowPlaying) => snaps.player.current_key.clone(),
         Some(PopupMenu::QueueRow { index }) => snaps.player.keys.get(*index).cloned(),
         _ => None,
     };

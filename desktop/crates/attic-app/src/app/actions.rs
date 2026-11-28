@@ -844,11 +844,9 @@ impl AtticApp {
 fn menu_anchor(menu: &PopupMenu, ctx: &egui::Context) -> Option<attic_kit::MenuAnchor> {
     let at = ctx.input(|input| input.pointer.latest_pos().unwrap_or(egui::Pos2::ZERO));
     match menu {
-        PopupMenu::Track { .. } | PopupMenu::NowPlaying | PopupMenu::QueueRow { .. } => {
+        PopupMenu::Track { .. } | PopupMenu::QueueRow { .. } => {
             Some(attic_kit::MenuAnchor::AtPointer(at))
         }
-        PopupMenu::Rail => Some(attic_kit::MenuAnchor::AtPointer(egui::pos2(48.0, 108.0))),
-        PopupMenu::Sort | PopupMenu::FolderSort => None,
     }
 }
 
@@ -944,10 +942,10 @@ mod tests {
 
         app.dispatch(AppAction::OpenOverlay(Overlay::NowPlaying));
         app.dispatch(AppAction::OpenDialog(Dialog::SleepTimer));
-        app.dispatch(AppAction::OpenMenu(PopupMenu::Rail));
+        app.dispatch(AppAction::OpenMenu(PopupMenu::QueueRow { index: 0 }));
         assert!(app.router.has_overlay(Overlay::NowPlaying));
         assert_eq!(app.router.dialog, Some(Dialog::SleepTimer));
-        assert_eq!(app.router.menu, Some(PopupMenu::Rail));
+        assert_eq!(app.router.menu, Some(PopupMenu::QueueRow { index: 0 }));
         app.dispatch(AppAction::CloseTopmost);
         assert!(app.router.menu.is_none());
         assert_eq!(app.router.dialog, Some(Dialog::SleepTimer));

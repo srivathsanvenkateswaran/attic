@@ -1185,7 +1185,7 @@ fn playlist_picker(app: &mut AtticApp, events: Vec<AddToPlaylistIntent>) {
 
 fn current_picker_keys(app: &AtticApp) -> Vec<String> {
     match app.router.dialog.as_ref() {
-        Some(Dialog::PlaylistPicker { keys } | Dialog::AddToPlaylist { keys }) => keys.clone(),
+        Some(Dialog::PlaylistPicker { keys }) => keys.clone(),
         _ => app.views.pending_playlist_keys.clone(),
     }
 }

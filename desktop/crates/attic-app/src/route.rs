@@ -60,9 +60,6 @@ pub enum Dialog {
         id: i64,
         name: String,
     },
-    AddToPlaylist {
-        keys: Vec<String>,
-    },
     PlaylistPicker {
         keys: Vec<String>,
     },
@@ -102,10 +99,6 @@ pub enum Dialog {
 pub enum PopupMenu {
     Track { key: String },
     QueueRow { index: usize },
-    NowPlaying,
-    Sort,
-    FolderSort,
-    Rail,
 }
 
 /// A message above the shell. An optional action is drawn as a button on the snackbar.
@@ -158,7 +151,6 @@ impl Dialog {
 pub struct Router {
     pub tab: Tab,
     stacks: HashMap<Tab, Vec<Route>>,
-    scrolls: HashMap<Tab, f32>,
     pub overlays: Vec<Overlay>,
     pub dialog: Option<Dialog>,
     pub menu: Option<PopupMenu>,
@@ -178,7 +170,6 @@ impl Default for Router {
         Self {
             tab: Tab::Home,
             stacks,
-            scrolls: HashMap::new(),
             overlays: Vec::new(),
             dialog: None,
             menu: None,
@@ -197,18 +188,6 @@ impl Router {
     /// The selected tab's back stack, root first.
     pub fn stack(&self) -> &[Route] {
         &self.stacks[&self.tab]
-    }
-
-    pub fn stack_for(&self, tab: Tab) -> &[Route] {
-        &self.stacks[&tab]
-    }
-
-    pub fn scroll(&self, tab: Tab) -> f32 {
-        self.scrolls.get(&tab).copied().unwrap_or(0.0)
-    }
-
-    pub fn set_scroll(&mut self, tab: Tab, offset: f32) {
-        self.scrolls.insert(tab, offset.max(0.0));
     }
 
     pub fn go(&mut self, route: Route) {
@@ -256,14 +235,9 @@ impl Router {
         }
     }
 
-    pub fn can_go_back(&self) -> bool {
-        self.stack().len() > 1
-    }
-
     /// Clicking the selected destination pops to its root.
     pub fn pop_to_root(&mut self) {
         self.stacks.insert(self.tab, vec![Route::Tab(self.tab)]);
-        self.set_scroll(self.tab, 0.0);
     }
 
     pub fn open_overlay(&mut self, overlay: Overlay) {
@@ -356,17 +330,14 @@ mod tests {
     }
 
     #[test]
-    fn each_tab_keeps_its_stack_and_scroll() {
+    fn each_tab_keeps_its_stack() {
         let mut r = Router::default();
         r.go(Route::Album("a".into()));
-        r.set_scroll(Tab::Home, 240.0);
         r.select_tab(Tab::Library);
         r.go(Route::Playlist(7));
         assert_eq!(r.current(), &Route::Playlist(7));
         r.select_tab(Tab::Home);
         assert_eq!(r.current(), &Route::Album("a".into()));
-        assert_eq!(r.scroll(Tab::Home), 240.0);
-        assert_eq!(r.scroll(Tab::Library), 0.0);
     }
 
     #[test]
@@ -375,8 +346,7 @@ mod tests {
         r.go(Route::Settings);
         r.select_tab(Tab::Home);
         assert_eq!(r.current(), &Route::Tab(Tab::Home));
-        assert!(!r.can_go_back());
-        assert_eq!(r.scroll(Tab::Home), 0.0);
+        assert_eq!(r.stack().len(), 1);
     }
 
     #[test]
@@ -410,7 +380,7 @@ mod tests {
         r.open_dialog(Dialog::SleepTimer);
         assert_eq!(r.dialog, Some(Dialog::SleepTimer));
 
-        r.open_menu(PopupMenu::NowPlaying);
+        r.open_menu(PopupMenu::QueueRow { index: 0 });
         assert!(r.close_topmost());
         assert!(r.menu.is_none());
         assert_eq!(r.dialog, Some(Dialog::SleepTimer));
@@ -418,7 +388,7 @@ mod tests {
         assert!(r.dialog.is_none());
 
         r.open_dialog(Dialog::About);
-        r.open_menu(PopupMenu::Rail);
+        r.open_menu(PopupMenu::Track { key: "song".into() });
         r.go(Route::Settings);
         assert!(r.menu.is_none());
         assert_eq!(r.dialog, Some(Dialog::About));
