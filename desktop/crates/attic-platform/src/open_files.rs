@@ -32,16 +32,12 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, Sender};
 use interprocess::ConnectWaitMode;
 use interprocess::local_socket::traits::{Listener as _, Stream as _};
-use interprocess::local_socket::{ConnectOptions, ListenerOptions, Name};
+use interprocess::local_socket::{ConnectOptions, ListenerOptions, Name, ToFsName as _};
 use serde::{Deserialize, Serialize};
 
 #[cfg(unix)]
 use std::os::unix::fs::FileTypeExt;
 
-#[cfg(unix)]
-use interprocess::local_socket::ToFsName as _;
-#[cfg(windows)]
-use interprocess::local_socket::ToNsName as _;
 #[cfg(unix)]
 use interprocess::os::unix::local_socket::FilesystemUdSocket;
 #[cfg(windows)]
@@ -95,6 +91,7 @@ fn open_files_id() -> usize {
 /// The single instance's stream of open requests.
 pub struct OpenFiles {
     receiver: Receiver<OpenRequest>,
+    #[cfg(target_os = "macos")]
     sender: Sender<OpenRequest>,
     waker: Waker,
 }
@@ -186,6 +183,7 @@ where
 
     Ok(StartOutcome::Primary(OpenFiles {
         receiver,
+        #[cfg(target_os = "macos")]
         sender,
         waker,
     }))
@@ -277,8 +275,8 @@ fn socket_name(app_id: &str) -> Result<Name<'static>, OpenFilesError> {
     }
     #[cfg(windows)]
     {
-        format!("attic-{}", hash_prefix(app_id))
-            .to_ns_name::<NamedPipe>()
+        format!(r"\\.\pipe\attic-{}", hash_prefix(app_id))
+            .to_fs_name::<NamedPipe>()
             .map_err(OpenFilesError::Io)
     }
 }
