@@ -103,6 +103,8 @@ winit 0.30 also has no drag and drop on Wayland. Dropping a folder or audio file
 
 The mini player uses the tray icon's reported rect when it has one. GNOME needs a Status Notifier host before the icon appears, and the host does not always report a rect. With no rect the pop-over goes to the top-end corner of the primary monitor's work area, clear of GNOME Shell's top bar and any dash; on KDE and Windows, where the panel is at the bottom, it goes to the bottom-end corner. eframe exposes the current monitor's size but not its position or the panel's insets, so Attic queries winit for monitor positions and takes the panel thickness from the tray rect. A GNOME panel with no reported rect uses a 48-point inset.
 
+Wayland does not give the mini player's pop-over keyboard focus, so Esc cannot close it. Click the tray icon again or click elsewhere to dismiss it. On X11 the pop-over takes focus and Esc closes it.
+
 ## Build and bundle
 
 From the repository root:

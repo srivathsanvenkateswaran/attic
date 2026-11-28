@@ -14,5 +14,7 @@ pub mod open_url;
 pub mod paths;
 pub mod power;
 pub mod reveal;
+pub(crate) mod spawn;
 pub mod thread_priority;
 pub mod tray;
+pub mod work_area;

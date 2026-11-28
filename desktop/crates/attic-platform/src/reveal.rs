@@ -11,6 +11,9 @@ use std::path::Path;
 #[cfg(not(target_os = "windows"))]
 use std::process::Command;
 use std::sync::Mutex;
+
+#[cfg(not(target_os = "windows"))]
+use crate::spawn::spawn_and_wait;
 use std::thread;
 
 use thiserror::Error;
@@ -67,7 +70,7 @@ pub fn reveal(path: &Path) -> Result<(), RevealError> {
 fn reveal_on_thread(path: &Path) -> Result<(), RevealError> {
     #[cfg(target_os = "macos")]
     {
-        Command::new("open").arg("-R").arg(path).spawn()?;
+        spawn_and_wait(Command::new("open").arg("-R").arg(path))?;
     }
     #[cfg(target_os = "windows")]
     {
@@ -78,14 +81,12 @@ fn reveal_on_thread(path: &Path) -> Result<(), RevealError> {
         if let Err(error) = show_items(path) {
             log::debug!("FileManager1 unavailable: {error}");
             let parent = path.parent().unwrap_or(path);
-            Command::new("xdg-open").arg(parent).spawn()?;
+            spawn_and_wait(Command::new("xdg-open").arg(parent))?;
         }
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
-        Command::new("xdg-open")
-            .arg(path.parent().unwrap_or(path))
-            .spawn()?;
+        spawn_and_wait(Command::new("xdg-open").arg(path.parent().unwrap_or(path)))?;
     }
     Ok(())
 }
