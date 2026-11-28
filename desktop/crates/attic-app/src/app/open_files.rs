@@ -49,6 +49,13 @@ pub fn pump(app: &mut AtticApp) {
 
     while let Some(request) = files.try_recv() {
         log::info!("received {} opened path(s)", request.paths.len());
+        if request.show {
+            app.ctx
+                .send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            app.ctx
+                .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            app.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
         for path in request.paths {
             log::info!("opened path: {}", path.display());
             if path.is_dir() {

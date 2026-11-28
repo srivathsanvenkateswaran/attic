@@ -18,7 +18,10 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
     let debug = DebugLaunch::parse(&args);
 
     let data = attic_platform::paths::data_dir().ok();
