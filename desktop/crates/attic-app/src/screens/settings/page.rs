@@ -449,12 +449,12 @@ fn draw_playback(
                             attic_kit::text(ui, TextStyle::SettingTitle, length.title);
                             attic_kit::supporting_text(ui, &length.summary);
                             attic_kit::text_max_lines(
-                                    ui,
-                                    TextStyle::BodySmall,
-                                    &length.status,
-                                    attic_kit::scheme(ui).on_surface_variant,
-                                    usize::MAX,
-                                );
+                                ui,
+                                TextStyle::BodySmall,
+                                &length.status,
+                                attic_kit::scheme(ui).on_surface_variant,
+                                usize::MAX,
+                            );
                         },
                     );
                     record("crossfade-length", rect);
