@@ -3,13 +3,14 @@
 
 use attic_core::strings;
 use attic_kit::{
-    CornerRadii, IconButtonOpts, LayerShape, LyricState, MenuAnchor, SeekBar, SegOpts, TextStyle,
-    ToggleOpts, TransportLabels, VolumeLabels, animate_spatial, command_shortcut, from_art,
+    ButtonOpts, ButtonSize, ButtonVariant, CornerRadii, IconButtonOpts, LayerShape, LyricState,
+    MenuAnchor, PlayLabels, PlaySize, SeekBar, SegOpts, TextStyle, ToggleOpts, TransportLabels,
+    VolumeLabels, animate_alpha, animate_spatial, button, command_shortcut, from_art,
     heart_button_with_description, icon_button, info_card, key_value, lyric_line,
-    narrowing_text_default, secondary_text, seek_bar, shortcut, state_layer, text_colored,
-    text_width, toggle_button, tooltip, volume_button,
+    narrowing_text_default, play_button_with_labels, secondary_text, seek_bar, shortcut,
+    state_layer, text_colored, text_max_lines, text_width, toggle_button, tooltip, volume_button,
 };
-use egui::{Align, Label, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Align, Color32, Label, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use crate::{
     model::{
@@ -871,6 +872,116 @@ fn tools(
 // The column fallback
 // ---------------------------------------------------------------------------
 
+/// A role colour at the compact header's fade alpha.
+fn faded(color: Color32, alpha: f32) -> Color32 {
+    let [r, g, b, _] = color.to_srgba_unmultiplied();
+    Color32::from_rgba_unmultiplied(r, g, b, (alpha * 255.0).round().clamp(0.0, 255.0) as u8)
+}
+
+/// The bar that slides down once the page's title has scrolled out of view.
+///
+/// The kit has no compact player header, so this one is local to the screen and uses only kit
+/// colours, shapes, symbols, text and play controls.
+fn compact_header(
+    ui: &mut Ui,
+    model: &NowPlayingModel,
+    track: &TrackView,
+    rect: Rect,
+    alpha: f32,
+) -> Vec<Intent> {
+    let colors = attic_kit::scheme(ui);
+    let outline = attic_kit::shapes::rounded_rect_outline(
+        rect,
+        CornerRadii {
+            nw: 0.0,
+            ne: 0.0,
+            sw: attic_kit::shapes::EXTRA_LARGE,
+            se: attic_kit::shapes::EXTRA_LARGE,
+        },
+    );
+    attic_kit::shapes::paint_filled(
+        ui.painter(),
+        &outline,
+        faded(colors.surface_container_high, alpha),
+    );
+
+    let column = Rect::from_center_size(rect.center(), vec2(576.0, rect.height()));
+    let row = Rect::from_min_size(
+        pos2(column.min.x + 24.0, rect.min.y),
+        vec2(column.width() - 34.0, rect.height()),
+    );
+    let play_rect =
+        Rect::from_center_size(pos2(row.max.x - 26.0, rect.center().y), vec2(52.0, 52.0));
+    let heart_rect = Rect::from_center_size(
+        pos2(play_rect.min.x - 6.0 - 48.0, rect.center().y),
+        vec2(48.0, 48.0),
+    );
+    let text_right = heart_rect.min.x - 6.0;
+
+    if alpha > 0.001 {
+        in_rect(
+            ui,
+            Rect::from_min_max(
+                pos2(row.min.x, rect.min.y + 12.0),
+                pos2(text_right, rect.center().y - 1.0),
+            ),
+            |ui| {
+                text_max_lines(
+                    ui,
+                    TextStyle::CompactTitle,
+                    track.title.clone(),
+                    faded(colors.on_surface, alpha),
+                    1,
+                );
+            },
+        );
+        in_rect(
+            ui,
+            Rect::from_min_max(
+                pos2(row.min.x, rect.center().y + 1.0),
+                pos2(text_right, rect.max.y - 12.0),
+            ),
+            |ui| {
+                text_max_lines(
+                    ui,
+                    TextStyle::BodySmall,
+                    track.artist.clone(),
+                    faded(colors.on_surface_variant, alpha),
+                    1,
+                );
+            },
+        );
+    }
+
+    let labels = PlayLabels {
+        play: strings::PLAY,
+        pause: strings::PAUSE,
+    };
+    let play = in_rect(ui, play_rect, |ui| {
+        play_button_with_labels(
+            ui,
+            model.is_playing,
+            PlaySize::Small,
+            false,
+            Some((model.position_ms as f32 / model.duration_ms.max(1) as f32).clamp(0.0, 1.0)),
+            true,
+            &labels,
+        )
+    });
+    let like_desc = attic_kit::heart_description(model.liked, Some(&shortcut("L")));
+    let like = in_rect(ui, heart_rect, |ui| {
+        heart_button_with_description(ui, model.liked, model.tools.like_enabled, &like_desc)
+    });
+    let mut intents = Vec::new();
+    if play.clicked() {
+        intents.push(Intent::TogglePlayPause);
+    }
+    if like.clicked() && model.tools.like_enabled {
+        intents.push(Intent::ToggleLike);
+    }
+    intents
+}
+
 fn draw_column(
     ui: &mut egui::Ui,
     model: &NowPlayingModel,
@@ -889,7 +1000,7 @@ fn draw_column(
     let content_height = tools_y + 56.0 + 28.0 + 620.0;
 
     let mut intents = Vec::new();
-    attic_kit::scroll_area(
+    let scroll = attic_kit::scroll_area(
         ui,
         ui.scope_id().with("now_playing_column"),
         Default::default(),
@@ -1005,26 +1116,55 @@ fn draw_column(
                     ui,
                     Some(strings::LYRICS_TITLE),
                     Some(attic_kit::Symbol::Lyrics),
-                    |ui| match &model.lyrics.body {
-                        LyricsBody::Synced { lines, active } => {
-                            let start = usize::try_from(*active).unwrap_or(0).min(lines.len());
-                            for line in lines.iter().skip(start).take(4) {
-                                lyric_line(ui, &line.display, LyricState::Plain, true, Some(2));
+                    |ui| {
+                        match &model.lyrics.body {
+                            LyricsBody::Synced { lines, active } => {
+                                let start = usize::try_from(*active).unwrap_or(0).min(lines.len());
+                                for line in lines.iter().skip(start).take(4) {
+                                    lyric_line(ui, &line.display, LyricState::Plain, true, Some(2));
+                                }
+                            }
+                            LyricsBody::Plain { paragraphs } => {
+                                for paragraph in paragraphs.iter().take(2) {
+                                    lyric_line(ui, paragraph, LyricState::Plain, false, Some(3));
+                                }
+                            }
+                            LyricsBody::None { note } => {
+                                secondary_text(ui, TextStyle::BodyMedium, *note);
+                            }
+                            LyricsBody::Instrumental => {
+                                secondary_text(
+                                    ui,
+                                    TextStyle::BodyMedium,
+                                    strings::LYRICS_INSTRUMENTAL,
+                                );
+                            }
+                            LyricsBody::Loading | LyricsBody::Error(_) => {
+                                secondary_text(
+                                    ui,
+                                    TextStyle::BodyMedium,
+                                    strings::LYRICS_NOT_FOUND,
+                                );
                             }
                         }
-                        LyricsBody::Plain { paragraphs } => {
-                            for paragraph in paragraphs.iter().take(2) {
-                                lyric_line(ui, paragraph, LyricState::Plain, false, Some(3));
+                        if matches!(
+                            model.lyrics.body,
+                            LyricsBody::Synced { .. } | LyricsBody::Plain { .. }
+                        ) {
+                            ui.add_space(6.0);
+                            let open = button(
+                                ui,
+                                strings::LYRICS_OPEN,
+                                ButtonOpts {
+                                    variant: ButtonVariant::Tonal,
+                                    size: ButtonSize::Small,
+                                    trailing: Some(attic_kit::Symbol::OpenInFull),
+                                    ..ButtonOpts::default()
+                                },
+                            );
+                            if open.clicked() {
+                                intents.push(Intent::OpenLyricsFullScreen);
                             }
-                        }
-                        LyricsBody::None { note } => {
-                            secondary_text(ui, TextStyle::BodyMedium, *note);
-                        }
-                        LyricsBody::Instrumental => {
-                            secondary_text(ui, TextStyle::BodyMedium, strings::LYRICS_INSTRUMENTAL);
-                        }
-                        LyricsBody::Loading | LyricsBody::Error(_) => {
-                            secondary_text(ui, TextStyle::BodyMedium, strings::LYRICS_NOT_FOUND);
                         }
                     },
                 );
@@ -1090,6 +1230,22 @@ fn draw_column(
             }
         },
     );
+    let scrolled = scroll.offset;
+    let alpha = animate_alpha(
+        ui.ctx(),
+        ui.scope_id().with("now_playing_compact_header"),
+        scrolled > title_y - 72.0,
+    );
+    if alpha > 0.001 {
+        let whole = ui.max_rect();
+        intents.extend(compact_header(
+            ui,
+            model,
+            track,
+            Rect::from_min_size(whole.min, vec2(whole.width(), 72.0)),
+            alpha,
+        ));
+    }
     intents
 }
 
