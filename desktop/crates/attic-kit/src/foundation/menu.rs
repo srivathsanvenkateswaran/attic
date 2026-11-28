@@ -476,6 +476,19 @@ pub fn menu(
                         );
                         let response =
                             ui.interact(row, id.with(("item", item_index)), Sense::click());
+                        response.widget_info(|| match item.checked {
+                            Some(checked) => egui::WidgetInfo::selected(
+                                egui::Role::CheckBox,
+                                item.enabled,
+                                checked,
+                                item.label,
+                            ),
+                            None => egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                item.enabled,
+                                item.label,
+                            ),
+                        });
                         let selected = enabled.contains(&item_index)
                             && (Some(item_index) == picked || response.clicked());
                         if selected {

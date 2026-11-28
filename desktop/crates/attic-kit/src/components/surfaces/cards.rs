@@ -204,6 +204,9 @@ pub fn sheet_row(ui: &mut Ui, symbol: Symbol, label: &str, opts: SheetRowOpts) -
     };
     let response = ui.allocate_response(Vec2::new(width, 56.0), sense);
     let rect = response.rect;
+    if opts.clickable {
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    }
     let tint = if opts.selected {
         colors.primary
     } else {
