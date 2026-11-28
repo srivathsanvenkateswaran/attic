@@ -63,9 +63,10 @@ impl Roots {
         if !path.is_dir() {
             return Err(RootsError::NotADirectory(path.to_path_buf()));
         }
-        let canonical = path
-            .canonicalize()
-            .map_err(|e| RootsError::Resolve(path.to_path_buf(), e))?;
+        // `std::fs::canonicalize` adds `\\?\` on Windows. Dropped files carry plain paths, and
+        // MediaStore-style keys cannot contain the prefix, so keep the simplified spelling.
+        let canonical =
+            dunce::canonicalize(path).map_err(|e| RootsError::Resolve(path.to_path_buf(), e))?;
         for existing in &self.roots {
             if canonical == existing.path {
                 return Err(RootsError::Duplicate(canonical));
@@ -112,7 +113,16 @@ impl Roots {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::new()),
             Err(e) => return Err(RootsError::Read(file, e)),
         };
-        let roots = serde_json::from_slice(&bytes).map_err(RootsError::Decode)?;
+        let roots: Vec<MusicRoot> = serde_json::from_slice(&bytes).map_err(RootsError::Decode)?;
+        // Older versions saved `\\?\C:\…` from std's canonicalize. Simplify those paths on load
+        // without recomputing the volume id they were scanned under.
+        let roots = roots
+            .into_iter()
+            .map(|root| MusicRoot {
+                path: simplify_stored_path(&root.path),
+                volume: root.volume,
+            })
+            .collect();
         Ok(Self { roots })
     }
 
@@ -128,6 +138,20 @@ impl Roots {
     }
 }
 
+/// Drops the `\\?\` prefix std's canonicalize adds on Windows, turning its UNC spelling back into
+/// the `\\server\share\…` form a dropped path uses. Other paths are returned unchanged.
+fn simplify_stored_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    let Some(rest) = text.strip_prefix(r"\\?\") else {
+        return path.to_path_buf();
+    };
+    if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case("UNC\\") {
+        PathBuf::from(format!(r"\\{}", &rest[4..]))
+    } else {
+        PathBuf::from(rest)
+    }
+}
+
 /// FNV-1a over the path bytes, truncated to twelve hex digits. Stable across runs and machines.
 fn volume_id(path: &Path) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -140,7 +164,7 @@ fn volume_id(path: &Path) -> String {
 
 /// Resolves `..` and `.` without touching the disk, so a removed folder can still be found.
 fn absolute(path: &Path) -> Result<PathBuf, std::io::Error> {
-    if let Ok(canonical) = path.canonicalize() {
+    if let Ok(canonical) = dunce::canonicalize(path) {
         return Ok(canonical);
     }
     let base = if path.is_absolute() {

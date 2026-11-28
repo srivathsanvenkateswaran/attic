@@ -8,6 +8,7 @@ license.workspace = true
 attic-core.workspace = true
 lofty.workspace = true
 walkdir.workspace = true
+dunce.workspace = true
 notify.workspace = true
 image.workspace = true
 serde.workspace = true

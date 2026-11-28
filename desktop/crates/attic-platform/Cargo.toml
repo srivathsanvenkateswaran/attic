@@ -12,6 +12,7 @@ tray-icon.workspace = true
 muda.workspace = true
 rfd.workspace = true
 directories.workspace = true
+dunce.workspace = true
 crossbeam-channel.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -20,7 +21,6 @@ thiserror.workspace = true
 log.workspace = true
 image.workspace = true
 raw-window-handle = "0.6"
-dunce = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

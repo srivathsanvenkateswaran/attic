@@ -10,6 +10,7 @@ pub mod backup;
 pub mod genres;
 pub mod language_labels;
 pub mod library_builder;
+pub mod library_key;
 pub mod library_scope;
 pub mod library_search;
 pub mod listen_tracker;

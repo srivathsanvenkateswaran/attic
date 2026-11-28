@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 use std::fs;
+#[cfg(target_os = "windows")]
+use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -15,6 +17,7 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use attic_core::RawTrack;
+use attic_core::library_key;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use walkdir::{DirEntry, WalkDir};
@@ -44,6 +47,32 @@ const EXCLUDED_FOLDERS: &[&str] = &[
 ];
 const TELEGRAM_AUDIO: &str = "telegram audio";
 const VOICE_EXTENSIONS: &[&str] = &["ogg", "oga", "opus"];
+const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
+const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+
+/// The Windows attributes that decide whether an entry is scanned and whether tags may be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FileAttributes {
+    pub hidden_or_system: bool,
+    /// OneDrive's online-only files: reading them would download the whole song.
+    pub online_only: bool,
+}
+
+/// Reads the attribute bits without touching the filesystem, so the rules can be tested anywhere.
+pub fn attributes_of(bits: u32) -> FileAttributes {
+    FileAttributes {
+        hidden_or_system: bits & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0,
+        online_only: bits & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS != 0,
+    }
+}
+
+/// Names that stand for hidden or system folders even where the filesystem has no such attribute.
+pub fn skipped_by_name(name: &str) -> bool {
+    name.starts_with('.')
+        || name.eq_ignore_ascii_case("$RECYCLE.BIN")
+        || name.eq_ignore_ascii_case("System Volume Information")
+}
 
 #[derive(Debug, Error)]
 pub enum ScanError {
@@ -121,6 +150,11 @@ pub fn scan(
         if !gain.is_empty() {
             replay_gain.insert(key, gain.clone());
         }
+        if candidate.online_only {
+            // Do not cache a placeholder: the next scan must try the file again once it is local.
+            tracks.push(track);
+            continue;
+        }
         entries.insert(
             candidate.path.clone(),
             CachedFile {
@@ -159,6 +193,8 @@ struct Candidate {
     modified_sec: i64,
     size_bytes: u64,
     date_added_sec: i64,
+    /// Keep the row by name, but never open the file to read its tags.
+    online_only: bool,
 }
 
 /// Walks the roots, pruning hidden and excluded folders and keeping playable files. Refused folders
@@ -175,8 +211,10 @@ fn find_files(
             log::warn!("skipping missing music folder {}", root.path.display());
             continue;
         }
+        // Walkdir detects symlink loops, and entry.path() keeps the link's own name so the key
+        // follows the folder the user sees under the root.
         for entry in WalkDir::new(&root.path)
-            .follow_links(false)
+            .follow_links(true)
             .into_iter()
             .filter_entry(include_entry)
         {
@@ -200,7 +238,7 @@ fn find_files(
             if !AUDIO_EXTENSIONS.contains(&extension.as_str()) {
                 continue;
             }
-            let relative = relative_path(&root.path, entry.path());
+            let relative = library_key::relative_path(&root.path, entry.path());
             if is_excluded_file(&relative, &extension) {
                 continue;
             }
@@ -224,6 +262,10 @@ fn find_files(
                     continue;
                 }
             };
+            #[cfg(target_os = "windows")]
+            let online_only = attributes_of(metadata.file_attributes()).online_only;
+            #[cfg(not(target_os = "windows"))]
+            let online_only = false;
             candidates.push(Candidate {
                 path: entry.path().to_path_buf(),
                 display_name: name.into_owned(),
@@ -232,6 +274,7 @@ fn find_files(
                 modified_sec: seconds(modified),
                 size_bytes: metadata.len(),
                 date_added_sec: metadata.created().map(seconds).unwrap_or(seconds(modified)),
+                online_only,
             });
         }
     }
@@ -255,10 +298,11 @@ fn read_tags(
         .iter()
         .enumerate()
         .filter(|(_, candidate)| {
-            cache.entries.get(&candidate.path).is_none_or(|entry| {
-                entry.modified_sec != candidate.modified_sec
-                    || entry.size_bytes != candidate.size_bytes
-            })
+            !candidate.online_only
+                && cache.entries.get(&candidate.path).is_none_or(|entry| {
+                    entry.modified_sec != candidate.modified_sec
+                        || entry.size_bytes != candidate.size_bytes
+                })
         })
         .map(|(index, _)| index)
         .collect();
@@ -336,7 +380,11 @@ fn read_tags(
         let from_cache = cache.entries.get(&candidate.path).filter(|entry| {
             entry.modified_sec == candidate.modified_sec && entry.size_bytes == candidate.size_bytes
         });
-        let value = if let Some(entry) = from_cache {
+        let value = if candidate.online_only {
+            // The file is a placeholder in the cloud. Show its name, with no tags or duration,
+            // until it is local and a later scan can read it.
+            (FileTags::default(), ReplayGainTags::default())
+        } else if let Some(entry) = from_cache {
             (entry.track.tags(), entry.replay_gain.clone())
         } else if let Some(Ok(file_tags)) = results[index].take() {
             let gain = file_tags.replay_gain.clone();
@@ -372,24 +420,6 @@ fn build_track(candidate: &Candidate, tags: &FileTags, media_id: i64) -> RawTrac
     }
 }
 
-/// `Music/Artist/Album/` for a file under a folder called `Music`.
-fn relative_path(root: &Path, file: &Path) -> String {
-    let root_name = root
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let mut parts = vec![root_name];
-    if let Some(parent) = file
-        .parent()
-        .and_then(|parent| parent.strip_prefix(root).ok())
-    {
-        for component in parent.components() {
-            parts.push(component.as_os_str().to_string_lossy().into_owned());
-        }
-    }
-    format!("{}/", parts.join("/"))
-}
-
 fn extension(name: &str) -> String {
     name.rsplit_once('.')
         .map(|(_, extension)| extension.to_ascii_lowercase())
@@ -407,7 +437,13 @@ fn include_entry(entry: &DirEntry) -> bool {
         return true;
     }
     let name = entry.file_name().to_string_lossy();
-    if name.starts_with('.') {
+    if skipped_by_name(&name) {
+        return false;
+    }
+    #[cfg(target_os = "windows")]
+    if let Ok(metadata) = entry.metadata()
+        && attributes_of(metadata.file_attributes()).hidden_or_system
+    {
         return false;
     }
     !(entry.file_type().is_dir() && is_excluded_folder(&name))

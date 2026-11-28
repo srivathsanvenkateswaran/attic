@@ -412,6 +412,16 @@ impl LibraryService {
         let _ = self.0.scan.rescan_tx.send(());
     }
 
+    /// True when a music folder could not be watched and needs a scan on window focus.
+    pub fn needs_focus_rescan(&self) -> bool {
+        self.0
+            .scan
+            .watcher
+            .lock()
+            .as_ref()
+            .is_some_and(|watcher| !watcher.unwatched().is_empty())
+    }
+
     /// Queues a cover decode. The result arrives as [`LibraryEvent::CoverReady`] and can then be
     /// read with [`LibraryService::cover`] without blocking.
     pub fn request_cover(&self, key: CoverKey, size_px: u32) {

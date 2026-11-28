@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use attic_library::roots::Roots;
-use attic_library::scan::{ScanProgress, scan, scan_silent};
+use attic_library::scan::{ScanProgress, attributes_of, scan, scan_silent, skipped_by_name};
 use tempfile::TempDir;
 
 const NAMES: [&str; 6] = [
@@ -24,6 +24,25 @@ fn roots_for(path: &Path) -> Roots {
     let mut roots = Roots::new();
     roots.add(path).unwrap();
     roots
+}
+
+#[test]
+fn windows_system_folders_and_online_only_files_are_recognised_by_their_flags() {
+    for name in ["$RECYCLE.BIN", "System Volume Information", ".hidden"] {
+        assert!(skipped_by_name(name), "{name}");
+    }
+    assert!(!skipped_by_name("Music"));
+    assert!(!skipped_by_name("My Album"));
+
+    let system = attributes_of(0x2 | 0x4);
+    assert!(system.hidden_or_system);
+    assert!(!system.online_only);
+    let online = attributes_of(0x400000);
+    assert!(online.online_only);
+    assert!(!online.hidden_or_system);
+    let plain = attributes_of(0);
+    assert!(!plain.hidden_or_system);
+    assert!(!plain.online_only);
 }
 
 #[test]
@@ -168,6 +187,32 @@ fn a_rescan_only_reads_files_that_changed() {
     assert_eq!(touched.stats.files_seen, 6);
     assert!(touched.tracks[0].modified_sec > first.tracks[0].modified_sec);
     assert_eq!(touched.tracks[0].title, first.tracks[0].title);
+}
+
+#[test]
+#[cfg(unix)]
+fn follows_an_album_symlink_and_keys_it_by_the_link_name() {
+    let temp = TempDir::new().unwrap();
+    let music = temp.path().join("Music");
+    let album = temp.path().join("Elsewhere");
+    fs::create_dir_all(&music).unwrap();
+    fs::create_dir_all(&album).unwrap();
+    fs::copy(
+        fixture_root().join("Artist/Album/01 Sine.mp3"),
+        album.join("01 Sine.mp3"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&album, music.join("Linked Album")).unwrap();
+
+    let result = scan_silent(&roots_for(&music), &temp.path().join("cache")).unwrap();
+    assert_eq!(result.tracks.len(), 1);
+    assert_eq!(
+        format!(
+            "{}{}",
+            result.tracks[0].relative_path, result.tracks[0].display_name
+        ),
+        "Music/Linked Album/01 Sine.mp3"
+    );
 }
 
 #[test]

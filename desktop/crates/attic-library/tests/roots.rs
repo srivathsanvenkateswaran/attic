@@ -70,6 +70,27 @@ fn rejects_overlapping_and_missing_folders() {
 }
 
 #[test]
+fn loading_roots_simplifies_windows_paths_but_keeps_their_ids() {
+    let temp = TempDir::new().unwrap();
+    let config = temp.path().join("config");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("roots.json"),
+        r#"[{"path":"\\\\?\\D:\\Music","volume":"vol_123456789abc"},{"path":"\\\\?\\UNC\\server\\share\\Offline","volume":"vol_abcdef123456"}]"#,
+    )
+    .unwrap();
+
+    let loaded = Roots::load(&config).unwrap();
+    assert_eq!(loaded.list()[0].path, std::path::PathBuf::from(r"D:\Music"));
+    assert_eq!(loaded.list()[0].volume, "vol_123456789abc");
+    assert_eq!(
+        loaded.list()[1].path,
+        std::path::PathBuf::from(r"\\server\share\Offline")
+    );
+    assert_eq!(loaded.list()[1].volume, "vol_abcdef123456");
+}
+
+#[test]
 fn saves_and_reloads_paths_and_ids() {
     let temp = TempDir::new().unwrap();
     let music = temp.path().join("Music");

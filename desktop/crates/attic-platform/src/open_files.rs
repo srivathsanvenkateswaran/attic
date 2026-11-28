@@ -246,7 +246,7 @@ where
 }
 
 fn usable_path(path: &OsStr) -> Option<PathBuf> {
-    let canonical = fs::canonicalize(Path::new(path)).ok()?;
+    let canonical = dunce::canonicalize(Path::new(path)).ok()?;
     let metadata = fs::metadata(&canonical).ok()?;
     (metadata.is_file() || metadata.is_dir()).then_some(canonical)
 }

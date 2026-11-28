@@ -39,6 +39,12 @@ pub enum AnalysisNeed {
     Measure,
 }
 
+/// An online-only file is listed by name with no duration. It joins analysis once it is local and
+/// a scan has read its duration.
+pub fn analysable(track: &Track) -> bool {
+    track.duration_ms > 0
+}
+
 /// A song is done only once the model's work, its loudness and its transitions are all saved.
 /// `finished` holds songs read with styles and a known embedding length, or found unreadable.
 pub fn need(
@@ -423,6 +429,7 @@ fn plan_for(
     let keys: Vec<String> = library
         .tracks
         .iter()
+        .filter(|track| analysable(track))
         .map(|track| track.key.clone())
         .collect();
     let todo = plan(
@@ -792,6 +799,14 @@ mod tests {
             composer: None,
             path: PathBuf::from(path),
         }
+    }
+
+    #[test]
+    fn a_name_only_row_waits_for_its_file_to_become_local() {
+        let mut online = track("online", "/song.mp3");
+        online.duration_ms = 0;
+        assert!(!analysable(&online));
+        assert!(analysable(&track("local", "/song.mp3")));
     }
 
     fn library(tracks: Vec<Track>) -> Library {

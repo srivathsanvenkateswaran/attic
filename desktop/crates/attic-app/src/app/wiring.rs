@@ -10,7 +10,6 @@ use std::time::Duration;
 use url::Url;
 
 use attic_core::models::Library;
-use attic_core::open_with::ExternalTrack;
 use attic_platform::dialogs::DialogOutcome;
 use attic_store::settings::WindowSize;
 
@@ -22,6 +21,7 @@ use crate::services::player::{PlayerCommand, PlayerEvent};
 
 use super::AtticApp;
 use super::actions::{AppAction, BackupEvent};
+use super::open_files::is_audio;
 use super::screenshot;
 
 /// Drains everything that arrived since the last frame. Call from `App::logic`.
@@ -139,6 +139,13 @@ pub fn pump(app: &mut AtticApp) {
         ctx.request_repaint_after(Duration::from_millis(50));
     }
 
+    // A folder whose watch could not be installed (inotify's watch limit, for instance) is scanned
+    // when the window comes back, so changes made elsewhere still reach the library.
+    let focused = app.ctx.input(|input| focus_regained(&input.events));
+    if focused && app.services.library.needs_focus_rescan() {
+        app.services.library.rescan();
+    }
+
     poll_native_dialogs(app);
     handle_dropped_files(app);
 }
@@ -214,6 +221,12 @@ fn lyrics_snackbar(title: &str, result: DownloadResult) -> String {
         }
         DownloadResult::Offline => attic_core::strings::MESSAGE_LYRICS_OFFLINE.to_owned(),
     }
+}
+
+fn focus_regained(events: &[egui::Event]) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event, egui::Event::WindowFocused(true)))
 }
 
 fn fill_key(key: &mut String, value: Option<&String>) {
@@ -424,22 +437,8 @@ fn handle_dropped_files(app: &mut AtticApp) {
         }
     }
     if !audio.is_empty() {
-        for path in &audio {
-            app.services.player.send(PlayerCommand::PlayExternal {
-                key: ExternalTrack::new(path).key,
-            });
-        }
+        app.actions.push(AppAction::PlayExternal { paths: audio });
     }
-}
-
-fn is_audio(path: &std::path::Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|ext| ext.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref(),
-        Some("mp3" | "m4a" | "alac" | "aac" | "flac" | "ogg" | "opus" | "wav" | "aiff" | "aif")
-    )
 }
 
 /// Applies launch arguments after the services exist.
@@ -549,5 +548,16 @@ mod tests {
             strings::MESSAGE_LYRICS_OFFLINE,
             lyrics_snackbar("Iravu Rail", DownloadResult::Offline)
         );
+    }
+
+    use super::*;
+
+    #[test]
+    fn only_gaining_focus_is_a_focus_event() {
+        assert!(focus_regained(&[egui::Event::WindowFocused(true)]));
+        assert!(!focus_regained(&[egui::Event::WindowFocused(false)]));
+        assert!(!focus_regained(&[egui::Event::PointerMoved(
+            egui::Pos2::ZERO
+        )]));
     }
 }

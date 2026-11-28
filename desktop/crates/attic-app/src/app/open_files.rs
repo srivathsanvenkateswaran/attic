@@ -84,12 +84,25 @@ pub fn pump(app: &mut AtticApp) {
     }
 }
 
-fn is_audio(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|ext| ext.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref(),
-        Some("mp3" | "m4a" | "alac" | "aac" | "flac" | "ogg" | "opus" | "wav" | "aiff" | "aif")
-    )
+pub(super) fn is_audio(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            attic_library::AUDIO_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_opened_file_filter_matches_the_scanners_formats() {
+        for name in ["song.MP3", "song.oga", "song.OGG", "song.aiff"] {
+            assert!(is_audio(Path::new(name)), "{name}");
+        }
+        for name in ["song.wma", "song.txt", "song"] {
+            assert!(!is_audio(Path::new(name)), "{name}");
+        }
+    }
 }

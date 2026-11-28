@@ -4,6 +4,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use crate::library_key;
 use crate::models::{Library, Track};
 
 const MEDIA: &str = "media";
@@ -92,27 +93,14 @@ impl OpenWithResolver {
     /// music folder is tried; the key follows the scan's rule, so a file under `…/Music` gets a key
     /// beginning `Music/`. Symlinks are not followed, and a relative path is unsupported.
     pub fn resolve(path: &Path, music_folders: &[PathBuf], library: &Library) -> OpenTarget {
-        if !path.is_absolute() {
+        if !library_key::is_absolute(path) {
             return OpenTarget::Unsupported;
         }
         let path = normalize(path);
         for folder in music_folders {
-            let folder = normalize(folder);
-            let Some(name) = folder.file_name() else {
+            let Some(key) = library_key::key(folder, &path) else {
                 continue;
             };
-            let Ok(relative) = path.strip_prefix(&folder) else {
-                continue;
-            };
-            if relative.as_os_str().is_empty() {
-                continue;
-            }
-            let relative_key = relative
-                .iter()
-                .map(|part| part.to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
-            let key = format!("{}/{}", name.to_string_lossy(), relative_key);
             if let Some(track) = library.track(&key) {
                 return OpenTarget::InLibrary(Box::new(track.clone()));
             }
@@ -695,6 +683,25 @@ mod tests {
             )),
             OpenWithResolver::resolve(&path, &folders, &library)
         );
+    }
+
+    #[test]
+    fn a_file_on_a_volume_root_uses_the_first_folder_as_its_key() {
+        let song = "Artist/Album/song.mp3";
+        let library = Library::new(vec![track(song, 3)], Vec::new(), Vec::new(), Vec::new());
+        let expected = OpenTarget::InLibrary(Box::new(library.track(song).unwrap().clone()));
+        for (folder, file) in [
+            (r"D:\", r"D:\Artist\Album\song.mp3"),
+            (r"\\?\D:\", r"\\?\D:\Artist\Album\song.mp3"),
+            (r"\\server\share\", r"\\server\share\Artist\Album\song.mp3"),
+            ("/media/usb", "/media/usb/Artist/Album/song.mp3"),
+        ] {
+            assert_eq!(
+                expected,
+                OpenWithResolver::resolve(Path::new(file), &[PathBuf::from(folder)], &library),
+                "{folder}"
+            );
+        }
     }
 
     #[test]

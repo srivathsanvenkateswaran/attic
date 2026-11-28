@@ -620,6 +620,7 @@ version = "1.3.0"
 dependencies = [
  "attic-core",
  "crossbeam-channel",
+ "dunce",
  "image",
  "lofty",
  "log",
