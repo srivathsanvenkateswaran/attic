@@ -196,8 +196,10 @@ pub struct SegOpts {
     pub label_width: u8,
     /// The weight of the selected segment.
     pub selected_weight: f32,
-    /// A cap on the group's width, including its 16 point margins.
+    /// A cap on the group's width, including its side margins.
     pub max_width: Option<f32>,
+    /// Overrides the 16 point side margin. Pass the page margin when the caller has no inset.
+    pub side_pad: Option<f32>,
 }
 
 impl Default for SegOpts {
@@ -207,6 +209,7 @@ impl Default for SegOpts {
             label_width: 100,
             selected_weight: 1.15,
             max_width: None,
+            side_pad: None,
         }
     }
 }
@@ -1329,7 +1332,8 @@ pub fn connected_button_group(
         .available_width()
         .min(opts.max_width.unwrap_or(f32::INFINITY));
     let (outer, _) = ui.allocate_exact_size(vec2(outer_w, SEG_H + 8.0), Sense::hover());
-    let inner = (outer.width() - 2.0 * SECTION_SIDE_PAD).max(0.0);
+    let side_pad = opts.side_pad.unwrap_or(SECTION_SIDE_PAD);
+    let inner = (outer.width() - 2.0 * side_pad).max(0.0);
 
     if ui.is_sizing_pass() || !ui.is_visible() {
         for _ in options {
@@ -1355,7 +1359,7 @@ pub fn connected_button_group(
         .collect();
     let widths = segment_widths(inner, options.len(), &weights);
     let unselected = opts.unselected.unwrap_or(colors.surface_container_high);
-    let mut x = outer.min.x + SECTION_SIDE_PAD;
+    let mut x = outer.min.x + side_pad;
     let mut clicked = None;
     let mut rings = Vec::new();
 
@@ -1461,9 +1465,21 @@ pub fn section_header(
     overline: Option<&str>,
     trailing: Option<impl FnOnce(&mut Ui)>,
 ) -> Response {
+    section_header_at(ui, title, overline, trailing, SECTION_SIDE_PAD)
+}
+
+/// [`section_header`] with an explicit side margin, for pages that carry the page margin
+/// themselves instead of wrapping the header in a smaller inset.
+pub fn section_header_at(
+    ui: &mut Ui,
+    title: &str,
+    overline: Option<&str>,
+    trailing: Option<impl FnOnce(&mut Ui)>,
+    side_pad: f32,
+) -> Response {
     let colors = scheme(ui);
     let width = ui.available_width();
-    let text_w = (width - 2.0 * SECTION_SIDE_PAD).max(0.0);
+    let text_w = (width - 2.0 * side_pad).max(0.0);
     let title_h = measure_text(ui, TextStyle::TitleLargeEmphasized, title, text_w, 1).y;
     let over_h = overline
         .map(|line| {
@@ -1472,8 +1488,8 @@ pub fn section_header(
         .unwrap_or(0.0);
     let height = SECTION_TOP_PAD + over_h + title_h + SECTION_BOTTOM_PAD;
     let (outer, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let left = outer.min.x + SECTION_SIDE_PAD;
-    let right = outer.max.x - SECTION_SIDE_PAD;
+    let left = outer.min.x + side_pad;
+    let right = outer.max.x - side_pad;
     let mut y = outer.min.y + SECTION_TOP_PAD;
 
     if let Some(line) = overline {
@@ -1531,9 +1547,14 @@ pub fn section_header(
 ///
 /// `button` style in `onSurfaceVariant`, 32 at the sides, 20 above and 8 below.
 pub fn list_label(ui: &mut Ui, text: &str) -> Response {
+    list_label_at(ui, text, LABEL_SIDE_PAD)
+}
+
+/// [`list_label`] with an explicit side margin, for pages that add the page margin themselves.
+pub fn list_label_at(ui: &mut Ui, text: &str, side_pad: f32) -> Response {
     let colors = scheme(ui);
     let width = ui.available_width();
-    let text_w = (width - 2.0 * LABEL_SIDE_PAD).max(0.0);
+    let text_w = (width - 2.0 * side_pad).max(0.0);
     let height = measure_text(ui, TextStyle::Button, text, text_w, 1).y;
     let total = LABEL_TOP_PAD + height + LABEL_BOTTOM_PAD;
     let (outer, response) = ui.allocate_exact_size(vec2(width, total), Sense::hover());
@@ -1541,11 +1562,8 @@ pub fn list_label(ui: &mut Ui, text: &str) -> Response {
         paint_line(
             ui,
             Rect::from_min_max(
-                pos2(outer.min.x + LABEL_SIDE_PAD, outer.min.y + LABEL_TOP_PAD),
-                pos2(
-                    outer.max.x - LABEL_SIDE_PAD,
-                    outer.min.y + LABEL_TOP_PAD + height,
-                ),
+                pos2(outer.min.x + side_pad, outer.min.y + LABEL_TOP_PAD),
+                pos2(outer.max.x - side_pad, outer.min.y + LABEL_TOP_PAD + height),
             ),
             text_job(
                 TextStyle::Button,
@@ -2020,6 +2038,70 @@ mod tests {
             connected_button_group(ui, &options, 0, SegOpts::default())
         });
         assert!(picked.expect("frame ran").is_some());
+    }
+
+    #[test]
+    fn a_group_at_the_page_margin_starts_there_and_takes_48_points() {
+        let options = ["Match system", "Dark", "Light"];
+        let got = plain(vec2(600.0, 80.0), |ui| {
+            let picked = connected_button_group(
+                ui,
+                &options,
+                0,
+                SegOpts {
+                    side_pad: Some(space::PAGE_MARGIN),
+                    ..SegOpts::default()
+                },
+            );
+            (picked, ui.min_rect().height())
+        })
+        .expect("frame ran");
+        assert_eq!(got.1, 48.0, "the group reserved {:.1} points", got.1);
+
+        let side_pad = space::PAGE_MARGIN;
+        let galleys = text_galleys(&context(), vec2(600.0, 48.0), |ui| {
+            connected_button_group(
+                ui,
+                &options,
+                0,
+                SegOpts {
+                    side_pad: Some(side_pad),
+                    ..SegOpts::default()
+                },
+            );
+        });
+        let widths = segment_widths(600.0 - 2.0 * side_pad, 3, &[1.15, 1.0, 1.0]);
+        let extra = SEG_TICK + SEG_TICK_GAP;
+        let centre = side_pad + widths[0] * 0.5 + extra * 0.5;
+        let selected = galleys
+            .iter()
+            .find(|(_, text)| text == "Match system")
+            .expect("the selected label was painted");
+        assert!(
+            (selected.0.center().x - centre).abs() < 1.0,
+            "selected label at {:?}, expected {centre}",
+            selected.0
+        );
+    }
+
+    #[test]
+    fn page_margin_variants_start_their_text_at_the_margin() {
+        let galleys = text_galleys(&context(), vec2(600.0, 200.0), |ui| {
+            list_label_at(ui, "Up next", space::PAGE_MARGIN);
+            section_header_at(ui, "Albums", None, None::<fn(&mut Ui)>, space::PAGE_MARGIN);
+        });
+        for text in ["Up next", "Albums"] {
+            let galley = galleys
+                .iter()
+                .find(|(_, painted)| painted == text)
+                .unwrap_or_else(|| panic!("{text} was not painted"));
+            assert_eq!(
+                galley.0.left(),
+                space::PAGE_MARGIN,
+                "{text} starts at {:?}",
+                galley.0
+            );
+        }
     }
 
     #[test]

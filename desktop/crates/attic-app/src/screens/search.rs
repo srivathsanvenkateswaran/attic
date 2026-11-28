@@ -199,27 +199,24 @@ fn browse(
 ) {
     attic_kit::section_header(ui, strings::SEARCH_BROWSE, None, None::<fn(&mut egui::Ui)>);
 
+    // The browse page sits 8 inside the content area; the components add the other 16.
     let inset = attic_kit::space::COMPONENT_MARGIN;
     let folders: Vec<&BrowseTile> = model
         .tiles
         .iter()
         .filter(|tile| matches!(tile.destination, Route::Folder(_)))
         .collect();
-    with_left_inset(ui, inset, |ui| tile_rows(ui, &folders, covers, intents));
+    tile_rows(ui, &folders, covers, intents);
 
     if !model.moods.is_empty() {
-        with_left_inset(ui, -inset, |ui| {
-            attic_kit::list_label(ui, strings::SEARCH_MOODS);
-        });
+        attic_kit::list_label_at(ui, strings::SEARCH_MOODS, inset);
         let moods = model.moods.iter().collect::<Vec<_>>();
-        with_left_inset(ui, inset, |ui| tile_rows(ui, &moods, covers, intents));
+        tile_rows(ui, &moods, covers, intents);
     }
     if !model.genres.is_empty() {
-        with_left_inset(ui, -inset, |ui| {
-            attic_kit::list_label(ui, strings::SEARCH_GENRES);
-        });
+        attic_kit::list_label_at(ui, strings::SEARCH_GENRES, inset);
         let genres = model.genres.iter().collect::<Vec<_>>();
-        with_left_inset(ui, inset, |ui| tile_rows(ui, &genres, covers, intents));
+        tile_rows(ui, &genres, covers, intents);
     }
 
     let albums: Vec<&BrowseTile> = model
@@ -228,10 +225,8 @@ fn browse(
         .filter(|tile| !matches!(tile.destination, Route::Folder(_)))
         .collect();
     if !albums.is_empty() {
-        with_left_inset(ui, -inset, |ui| {
-            attic_kit::list_label(ui, strings::HOME_ALBUMS);
-        });
-        with_left_inset(ui, inset, |ui| album_shelf(ui, &albums, covers, intents));
+        attic_kit::list_label_at(ui, strings::HOME_ALBUMS, inset);
+        album_shelf(ui, &albums, covers, intents);
     }
 }
 
@@ -247,7 +242,8 @@ fn tile_rows(
     }
     let margin = attic_kit::space::COMPONENT_MARGIN;
     let gap = attic_kit::space::CHIP_GAP;
-    let available = (ui.available_width() - 2.0 * margin).max(0.0);
+    let leading = margin / 2.0;
+    let available = (ui.available_width() - leading - margin).max(0.0);
     let count = attic_kit::spacing::columns(available, attic_kit::space::BROWSE_MIN, gap);
     let cell = ((available - gap * (count - 1) as f32) / count as f32).max(0.0);
 
@@ -257,6 +253,7 @@ fn tile_rows(
         }
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(gap, 0.0);
+            ui.add_space(leading);
             for tile in row {
                 ui.allocate_ui_with_layout(
                     egui::vec2(cell, 0.0),
@@ -328,24 +325,6 @@ fn album_shelf(
             });
         },
     );
-}
-
-/// Draw a browse block from the same left edge as the title and the field.
-///
-/// The scrolled page is inset 8 from the content area. A horizontal layout ignores a vertical
-/// `add_space` on its cross axis, so shifting the child is the only way to move a row inward.
-fn with_left_inset(ui: &mut egui::Ui, inset: f32, add: impl FnOnce(&mut egui::Ui)) {
-    let available = ui.available_rect_before_wrap();
-    let rect = egui::Rect::from_min_max(
-        egui::pos2(available.min.x + inset, available.min.y),
-        available.max,
-    );
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    add(&mut child);
-    ui.advance_cursor_after_rect(egui::Rect::from_min_max(
-        available.min,
-        egui::pos2(available.max.x, child.min_rect().max.y),
-    ));
 }
 
 /// What a query opens first, then the songs it plays.
