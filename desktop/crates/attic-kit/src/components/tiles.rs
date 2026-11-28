@@ -1486,8 +1486,12 @@ pub fn instant_mix_pill(
     place_art(ui, disc, |ui, _| {
         covers::cover(ui, art, Some(40.0), CoverShape::Circle);
     });
-    let dot = Rect::from_center_size(disc.center(), vec2(8.0, 8.0));
-    shapes::paint_filled(ui.painter(), &shapes::pill_outline(dot), container);
+    // With a picture the dot reads as the disc's centre. With no art it would cover the
+    // placeholder note, leaving only a fragment of it visible.
+    if art.is_some() {
+        let dot = Rect::from_center_size(disc.center(), vec2(8.0, 8.0));
+        shapes::paint_filled(ui.painter(), &shapes::pill_outline(dot), container);
+    }
     let text_rect = Rect::from_min_max(
         pos2(disc.max.x + 10.0, rect.min.y),
         pos2(rect.max.x - 20.0, rect.max.y),
@@ -1510,23 +1514,36 @@ pub fn instant_mixes<T>(
     mut pill: impl FnMut(&mut Ui, &T),
 ) -> Response {
     let _ = rows;
-    let cell = instant_mix_cell(ui.available_width());
+    let available = ui.available_width();
+    let cell = instant_mix_cell(available);
     let response = ui.allocate_response(Vec2::ZERO, Sense::hover());
-    ui.vertical(|ui| {
-        for row in items.chunks(INSTANT_MIX_COLUMNS) {
-            // `columns` takes its gaps from the kit's item spacing, so the three cells and their two
-            // gaps add up to the width we were given. egui's `horizontal` would add a second gap.
-            ui.columns(INSTANT_MIX_COLUMNS, |columns| {
-                for (column, item) in columns.iter_mut().zip(row) {
-                    let _ = column.allocate_ui_with_layout(
-                        vec2(cell, 56.0),
-                        Layout::left_to_right(Align::Center),
-                        |ui| pill(ui, item),
-                    );
-                }
+    // Place the pills at explicit positions: `ui.columns` reads the caller's cursor and item
+    // spacing, which adds a second gap once the grid sits inside another layout box.
+    let origin = ui.cursor().min;
+    let mut y = origin.y;
+    for row in items.chunks(INSTANT_MIX_COLUMNS) {
+        for (column, item) in row.iter().enumerate() {
+            let rect = Rect::from_min_size(
+                pos2(
+                    origin.x + column as f32 * (cell + space::CHIP_GAP),
+                    y,
+                ),
+                vec2(cell, 56.0),
+            );
+            ui.place(rect, |ui: &mut Ui| {
+                pill(ui, item);
+                ui.allocate_response(Vec2::ZERO, Sense::hover())
             });
         }
-    });
+        y += 56.0 + space::CHIP_GAP;
+    }
+    let height = if items.is_empty() {
+        0.0
+    } else {
+        items.chunks(INSTANT_MIX_COLUMNS).count() as f32 * 56.0
+            + (items.chunks(INSTANT_MIX_COLUMNS).count() - 1) as f32 * space::CHIP_GAP
+    };
+    ui.allocate_space(vec2(available, height));
     response
 }
 
@@ -1536,6 +1553,17 @@ pub fn recap_card(
     title: &str,
     body: &str,
     art: impl FnOnce(&mut Ui, f32),
+) -> Response {
+    recap_card_with_height(ui, title, body, art, 0.0)
+}
+
+/// The same card, stretched to at least `min_height` so Home can match the last row of mixes.
+pub fn recap_card_with_height(
+    ui: &mut Ui,
+    title: &str,
+    body: &str,
+    art: impl FnOnce(&mut Ui, f32),
+    min_height: f32,
 ) -> Response {
     let scheme = foundation::scheme(ui);
     let outer = ui.available_rect_before_wrap();
@@ -1553,7 +1581,8 @@ pub fn recap_card(
     let title_size = foundation::measure_text(ui, TextStyle::RecapCardTitle, title, text_width, 2);
     let body_size =
         foundation::measure_text(ui, TextStyle::BodyMedium, body, text_width, WRAP_ALL_LINES);
-    let card_height = 20.0 + title_size.y.max(28.0) + 6.0 + body_size.y + 20.0;
+    let card_height =
+        (20.0 + title_size.y.max(28.0) + 6.0 + body_size.y + 20.0).max(min_height);
     let card_rect = Rect::from_min_size(card_rect.min, vec2(card_rect.width(), card_height));
     let response = ui.allocate_response(
         vec2(outer.width(), card_height + space::COMPONENT_MARGIN),
@@ -2556,6 +2585,65 @@ mod tests {
             });
         });
         assert_eq!(count, 9);
+    }
+
+    #[test]
+    fn a_mix_without_art_keeps_its_placeholder_note_uncovered() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.allocate_ui_with_layout(vec2(208.0, 56.0), Layout::top_down(Align::LEFT), |ui| {
+                instant_mix_pill(ui, "Porch Light", None, false, true);
+            });
+        });
+        let dot = output.shapes.iter().filter(|clipped| {
+            let egui::Shape::Path(path) = &clipped.shape else {
+                return false;
+            };
+            let size = path.visual_bounding_rect().size();
+            (size.x - 8.0).abs() < 1.0 && (size.y - 8.0).abs() < 1.0
+        });
+        assert_eq!(dot.count(), 0, "no centre dot is painted over the no-art note");
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn recap_card_stretches_to_the_height_its_caller_allocates() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let draw = |stretched: bool| {
+            let mut height = 0.0;
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.allocate_ui_with_layout(
+                    vec2(488.0, 300.0),
+                    Layout::top_down(Align::LEFT),
+                    |ui| {
+                        let response = if stretched {
+                            recap_card_with_height(
+                                ui,
+                                "Your 2026 so far",
+                                "18,420 minutes.",
+                                |ui, size| {
+                                    ui.allocate_space(vec2(size, size));
+                                },
+                                236.0,
+                            )
+                        } else {
+                            recap_card(ui, "Your 2026 so far", "18,420 minutes.", |ui, size| {
+                                ui.allocate_space(vec2(size, size));
+                            })
+                        };
+                        height = response.rect.height();
+                    },
+                );
+            });
+            output.drop_without_applying_deltas();
+            height
+        };
+        let natural = draw(false);
+        let stretched = draw(true);
+        assert_eq!(stretched, natural.max(236.0) + 16.0);
+        assert!(stretched > natural);
     }
 
     #[test]
