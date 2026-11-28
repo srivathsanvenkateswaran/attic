@@ -3,13 +3,13 @@
 use attic_kit::foundation::spacing::readable_inset;
 use attic_kit::shapes::{COOKIE, CornerRadii, rounded_rect_outline};
 use attic_kit::{
-    AppBarSurface, ButtonOpts, EmptyPicture, PlayLabels, PlaySize, RowLead, ScrollOpts, SegOpts,
-    SongRowOpts, Symbol, TextStyle, connected_button_group, detail_app_bar, empty_state,
-    loading_indicator, measure_text, play_button_with_labels, row_count, scheme, scroll_area,
-    section_header, song_row, space, text_job,
+    AppBarSurface, ButtonOpts, EmptyPicture, HorizontalScrollOpts, PlayLabels, PlaySize, RowLead,
+    ScrollOpts, SegOpts, SongRowOpts, Symbol, TextStyle, connected_button_group, detail_app_bar,
+    empty_state, horizontal_scroll_area, loading_indicator, measure_text, play_button_with_labels,
+    row_count, scheme, scroll_area, section_header, song_row, space, text_job,
 };
 use attic_radio::recap::RecapPeriod;
-use egui::{Align, Color32, Pos2, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{Align, Color32, Pos2, Rect, Role, Sense, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2};
 
 use super::cards::{card_text_style, draw_card, draw_dial, fit_text};
 use crate::model::recap::{RecapLoadState, RecapModel, RecapStatLabels, build_card};
@@ -417,6 +417,7 @@ fn hero(
         intents.push(RecapIntent::OpenStory(0));
     }
     deck(ui, pos2(rect.max.x - 24.0 - 133.6, row_y), model, covers);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, model.play_label.clone()));
     if response.clicked() {
         intents.push(RecapIntent::OpenStory(0));
     }
@@ -682,55 +683,47 @@ fn cards(
     let thumb_h = thumb_w * 640.0 / 360.0;
     let row_w = (width - 32.0).max(0.0);
     let total = model.cards.len() as f32 * (thumb_w + 8.0) + 32.0;
-    let strip = ui
-        .allocate_exact_size(vec2(row_w, thumb_h + 8.0), Sense::hover())
-        .0;
     let id = ui.scope_id().with("attic_recap_thumbs");
-    let mut offset = ui
-        .ctx()
-        .data(|data| data.get_temp::<f32>(id))
-        .unwrap_or(0.0);
-    let drag = ui.interact(strip, id.with("drag"), Sense::drag());
-    offset -= drag.drag_delta().x;
-    let wheel = ui.input(|input| {
-        input.smooth_scroll_delta.x
-            + if input.modifiers.shift {
-                input.smooth_scroll_delta.y
-            } else {
-                0.0
+    horizontal_scroll_area(
+        ui,
+        id,
+        vec2(row_w, thumb_h + 8.0),
+        HorizontalScrollOpts {
+            content_width: total.max(row_w),
+            key_step: thumb_w + 8.0,
+        },
+        |ui| {
+            ui.add_space(16.0);
+            for (index, &card) in model.cards.iter().enumerate() {
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(thumb_w, thumb_h), Sense::click());
+                response.widget_info(|| {
+                    WidgetInfo::labeled(
+                        Role::Button,
+                        true,
+                        format!("{} {}", model.share_a_card_label, index + 1),
+                    )
+                });
+                let card_data = build_card(card, data);
+                // `draw_card` clips the ui it is given; keep that clipping in a child so the
+                // other thumbnails keep the scroller's own clip rect.
+                let mut card_ui = ui.new_child(UiBuilder::new().max_rect(rect));
+                card_ui.spacing_mut().item_spacing = Vec2::ZERO;
+                draw_card(
+                    &mut card_ui,
+                    &card_data,
+                    covers,
+                    rect,
+                    CornerRadii::same(28.0 * thumb_w / 360.0),
+                    None,
+                );
+                if response.clicked() {
+                    intents.push(RecapIntent::OpenStory(index));
+                }
+                ui.add_space(8.0);
             }
-    });
-    offset += wheel;
-    offset = offset.clamp(0.0, (total - row_w).max(0.0));
-    ui.ctx().data_mut(|data| data.insert_temp(id, offset));
-
-    for (index, &card) in model.cards.iter().enumerate() {
-        let rect = Rect::from_min_size(
-            pos2(
-                strip.min.x + 16.0 + index as f32 * (thumb_w + 8.0) - offset,
-                strip.min.y,
-            ),
-            vec2(thumb_w, thumb_h),
-        );
-        if rect.max.x < strip.min.x || rect.min.x > strip.max.x {
-            continue;
-        }
-        let card_data = build_card(card, data);
-        let mut card_ui = ui.new_child(UiBuilder::new().max_rect(rect));
-        card_ui.set_clip_rect(strip);
-        draw_card(
-            &mut card_ui,
-            &card_data,
-            covers,
-            rect,
-            CornerRadii::same(28.0 * thumb_w / 360.0),
-            None,
-        );
-        let response = ui.interact(rect, id.with(index), Sense::click());
-        if response.clicked() {
-            intents.push(RecapIntent::OpenStory(index));
-        }
-    }
+        },
+    );
     ui.add_space(8.0);
 }
 
