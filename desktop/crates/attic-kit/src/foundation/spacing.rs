@@ -47,6 +47,40 @@ pub mod space {
     pub const BROWSE_MIN: f32 = 180.0;
     /// The inset that keeps a readable page at most 720 wide.
     pub const READABLE_CONTENT: f32 = 752.0;
+
+    /// The systems the desktop app supports, as a value so platform rules can be tested anywhere.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum Os {
+        Macos,
+        Windows,
+        Linux,
+    }
+
+    impl Os {
+        /// The system this build runs on.
+        pub fn current() -> Self {
+            if cfg!(target_os = "macos") {
+                Self::Macos
+            } else if cfg!(target_os = "windows") {
+                Self::Windows
+            } else {
+                Self::Linux
+            }
+        }
+    }
+
+    /// The title strip's height on `os`: 28 where the app draws its own title bar, zero elsewhere.
+    pub fn title_strip_for(os: Os) -> f32 {
+        match os {
+            Os::Macos => TITLE_STRIP,
+            Os::Windows | Os::Linux => 0.0,
+        }
+    }
+
+    /// The title strip's height on this system.
+    pub fn title_strip() -> f32 {
+        title_strip_for(Os::current())
+    }
 }
 
 /// `adaptiveColumns` from `AdaptiveLayout.kt`, in points.
@@ -94,5 +128,16 @@ mod tests {
         assert_eq!(scrolled_fraction(24.0), 0.5);
         assert_eq!(scrolled_fraction(48.0), 1.0);
         assert_eq!(scrolled_fraction(100.0), 1.0);
+    }
+
+    #[test]
+    fn title_strip_is_only_drawn_on_macos() {
+        assert_eq!(space::title_strip_for(space::Os::Macos), 28.0);
+        assert_eq!(space::title_strip_for(space::Os::Windows), 0.0);
+        assert_eq!(space::title_strip_for(space::Os::Linux), 0.0);
+        assert_eq!(
+            space::title_strip(),
+            space::title_strip_for(space::Os::current())
+        );
     }
 }

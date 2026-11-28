@@ -58,7 +58,7 @@ pub fn pump(app: &mut AtticApp) {
                 ctx.request_repaint();
             }
             PlayerEvent::Raise => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                super::platform::show_main_window(&ctx);
             }
             PlayerEvent::Quit => {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);

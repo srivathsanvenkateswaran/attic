@@ -21,6 +21,7 @@ const OVERLAY_ID: &str = "attic_kit::open_overlay";
 const POPOVER_ID: &str = "attic_kit::open_popover";
 const MENU_PADDING: f32 = 8.0;
 const ITEM_HEIGHT: f32 = 40.0;
+const SECTION_HEIGHT: f32 = 28.0;
 const DIVIDER_HEIGHT: f32 = 17.0;
 const WINDOW_MARGIN: f32 = 8.0;
 const MENU_GAP: f32 = 4.0;
@@ -168,6 +169,7 @@ impl<'a> MenuItem<'a> {
 
 #[derive(Clone, Copy, Debug)]
 enum Entry<'a> {
+    Section(&'a str),
     Item(MenuItem<'a>),
     Divider,
 }
@@ -197,6 +199,11 @@ impl<'a> Menu<'a> {
             next: 0,
             collecting: false,
         }
+    }
+
+    /// Add a section label. It is not a row and never takes focus or input.
+    pub fn section(&mut self, label: &'a str) {
+        self.entries.push(Entry::Section(label));
     }
 
     /// Add one row. Returns true on the frame the row is picked.
@@ -359,6 +366,11 @@ fn menu_size(ui: &Ui, entries: &[Entry<'_>], window: Rect) -> Vec2 {
     let mut height = MENU_PADDING * 2.0;
     for entry in entries {
         match entry {
+            Entry::Section(label) => {
+                widest =
+                    widest.max(text_width(ui, TextStyle::LabelMedium, label) + ITEM_INSET * 2.0);
+                height += SECTION_HEIGHT;
+            }
             Entry::Item(item) => {
                 let mut width =
                     ITEM_INSET + ICON_SIZE + ICON_GAP + LABEL_TRAILING_GAP + TRAILING_INSET;
@@ -478,6 +490,23 @@ pub fn menu(
             let mut item_index = 0;
             for entry in &measure.entries {
                 match entry {
+                    Entry::Section(label) => {
+                        let galley = painter.layout_job(text_job(
+                            TextStyle::LabelMedium,
+                            *label,
+                            colors.on_surface_variant,
+                            inner_width,
+                            1,
+                            Align::LEFT,
+                        ));
+                        paint_galley(
+                            &painter,
+                            galley,
+                            pos.x + MENU_PADDING,
+                            y + SECTION_HEIGHT * 0.5,
+                        );
+                        y += SECTION_HEIGHT;
+                    }
                     Entry::Divider => {
                         painter.line_segment(
                             [
@@ -706,10 +735,11 @@ pub fn popover(ui: &mut Ui, id: Id, anchor: Rect, add: impl FnOnce(&mut Ui)) -> 
 /// A drag sends `StartDrag`; a double click toggles maximisation. The first 76 points are left
 /// empty so the traffic lights keep their own input. On Windows and Linux the strip is zero tall.
 pub fn title_strip(ui: &mut Ui) -> Response {
-    if cfg!(not(target_os = "macos")) {
+    let height = crate::space::title_strip();
+    if height == 0.0 {
         return ui.allocate_response(Vec2::ZERO, Sense::hover());
     }
-    let size = Vec2::new(ui.available_width(), 28.0);
+    let size = Vec2::new(ui.available_width(), height);
     let response = ui.allocate_response(size, Sense::click_and_drag());
     let pointer = ui.input(|input| input.pointer.interact_pos());
     let clear = pointer.is_some_and(|pos| pos.x >= ui.min_rect().min.x + 76.0);

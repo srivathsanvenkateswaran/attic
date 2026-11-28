@@ -125,14 +125,6 @@ fn root_id() -> Id {
     Id::NULL.with("attic_shell::frame")
 }
 
-fn title_strip_height() -> f32 {
-    if cfg!(target_os = "macos") {
-        attic_kit::space::TITLE_STRIP
-    } else {
-        0.0
-    }
-}
-
 /// Draw the frame. `covers` supplies the player bar's art and cover seed.
 pub fn show(
     ui: &mut Ui,
@@ -146,7 +138,7 @@ pub fn show(
     // see that same key press.
     let kit_overlay_open = attic_kit::foundation::menu::any_open(&ctx);
     let window = ctx.viewport_rect();
-    let strip = title_strip_height();
+    let strip = attic_kit::space::title_strip();
     let bar_height = if model.player_bar.visible {
         attic_kit::space::PLAYER_BAR
     } else {
@@ -805,7 +797,7 @@ mod tests {
                                 let fill = attic_kit::scheme(ui).surface;
                                 ui.painter()
                                     .rect_filled(ui.ctx().viewport_rect(), 0.0, fill);
-                                ui.add_space(attic_kit::space::TITLE_STRIP + 24.0);
+                                ui.add_space(attic_kit::space::title_strip() + 24.0);
                                 attic_kit::text(ui, attic_kit::TextStyle::TitleLarge, "Overlay");
                             }
                         }),
@@ -1145,7 +1137,7 @@ mod tests {
                     let fill = attic_kit::scheme(ui).surface;
                     ui.painter()
                         .rect_filled(ui.ctx().viewport_rect(), 0.0, fill);
-                    ui.add_space(attic_kit::space::TITLE_STRIP + 24.0);
+                    ui.add_space(attic_kit::space::title_strip() + 24.0);
                     attic_kit::text(ui, attic_kit::TextStyle::TitleLarge, "Overlay");
                 }),
                 overlay_open: flags.overlay_open,

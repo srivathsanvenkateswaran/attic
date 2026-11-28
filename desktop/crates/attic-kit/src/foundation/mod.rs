@@ -50,5 +50,6 @@ pub use text::{
     text_max_lines, text_width,
 };
 pub use tooltip::{
-    command_shortcut, platform_modifier, shortcut, tooltip, tooltip_position, tooltip_visible,
+    command_shortcut, platform_modifier, shortcut, shortcut_for, tooltip, tooltip_position,
+    tooltip_visible,
 };

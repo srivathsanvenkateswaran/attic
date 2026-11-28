@@ -313,15 +313,6 @@ fn root_bar_metrics(f: f32) -> (f32, f32, f32, f32) {
     )
 }
 
-/// The title strip's height, zero where the system draws its own title bar.
-fn title_strip_height() -> f32 {
-    if cfg!(target_os = "macos") {
-        space::TITLE_STRIP
-    } else {
-        0.0
-    }
-}
-
 /// Send the drag and zoom commands for a top bar's empty space.
 fn drag_window(ui: &Ui, response: &Response) {
     let clear = ui.input(|input| {
@@ -617,7 +608,7 @@ pub fn root_app_bar(
     );
     let container = alpha(colors.surface_container, container_t);
     if container.a() > 0 {
-        let strip = title_strip_height();
+        let strip = space::title_strip();
         ui.painter().rect_filled(
             Rect::from_min_max(
                 pos2(outer.min.x, outer.min.y - strip),
@@ -702,7 +693,7 @@ pub fn detail_app_bar(
     );
     let container = alpha(colors.surface_container, scrolled_t);
     if container.a() > 0 {
-        let strip = title_strip_height();
+        let strip = space::title_strip();
         ui.painter().rect_filled(
             Rect::from_min_max(
                 pos2(outer.min.x, outer.min.y - strip),

@@ -265,6 +265,60 @@ enum Dynamic {
     FullScreen,
 }
 
+/// The systems the kit-drawn menu can run on, as a value so filtering is testable on a Mac.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Os {
+    Macos,
+    Windows,
+    Linux,
+}
+
+impl Os {
+    /// Every system, for tests that check a rule on all three.
+    pub const ALL: [Self; 3] = [Self::Macos, Self::Windows, Self::Linux];
+
+    /// The system this build runs on.
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Macos
+        } else if cfg!(target_os = "windows") {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
+}
+
+/// Which systems show a row. Native items the system draws only exist on macOS; the Edit
+/// commands that act on a focused text field have no handler in the kit-drawn menu.
+#[derive(Debug, Clone, Copy)]
+struct Platforms {
+    macos: bool,
+    windows: bool,
+    linux: bool,
+}
+
+impl Platforms {
+    const ALL: Self = Self {
+        macos: true,
+        windows: true,
+        linux: true,
+    };
+    const MACOS: Self = Self {
+        macos: true,
+        windows: false,
+        linux: false,
+    };
+
+    fn contains(self, os: Os) -> bool {
+        match os {
+            Os::Macos => self.macos,
+            Os::Windows => self.windows,
+            Os::Linux => self.linux,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Requirement {
     Always,
@@ -288,6 +342,8 @@ struct ItemSpec {
     /// Set on a submenu's row and on its children, so the children are not also added to the
     /// section above them.
     submenu: Option<SubmenuId>,
+    /// Systems that show the row. Defaults to all; macOS-only items opt in to `MACOS`.
+    platforms: Platforms,
     id: &'static str,
     label: &'static str,
     /// Registered accelerator, in muda's `CmdOrCtrl+Key` form so Windows and Linux get Ctrl.
@@ -307,6 +363,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::App,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.about",
         label: strings::DESKTOP_MENU_ABOUT,
         shortcut: None,
@@ -319,6 +376,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::App,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.app.separator",
         label: "",
         shortcut: None,
@@ -331,6 +389,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::App,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.settings",
         label: strings::DESKTOP_MENU_SETTINGS,
         shortcut: Some("CmdOrCtrl+,"),
@@ -343,6 +402,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::App,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.app.separator_2",
         label: "",
         shortcut: None,
@@ -355,6 +415,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::App,
         submenu: None,
+        platforms: Platforms::MACOS,
         id: "menu.services",
         label: SERVICES,
         shortcut: None,
@@ -367,6 +428,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::App,
         submenu: None,
+        platforms: Platforms::MACOS,
         id: "menu.app.separator_3",
         label: "",
         shortcut: None,
@@ -379,6 +441,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::App,
         submenu: None,
+        platforms: Platforms::MACOS,
         id: "menu.hide",
         label: HIDE_ATTIC,
         shortcut: Some("CmdOrCtrl+H"),
@@ -391,6 +454,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::App,
         submenu: None,
+        platforms: Platforms::MACOS,
         id: "menu.hide_others",
         label: HIDE_OTHERS,
         shortcut: Some("Alt+CmdOrCtrl+H"),
@@ -403,6 +467,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::App,
         submenu: None,
+        platforms: Platforms::MACOS,
         id: "menu.show_all",
         label: SHOW_ALL,
         shortcut: None,
@@ -415,6 +480,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::App,
         submenu: None,
+        platforms: Platforms::MACOS,
         id: "menu.app.separator_4",
         label: "",
         shortcut: None,
@@ -427,6 +493,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::App,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.quit",
         label: strings::DESKTOP_MENU_QUIT,
         shortcut: Some("CmdOrCtrl+Q"),
@@ -440,6 +507,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::File,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.add_folder",
         label: strings::DESKTOP_MENU_ADD_FOLDER,
         shortcut: Some("CmdOrCtrl+O"),
@@ -452,6 +520,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::File,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.rescan",
         label: strings::DESKTOP_MENU_RESCAN,
         shortcut: Some("Alt+CmdOrCtrl+R"),
@@ -464,6 +533,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::File,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.file.separator",
         label: "",
         shortcut: None,
@@ -476,6 +546,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::File,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.new_playlist",
         label: strings::DESKTOP_MENU_NEW_PLAYLIST,
         shortcut: Some("CmdOrCtrl+N"),
@@ -488,6 +559,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::File,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.file.separator_2",
         label: "",
         shortcut: None,
@@ -500,6 +572,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::File,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.back_up",
         label: strings::DESKTOP_MENU_BACK_UP,
         shortcut: None,
@@ -512,6 +585,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::File,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.restore",
         label: strings::DESKTOP_MENU_RESTORE,
         shortcut: None,
@@ -524,6 +598,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::File,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.file.separator_3",
         label: "",
         shortcut: None,
@@ -536,6 +611,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::File,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.close_window",
         label: strings::DESKTOP_MENU_CLOSE_WINDOW,
         shortcut: Some("CmdOrCtrl+W"),
@@ -550,6 +626,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Edit,
         submenu: None,
+        platforms: Platforms::MACOS,
         id: "menu.undo",
         label: UNDO,
         shortcut: Some("CmdOrCtrl+Z"),
@@ -562,6 +639,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Edit,
         submenu: None,
+        platforms: Platforms::MACOS,
         id: "menu.redo",
         label: REDO,
         shortcut: Some("Shift+CmdOrCtrl+Z"),
@@ -574,6 +652,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Edit,
         submenu: None,
+        platforms: Platforms::MACOS,
         id: "menu.edit.separator",
         label: "",
         shortcut: None,
@@ -586,6 +665,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Edit,
         submenu: None,
+        platforms: Platforms::MACOS,
         id: "menu.cut",
         label: CUT,
         shortcut: Some("CmdOrCtrl+X"),
@@ -598,6 +678,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Edit,
         submenu: None,
+        platforms: Platforms::MACOS,
         id: "menu.copy",
         label: COPY,
         shortcut: Some("CmdOrCtrl+C"),
@@ -610,6 +691,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Edit,
         submenu: None,
+        platforms: Platforms::MACOS,
         id: "menu.paste",
         label: PASTE,
         shortcut: Some("CmdOrCtrl+V"),
@@ -622,6 +704,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Edit,
         submenu: None,
+        platforms: Platforms::MACOS,
         id: "menu.select_all",
         label: SELECT_ALL,
         shortcut: Some("CmdOrCtrl+A"),
@@ -634,6 +717,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Edit,
         submenu: None,
+        platforms: Platforms::MACOS,
         id: "menu.edit.separator_2",
         label: "",
         shortcut: None,
@@ -646,6 +730,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Edit,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.find",
         label: strings::DESKTOP_MENU_FIND,
         shortcut: Some("CmdOrCtrl+F"),
@@ -659,6 +744,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.play_pause",
         label: strings::PLAY,
         shortcut: None,
@@ -671,6 +757,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.next",
         label: strings::NEXT,
         shortcut: Some("CmdOrCtrl+Right"),
@@ -683,6 +770,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.previous",
         label: strings::PREVIOUS,
         shortcut: Some("CmdOrCtrl+Left"),
@@ -695,6 +783,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.playback.separator",
         label: "",
         shortcut: None,
@@ -707,6 +796,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.seek_forward",
         label: strings::DESKTOP_MENU_SEEK_FORWARD,
         shortcut: Some("Shift+CmdOrCtrl+Right"),
@@ -719,6 +809,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.seek_back",
         label: strings::DESKTOP_MENU_SEEK_BACK,
         shortcut: Some("Shift+CmdOrCtrl+Left"),
@@ -731,6 +822,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.playback.separator_2",
         label: "",
         shortcut: None,
@@ -743,6 +835,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: Some(SubmenuId::Repeat),
+        platforms: Platforms::ALL,
         id: "menu.repeat",
         label: strings::DESKTOP_MENU_REPEAT,
         shortcut: None,
@@ -755,6 +848,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: Some(SubmenuId::Repeat),
+        platforms: Platforms::ALL,
         id: "menu.repeat.off",
         label: strings::DESKTOP_MENU_REPEAT_OFF,
         shortcut: None,
@@ -767,6 +861,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: Some(SubmenuId::Repeat),
+        platforms: Platforms::ALL,
         id: "menu.repeat.all",
         label: strings::DESKTOP_MENU_REPEAT_ALL,
         shortcut: None,
@@ -779,6 +874,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: Some(SubmenuId::Repeat),
+        platforms: Platforms::ALL,
         id: "menu.repeat.one",
         label: strings::DESKTOP_MENU_REPEAT_ONE,
         shortcut: None,
@@ -791,6 +887,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.playback.separator_3",
         label: "",
         shortcut: None,
@@ -803,6 +900,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.shuffle",
         label: strings::DESKTOP_MENU_SHUFFLE,
         shortcut: Some("CmdOrCtrl+S"),
@@ -815,6 +913,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.like",
         label: strings::FAVOURITE_ADD,
         shortcut: Some("CmdOrCtrl+L"),
@@ -827,6 +926,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.playback.separator_4",
         label: "",
         shortcut: None,
@@ -839,6 +939,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.volume_up",
         label: strings::DESKTOP_MENU_VOLUME_UP,
         shortcut: Some("CmdOrCtrl+Up"),
@@ -851,6 +952,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.volume_down",
         label: strings::DESKTOP_MENU_VOLUME_DOWN,
         shortcut: Some("CmdOrCtrl+Down"),
@@ -863,6 +965,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.mute",
         label: strings::DESKTOP_MENU_MUTE,
         shortcut: Some("Alt+CmdOrCtrl+Down"),
@@ -875,6 +978,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.playback.separator_5",
         label: "",
         shortcut: None,
@@ -887,6 +991,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.equaliser",
         label: strings::DESKTOP_MENU_EQUALISER,
         shortcut: Some("Shift+CmdOrCtrl+E"),
@@ -899,6 +1004,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Playback,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.sleep_timer",
         label: strings::DESKTOP_MENU_SLEEP_TIMER,
         shortcut: Some("Shift+CmdOrCtrl+T"),
@@ -912,6 +1018,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::View,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.home",
         label: strings::TAB_HOME,
         shortcut: Some("CmdOrCtrl+1"),
@@ -924,6 +1031,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::View,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.search",
         label: strings::TAB_SEARCH,
         shortcut: Some("CmdOrCtrl+2"),
@@ -936,6 +1044,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::View,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.library",
         label: strings::TAB_LIBRARY,
         shortcut: Some("CmdOrCtrl+3"),
@@ -948,6 +1057,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::View,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.view.separator",
         label: "",
         shortcut: None,
@@ -960,6 +1070,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::View,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.now_playing",
         label: strings::DESKTOP_MENU_NOW_PLAYING,
         shortcut: Some("Shift+CmdOrCtrl+P"),
@@ -972,6 +1083,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::View,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.up_next",
         label: strings::DESKTOP_MENU_UP_NEXT,
         shortcut: Some("Shift+CmdOrCtrl+U"),
@@ -984,6 +1096,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::View,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.lyrics",
         label: strings::LYRICS_TITLE,
         shortcut: Some("Shift+CmdOrCtrl+L"),
@@ -996,6 +1109,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::View,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.view.separator_2",
         label: "",
         shortcut: None,
@@ -1008,6 +1122,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::View,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.recap",
         label: strings::RECAP_TITLE,
         shortcut: None,
@@ -1020,6 +1135,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::View,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.view.separator_3",
         label: "",
         shortcut: None,
@@ -1032,6 +1148,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::View,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.actual_size",
         label: strings::DESKTOP_MENU_ACTUAL_SIZE,
         shortcut: Some("CmdOrCtrl+0"),
@@ -1044,6 +1161,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::View,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.zoom_in",
         label: strings::DESKTOP_MENU_ZOOM_IN,
         shortcut: Some("CmdOrCtrl++"),
@@ -1056,6 +1174,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::View,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.zoom_out",
         label: strings::DESKTOP_MENU_ZOOM_OUT,
         shortcut: Some("CmdOrCtrl+-"),
@@ -1068,6 +1187,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::View,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.view.separator_4",
         label: "",
         shortcut: None,
@@ -1080,6 +1200,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::View,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.full_screen",
         label: strings::DESKTOP_MENU_FULL_SCREEN,
         shortcut: Some("Ctrl+CmdOrCtrl+F"),
@@ -1093,6 +1214,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Window,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.minimize",
         label: MINIMISE,
         shortcut: Some("CmdOrCtrl+M"),
@@ -1105,6 +1227,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Window,
         submenu: None,
+        platforms: Platforms::MACOS,
         id: "menu.window.zoom",
         label: ZOOM,
         shortcut: None,
@@ -1117,6 +1240,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Window,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.window.separator",
         label: "",
         shortcut: None,
@@ -1129,6 +1253,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Window,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.show_window",
         label: strings::APP_NAME,
         shortcut: None,
@@ -1141,6 +1266,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Window,
         submenu: None,
+        platforms: Platforms::MACOS,
         id: "menu.bring_all_to_front",
         label: BRING_ALL_TO_FRONT,
         shortcut: None,
@@ -1154,6 +1280,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Help,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.help_site",
         label: strings::DESKTOP_MENU_HELP_SITE,
         shortcut: None,
@@ -1166,6 +1293,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Help,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.privacy",
         label: strings::DESKTOP_MENU_PRIVACY,
         shortcut: None,
@@ -1178,6 +1306,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Help,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.licences",
         label: strings::SETTINGS_LICENCES,
         shortcut: None,
@@ -1190,6 +1319,7 @@ const ITEMS: &[ItemSpec] = &[
     ItemSpec {
         section: Section::Help,
         submenu: None,
+        platforms: Platforms::ALL,
         id: "menu.report",
         label: strings::DESKTOP_MENU_REPORT,
         shortcut: None,
@@ -1229,11 +1359,22 @@ pub struct AppMenuRow {
     pub repeat_parent: bool,
 }
 
-/// Builds the flat menu rows from the item table. Call on Windows and Linux, where there is no
-/// native menu bar and the rail's mark opens this menu instead.
-pub fn menu_rows(state: AppMenuState) -> Vec<AppMenuRow> {
-    ITEMS
+/// The accelerator registered on `os`. The table keeps macOS spelling; two bindings change
+/// outside macOS because Ctrl+Alt+Down switches desktops and Ctrl+F already means Find.
+fn accelerator(spec: &ItemSpec, os: Os) -> Option<&'static str> {
+    match (spec.id, os) {
+        ("menu.mute", Os::Windows | Os::Linux) => Some("Shift+CmdOrCtrl+M"),
+        ("menu.full_screen", Os::Windows | Os::Linux) => Some("F11"),
+        _ => spec.shortcut,
+    }
+}
+
+/// Builds the flat menu rows from the item table for `os`, dropping rows the system draws
+/// itself and commands the kit menu cannot dispatch. Consecutive and edge separators go too.
+pub fn menu_rows(state: AppMenuState, os: Os) -> Vec<AppMenuRow> {
+    let rows: Vec<AppMenuRow> = ITEMS
         .iter()
+        .filter(|spec| spec.platforms.contains(os))
         .map(|spec| {
             let checked = match spec.dynamic {
                 Dynamic::Shuffle => state.shuffle,
@@ -1253,7 +1394,7 @@ pub fn menu_rows(state: AppMenuState) -> Vec<AppMenuRow> {
             AppMenuRow {
                 section: spec.section.label(),
                 label,
-                shortcut: spec.hint.or(spec.shortcut),
+                shortcut: spec.hint.or(accelerator(spec, os)),
                 action: spec.action,
                 enabled: spec
                     .requirement
@@ -1263,7 +1404,18 @@ pub fn menu_rows(state: AppMenuState) -> Vec<AppMenuRow> {
                 repeat_parent: spec.kind == ItemKind::Submenu,
             }
         })
-        .collect()
+        .collect();
+    let mut cleaned: Vec<AppMenuRow> = Vec::with_capacity(rows.len());
+    for row in rows {
+        if row.separator && cleaned.last().is_some_and(|prev| prev.separator) {
+            continue;
+        }
+        cleaned.push(row);
+    }
+    while cleaned.last().is_some_and(|row| row.separator) {
+        cleaned.pop();
+    }
+    cleaned
 }
 
 enum BuiltItem {
@@ -1659,7 +1811,7 @@ fn index_of(id: &'static str) -> Result<usize> {
 }
 
 fn key_accelerator(spec: &ItemSpec) -> Result<Option<KeyAccelerator>> {
-    spec.shortcut
+    accelerator(spec, Os::current())
         .map(str::parse)
         .transpose()
         .map_err(Into::into)
@@ -1866,6 +2018,69 @@ mod tests {
             labelled(spec, play_pause_text(true).to_owned()),
             "Pause\tSpace"
         );
+    }
+
+    #[test]
+    fn kit_menu_rows_match_the_platform() {
+        let state = AppMenuState {
+            has_queue: true,
+            playing: false,
+            shuffle: false,
+            repeat: RepeatMode::Off,
+            liked: false,
+            muted: false,
+            recap_available: true,
+            full_screen: false,
+        };
+        let ids = |os| {
+            menu_rows(state, os)
+                .into_iter()
+                .map(|row| row.label)
+                .collect::<Vec<_>>()
+        };
+        let mac = ids(Os::Macos);
+        for label in [
+            SERVICES,
+            HIDE_ATTIC,
+            HIDE_OTHERS,
+            SHOW_ALL,
+            ZOOM,
+            BRING_ALL_TO_FRONT,
+            UNDO,
+            REDO,
+            CUT,
+            COPY,
+            PASTE,
+            SELECT_ALL,
+        ] {
+            assert!(mac.contains(&label), "macOS menu misses {label}");
+        }
+        for os in [Os::Windows, Os::Linux] {
+            let rows = ids(os);
+            for label in [
+                SERVICES,
+                HIDE_ATTIC,
+                HIDE_OTHERS,
+                SHOW_ALL,
+                ZOOM,
+                BRING_ALL_TO_FRONT,
+                UNDO,
+                REDO,
+                CUT,
+                COPY,
+                PASTE,
+                SELECT_ALL,
+            ] {
+                assert!(!rows.contains(&label), "{os:?} menu still lists {label}");
+            }
+            assert!(rows.contains(&strings::DESKTOP_MENU_FIND));
+            assert!(!rows.first().unwrap().is_empty());
+            assert!(!rows.last().unwrap().is_empty());
+            assert!(
+                rows.windows(2)
+                    .all(|pair| !(pair[0].is_empty() && pair[1].is_empty()))
+            );
+        }
     }
 
     #[test]

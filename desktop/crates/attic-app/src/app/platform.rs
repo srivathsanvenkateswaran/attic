@@ -125,6 +125,23 @@ fn drain<T>(rx: &Receiver<T>) -> Vec<T> {
     out
 }
 
+/// The commands that bring the main window back. `Focus` alone leaves a hidden or minimised
+/// window away on Windows and X11; macOS ignores the first two harmlessly.
+pub fn show_window_commands() -> [egui::ViewportCommand; 3] {
+    [
+        egui::ViewportCommand::Visible(true),
+        egui::ViewportCommand::Minimized(false),
+        egui::ViewportCommand::Focus,
+    ]
+}
+
+/// Raise, un-hide and un-minimise the main window, in that order.
+pub fn show_main_window(ctx: &egui::Context) {
+    for command in show_window_commands() {
+        ctx.send_viewport_cmd(command);
+    }
+}
+
 /// Maps a native menu command to the action the dispatcher understands.
 pub fn menu_action(action: MenuAction, current_key: Option<&str>) -> Option<AppAction> {
     Some(match action {
@@ -261,6 +278,18 @@ pub fn sync_state(app: &mut AtticApp, recap_available: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn showing_the_window_unhides_unminimises_then_focuses() {
+        assert_eq!(
+            show_window_commands(),
+            [
+                egui::ViewportCommand::Visible(true),
+                egui::ViewportCommand::Minimized(false),
+                egui::ViewportCommand::Focus,
+            ]
+        );
+    }
 
     #[test]
     fn menu_commands_map_to_actions() {

@@ -84,7 +84,7 @@ pub fn show(
         let card = Rect::from_min_max(
             pos2(
                 attic_kit::space::PAGE_MARGIN,
-                attic_kit::space::TITLE_STRIP + 8.0,
+                attic_kit::space::title_strip() + 8.0,
             ),
             pos2(attic_kit::space::PAGE_MARGIN + 328.0, frame.max.y - 8.0),
         );
@@ -94,7 +94,7 @@ pub fn show(
         Rect::from_min_max(pos2(card.max.x + 8.0, card.min.y), frame.max)
     } else {
         if state.layout == LyricsLayout::FullWindow {
-            ui.add_space(attic_kit::space::TITLE_STRIP);
+            ui.add_space(attic_kit::space::title_strip());
             top_bar(ui, &mut intents);
         } else {
             side_controls(ui, &mut intents);

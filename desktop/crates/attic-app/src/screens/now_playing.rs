@@ -147,7 +147,7 @@ impl Wide {
     }
 
     fn header(&self) -> Rect {
-        self.rect(0.0, attic_kit::space::TITLE_STRIP, self.half, 64.0)
+        self.rect(0.0, attic_kit::space::title_strip(), self.half, 64.0)
     }
 
     fn cover_slot(&self) -> Rect {
@@ -174,7 +174,7 @@ fn wide_geometry(model: &NowPlayingModel) -> Wide {
     let height = model.layout.height;
     let compact = model.layout.compact();
     let fixed = if compact { 313.0 } else { 393.0 };
-    let room = height - attic_kit::space::TITLE_STRIP - 64.0 - fixed;
+    let room = height - attic_kit::space::title_strip() - 64.0 - fixed;
     let fitted = ((room / 8.0).floor() * 8.0)
         .min(440.0)
         .min(width * 0.5 - 128.0)
@@ -184,7 +184,7 @@ fn wide_geometry(model: &NowPlayingModel) -> Wide {
     let x0 = (width * 0.5 - column) * 0.5;
     let start_x = x0 + attic_kit::space::PLAYER_MARGIN;
     let end_x = x0 + column - attic_kit::space::PLAYER_MARGIN;
-    let cover_y = attic_kit::space::TITLE_STRIP + 64.0 + if compact { 0.0 } else { 4.0 };
+    let cover_y = attic_kit::space::title_strip() + 64.0 + if compact { 0.0 } else { 4.0 };
     let cover_bottom = cover_y + side;
     let lyric = !compact && model.panel == NowPlayingPanel::UpNext && model.inline_lyric.is_some();
     let title_y = if lyric {
@@ -238,7 +238,7 @@ fn draw_wide(
         ui,
         model,
         track,
-        g.rect(0.0, attic_kit::space::TITLE_STRIP, g.half, 64.0),
+        g.rect(0.0, attic_kit::space::title_strip(), g.half, 64.0),
     ));
     intents.extend(pager(ui, model, covers, &g));
     intents.extend(title_block(
@@ -282,7 +282,7 @@ fn draw_wide(
     // The end half: the switch, the optional full-screen button, then the panel.
     let switch = g.rect(
         g.half,
-        attic_kit::space::TITLE_STRIP,
+        attic_kit::space::title_strip(),
         g.width - 8.0 - g.half,
         64.0,
     );
@@ -464,7 +464,7 @@ fn header(ui: &mut Ui, model: &NowPlayingModel, track: &TrackView, rect: Rect) -
                 });
             },
         );
-        tooltip(&response, eq.description, Some("⇧⌘E"));
+        tooltip(&response, eq.description, Some(&shortcut("Shift+E")));
         if response.clicked() {
             intents.push(Intent::OpenEqualiser);
         }

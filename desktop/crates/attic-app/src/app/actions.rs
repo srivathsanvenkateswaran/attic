@@ -618,7 +618,7 @@ impl AtticApp {
             }
             AppAction::ShowPopover => self.router.mini_popover = true,
             AppAction::ShowWindow => {
-                self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                super::platform::show_main_window(&self.ctx);
                 self.router.mini_popover = false;
             }
             AppAction::HideApp => self
@@ -627,7 +627,7 @@ impl AtticApp {
             AppAction::HideOthers | AppAction::OpenServices | AppAction::BringAllToFront => {
                 log::debug!("the operating system handles this command");
             }
-            AppAction::ShowAll => self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
+            AppAction::ShowAll => super::platform::show_main_window(&self.ctx),
             AppAction::MinimizeWindow => {
                 self.ctx
                     .send_viewport_cmd(egui::ViewportCommand::Minimized(true));

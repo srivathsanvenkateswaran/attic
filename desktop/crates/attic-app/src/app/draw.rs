@@ -692,7 +692,7 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
                 ui.painter()
                     .rect_filled(viewport, 0.0, attic_kit::scheme(ui).surface);
                 let mut child = ui.new_child(UiBuilder::new().max_rect(viewport));
-                child.add_space(attic_kit::space::TITLE_STRIP);
+                child.add_space(attic_kit::space::title_strip());
                 let intents = crate::screens::first_run::show(&mut child, &model, covers);
                 events_ref.borrow_mut().push(UiEvent::FirstRun(intents));
             });
@@ -869,7 +869,7 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
                     let ground = Rect::from_min_max(
                         egui::pos2(
                             viewport.min.x,
-                            viewport.min.y + attic_kit::space::TITLE_STRIP,
+                            viewport.min.y + attic_kit::space::title_strip(),
                         ),
                         viewport.max,
                     );
