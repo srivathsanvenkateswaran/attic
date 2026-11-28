@@ -1,0 +1,16 @@
+Microsoft Visual C++ 2022 runtime
+=================================
+
+attic.exe and the statically linked ONNX Runtime are built with the MSVC v143 toolchain. The
+Windows bundle carries vcruntime140.dll, vcruntime140_1.dll and msvcp140.dll from the Visual Studio
+2022 C++ redistributable, so Attic runs on a machine that has no redistributable installed. The
+files are shipped beside the executable and installed into the application folder.
+
+Microsoft licenses these files under the Microsoft Visual C++ Redistributable license. The terms
+that apply to a build are published with the redistributable package:
+
+  https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist
+  https://aka.ms/vs/17/release/vc_redist.x64.exe
+
+The remaining notices in this folder cover the Rust crates, the analysis model, the fonts, and the
+other binaries Attic includes.

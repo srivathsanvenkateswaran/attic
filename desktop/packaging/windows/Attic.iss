@@ -30,6 +30,10 @@ UninstallDisplayIcon={app}\{#AppExe}
 
 [Files]
 Source: "{#DistDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+; The MSVC toolchain and the statically linked ONNX Runtime need these beside the exe.
+Source: "{#DistDir}\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#DistDir}\vcruntime140_1.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#DistDir}\msvcp140.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#DistDir}\assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#DistDir}\licences\*"; DestDir: "{app}\licences"; Flags: ignoreversion
 

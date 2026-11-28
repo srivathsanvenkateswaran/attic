@@ -22,16 +22,20 @@ bundle; inside the bundle they are found in `Contents/Resources/assets`.
 
 ## Windows
 
-Build on Windows with the MSVC toolchain, Rust 1.90+ and PowerShell:
+Build on Windows with the MSVC toolchain, Rust 1.90+ and PowerShell. Run the script from a Visual
+Studio Developer PowerShell, or set `VCToolsRedistDir` to the VC Redist folder first:
 
 ```
 desktop\scripts\bundle-windows.ps1
 ```
 
-This builds `attic.exe` in release mode, copies the analysis models and the licence notices into
-`desktop\dist\Attic`, and zips that folder as `desktop\dist\Attic-windows-x64.zip`. Set
-`ATTIC_TARGET` to use a different Cargo target folder. The models sit in `assets` beside the
-executable; `ATTIC_ASSETS` can point somewhere else.
+This builds `attic.exe` in release mode, copies `vcruntime140.dll`, `vcruntime140_1.dll` and
+`msvcp140.dll` from `$env:VCToolsRedistDir\x64\Microsoft.VC143.CRT`, along with the analysis models
+and the licence notices, into `desktop\dist\Attic`, and zips that folder as
+`desktop\dist\Attic-windows-x64.zip`. Set `ATTIC_TARGET` to use a different Cargo target folder.
+The models sit in `assets` beside the executable; `ATTIC_ASSETS` can point somewhere else.
+`licences\vcruntime-NOTICE.txt` covers the three Microsoft DLLs.
+
 
 `packaging\windows\Attic.iss` is the Inno Setup 6 installer script. After bundling, run
 `ISCC desktop\packaging\windows\Attic.iss`. It installs under `%LOCALAPPDATA%\Programs\Attic`, adds

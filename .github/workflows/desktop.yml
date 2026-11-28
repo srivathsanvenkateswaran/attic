@@ -102,6 +102,23 @@ jobs:
             pkg-config \
             cmake
 
+      # bundle-windows.ps1 copies the MSVC runtime DLLs from VCToolsRedistDir. Plain PowerShell on
+      # the runner has no Visual Studio environment, so find the newest v14 redist folder here.
+      - name: Find the Visual C++ redistributable folder
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products * -property installationPath
+          if (-not $vs) { throw 'Visual Studio installation not found' }
+          $root = Join-Path $vs 'VC\Redist\MSVC'
+          $redist = Get-ChildItem -LiteralPath $root -Directory |
+            Where-Object { $_.Name -match '^v14\.' } |
+            Sort-Object Name -Descending |
+            Select-Object -First 1
+          if (-not $redist) { throw "no Visual C++ redistributable under $root" }
+          Add-Content $env:GITHUB_ENV "VCToolsRedistDir=$($redist.FullName)"
+
       # ort downloads prebuilt ONNX Runtime binaries because the download-binaries feature is on
       # in desktop/Cargo.toml. Do not set ORT_LIB_LOCATION: it would replace that default. Cache
       # the download folder instead. ort uses ~/Library/Caches on macOS and %LOCALAPPDATA% on
