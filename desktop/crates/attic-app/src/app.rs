@@ -257,6 +257,14 @@ impl AtticApp {
         self.ctx.request_repaint();
     }
 
+    /// Milliseconds since the app started, the clock the sleep timer counts against.
+    pub fn elapsed_ms(&self) -> i64 {
+        self.clock_started
+            .elapsed()
+            .as_millis()
+            .min(i64::MAX as u128) as i64
+    }
+
     /// True for one frame after ⌘F, so the Search screen can focus its field.
     pub fn take_search_focus(&mut self) -> bool {
         let wanted = self.search_focus;

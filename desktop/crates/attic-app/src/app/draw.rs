@@ -26,7 +26,7 @@ use crate::model::settings::licences::{self, LicenceState, OpenSourceNotice};
 use crate::model::settings::settings::SettingsState;
 use crate::model::sheets::{
     AddSongsModel, EqualiserMenuInfo, LanguagePickerModel, PlaylistNameModel, ShareModel,
-    SleepTimerDialogModel, TrackMenuInput, TrackMenuModel,
+    TrackMenuInput, TrackMenuModel,
 };
 use crate::model::shell::{
     Destination, Overlays, ShellInputs, ShellModel, WindowState as AppWindowState,
@@ -120,6 +120,8 @@ impl Snapshots {
 
 /// One page's built model. The frame draws exactly one.
 enum Page {
+    Scanning(crate::model::shell::ScanProgress),
+    Empty(crate::model::shell::EmptyLibrary),
     Home(HomeModel),
     Search(SearchModel),
     Library(LibraryModel),
@@ -405,13 +407,18 @@ enum DialogModel {
     AddSongs(AddSongsModel),
     Language(LanguagePickerModel),
     Share(ShareModel),
-    SleepTimer(SleepTimerDialogModel),
+    SleepTimer(crate::model::settings::sleep_timer::SleepTimerState),
     Equaliser(EqualiserSheetState),
     About(AboutModel),
     Backup(BackupUiState),
 }
 
-fn build_dialog(dialog: &Dialog, snaps: &Snapshots, views: &UiState) -> Option<DialogModel> {
+fn build_dialog(
+    dialog: &Dialog,
+    snaps: &Snapshots,
+    views: &UiState,
+    now_elapsed_ms: i64,
+) -> Option<DialogModel> {
     let library = &*snaps.library;
     let player = &snaps.player;
     Some(match dialog {
@@ -455,9 +462,10 @@ fn build_dialog(dialog: &Dialog, snaps: &Snapshots, views: &UiState) -> Option<D
             *id,
             &views.dialog.query,
         )),
-        Dialog::SleepTimer => DialogModel::SleepTimer(
-            crate::model::sheets::build_sleep_timer_dialog(&player.sleep, now_elapsed_ms()),
-        ),
+        Dialog::SleepTimer => DialogModel::SleepTimer(crate::model::settings::sleep_timer::build(
+            &player.sleep,
+            now_elapsed_ms,
+        )),
         Dialog::Equaliser => {
             let key = player.current_key.as_deref()?;
             let track = library.track(key)?;
@@ -532,13 +540,6 @@ fn build_dialog(dialog: &Dialog, snaps: &Snapshots, views: &UiState) -> Option<D
     })
 }
 
-fn now_elapsed_ms() -> i64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as i64)
-}
-
 fn build_track_menu(app: &AtticApp, snaps: &Snapshots, key: &str) -> Option<TrackMenuModel> {
     let library = &*snaps.library;
     let track = library.track(key)?;
@@ -565,7 +566,7 @@ fn build_track_menu(app: &AtticApp, snaps: &Snapshots, key: &str) -> Option<Trac
             language,
             equaliser: Some(info),
             replacement: Default::default(),
-            now_elapsed_ms: now_elapsed_ms(),
+            now_elapsed_ms: app.elapsed_ms(),
         },
     ))
 }
@@ -641,7 +642,14 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
     } else {
         let shell = build_shell(app, &snaps, viewport.size());
         let route = app.router.current().clone();
-        let page = build_page(&route, app.router.tab, &snaps, &app.views);
+        if app.take_search_focus() {
+            app.views.search.field_focused = true;
+        }
+        let page = match &window {
+            AppWindowState::Scanning(progress) => Page::Scanning(progress.clone()),
+            AppWindowState::EmptyLibrary(empty) => Page::Empty(empty.clone()),
+            _ => build_page(&route, app.router.tab, &snaps, &app.views),
+        };
         let detail = match &page {
             Page::Library(model) => model
                 .selected_destination
@@ -655,7 +663,7 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
             .router
             .dialog
             .as_ref()
-            .and_then(|dialog| build_dialog(dialog, &snaps, &app.views));
+            .and_then(|dialog| build_dialog(dialog, &snaps, &app.views, app.elapsed_ms()));
         let menu_key = match &app.router.menu {
             Some(PopupMenu::Track { key }) => Some(key.clone()),
             Some(PopupMenu::NowPlaying) => snaps.player.current_key.clone(),
@@ -691,6 +699,13 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
 
         let slots = ShellSlots {
             page: Box::new(move |ui: &mut Ui| match page {
+                Page::Scanning(model) => {
+                    crate::screens::first_run::show_scanning(ui, &model);
+                }
+                Page::Empty(model) => {
+                    let intents = crate::screens::first_run::show_empty(ui, &model);
+                    events_ref.borrow_mut().push(UiEvent::Empty(intents));
+                }
                 Page::Home(model) => {
                     let intents = crate::screens::home::show(ui, &model, covers);
                     events_ref.borrow_mut().push(UiEvent::Home(intents));
@@ -698,6 +713,9 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
                 Page::Search(model) => {
                     let intents = crate::screens::search::show(ui, &model, covers, search_state);
                     events_ref.borrow_mut().push(UiEvent::Search(intents));
+                    events_ref
+                        .borrow_mut()
+                        .push(UiEvent::TextFieldFocus(search_state.field_focused));
                 }
                 Page::Library(model) => {
                     let detail_model = detail;
@@ -900,6 +918,30 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
 
         let shell_intents = crate::shell::frame::show(ui, &shell, covers, slots);
         events_ref.borrow_mut().push(UiEvent::Shell(shell_intents));
+
+        if app.router.mini_popover {
+            let mini = crate::model::shell::build_mini_player(
+                &snaps.player,
+                &snaps.library,
+                &snaps.user,
+                &snaps.feed,
+            );
+            let size = Vec2::new(320.0, if mini.albums.is_empty() { 208.0 } else { 273.0 });
+            let at = egui::pos2(
+                viewport.max.x - size.x - 16.0,
+                viewport.max.y - size.y - 16.0,
+            );
+            let covers = &app.covers;
+            egui::Area::new(Id::NULL.with("attic::mini_player"))
+                .order(Order::Foreground)
+                .interactable(true)
+                .fixed_pos(at)
+                .default_size(size)
+                .show(&ctx, |ui| {
+                    let intents = crate::screens::mini_player::show(ui, &mini, covers);
+                    events_ref.borrow_mut().push(UiEvent::MiniPlayer(intents));
+                });
+        }
     }
 
     if let Some(drop) = app.views.drop.as_ref() {
@@ -1005,7 +1047,7 @@ fn draw_dialog(
         }
         DialogModel::Share(model) => UiEvent::Share(dialogs::share(ui, &model, covers)),
         DialogModel::SleepTimer(model) => {
-            UiEvent::SleepTimer(dialogs::sleep_timer_sheet(ui, &model, covers))
+            UiEvent::SleepTimer(dialogs::sleep_timer(ui, &model, covers))
         }
         DialogModel::Equaliser(model) => UiEvent::Equaliser(
             crate::screens::equaliser::show_dialog(ui, &model, covers, eq_state),

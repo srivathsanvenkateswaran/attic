@@ -69,6 +69,8 @@ pub(crate) enum UiEvent {
     MiniPlayer(Vec<crate::screens::mini_player::MiniPlayerIntent>),
     /// Actions from the in-app rail menu on Windows and Linux.
     RailActions(Vec<AppAction>),
+    /// The search field owns the keyboard, so Space and Escape stay with it.
+    TextFieldFocus(bool),
 }
 
 /// Run every intent a frame produced.
@@ -112,7 +114,10 @@ pub(crate) fn apply(app: &mut AtticApp, events: Vec<UiEvent>) {
                 for action in actions {
                     act(app, action);
                 }
-                app.router.close_menu();
+                act(app, AppAction::CloseMenu);
+            }
+            UiEvent::TextFieldFocus(focused) => {
+                act(app, AppAction::TextFieldFocus(focused));
             }
         }
     }
@@ -1134,7 +1139,7 @@ fn song_menu(app: &mut AtticApp, events: Vec<SongMenuIntent>) {
         }
     }
     let _ = context;
-    app.router.close_menu();
+    act(app, AppAction::CloseMenu);
 }
 
 fn playlist_picker(app: &mut AtticApp, events: Vec<AddToPlaylistIntent>) {
@@ -1150,7 +1155,7 @@ fn playlist_picker(app: &mut AtticApp, events: Vec<AddToPlaylistIntent>) {
                 app.views.dialog.name.clear();
                 app.router.open_dialog(Dialog::NewPlaylist);
             }
-            AddToPlaylistIntent::Cancel => app.router.close_dialog(),
+            AddToPlaylistIntent::Cancel => act(app, AppAction::CloseDialog),
         }
     }
 }
@@ -1168,7 +1173,7 @@ fn playlist_name(app: &mut AtticApp, events: Vec<PlaylistNameIntent>) {
             PlaylistNameIntent::Confirm(name) => match app.router.dialog.clone() {
                 Some(Dialog::RenamePlaylist { id, .. }) => {
                     act(app, AppAction::RenamePlaylist { id, name });
-                    app.router.close_dialog();
+                    act(app, AppAction::CloseDialog);
                 }
                 _ => {
                     let keys = app.views.pending_playlist_keys.clone();
@@ -1178,10 +1183,10 @@ fn playlist_name(app: &mut AtticApp, events: Vec<PlaylistNameIntent>) {
                         act(app, AppAction::CreatePlaylistWithSongs { name, keys });
                     }
                     app.views.pending_playlist_keys.clear();
-                    app.router.close_dialog();
+                    act(app, AppAction::CloseDialog);
                 }
             },
-            PlaylistNameIntent::Cancel => app.router.close_dialog(),
+            PlaylistNameIntent::Cancel => act(app, AppAction::CloseDialog),
         }
     }
 }
@@ -1196,9 +1201,9 @@ fn delete_folder(app: &mut AtticApp, events: Vec<DeletePlaylistIntent>) {
                 Some(Dialog::RemoveFolder { path }) => {
                     act(app, AppAction::RemoveMusicFolder { path });
                 }
-                _ => app.router.close_dialog(),
+                _ => act(app, AppAction::CloseDialog),
             },
-            DeletePlaylistIntent::Cancel => app.router.close_dialog(),
+            DeletePlaylistIntent::Cancel => act(app, AppAction::CloseDialog),
         }
     }
 }
@@ -1224,7 +1229,7 @@ fn add_songs(app: &mut AtticApp, events: Vec<AddSongsIntent>) {
                     }
                 }
             }
-            AddSongsIntent::Close => app.router.close_dialog(),
+            AddSongsIntent::Close => act(app, AppAction::CloseDialog),
         }
     }
 }
@@ -1236,9 +1241,9 @@ fn language(app: &mut AtticApp, events: Vec<LanguageIntent>) {
                 if let Some(Dialog::Language { key, .. }) = app.router.dialog.clone() {
                     act(app, AppAction::SetTrackLanguage { key, language });
                 }
-                app.router.close_dialog();
+                act(app, AppAction::CloseDialog);
             }
-            LanguageIntent::Cancel => app.router.close_dialog(),
+            LanguageIntent::Cancel => act(app, AppAction::CloseDialog),
         }
     }
 }
@@ -1272,11 +1277,11 @@ fn share(app: &mut AtticApp, events: Vec<ShareIntent>) {
                 ShareAction::CopyImage => act(app, AppAction::CopyRecapImage),
                 ShareAction::SaveImage => act(app, AppAction::SaveRecapImage),
             },
-            ShareIntent::Cancel => app.router.close_dialog(),
+            ShareIntent::Cancel => act(app, AppAction::CloseDialog),
         }
     }
     if acted {
-        app.router.close_dialog();
+        act(app, AppAction::CloseDialog);
     }
 }
 
@@ -1293,9 +1298,9 @@ fn sleep_timer(app: &mut AtticApp, events: Vec<SleepTimerIntent>) {
         match intent {
             SleepTimerIntent::Choose(choice) => {
                 act(app, AppAction::SetSleepTimer(choice));
-                app.router.close_dialog();
+                act(app, AppAction::CloseDialog);
             }
-            SleepTimerIntent::Cancel => app.router.close_dialog(),
+            SleepTimerIntent::Cancel => act(app, AppAction::CloseDialog),
         }
     }
 }
@@ -1309,7 +1314,7 @@ fn backup(app: &mut AtticApp, events: Vec<BackupIntent>) {
                     apply_settings: true,
                 },
             ),
-            BackupIntent::Dismiss => app.router.close_dialog(),
+            BackupIntent::Dismiss => act(app, AppAction::CloseDialog),
         }
     }
 }
@@ -1468,7 +1473,7 @@ fn equaliser(app: &mut AtticApp, events: Vec<EqualiserIntent>, page: bool) {
                 if page {
                     act(app, AppAction::Back);
                 } else {
-                    app.router.close_dialog();
+                    act(app, AppAction::CloseDialog);
                 }
             }
         }

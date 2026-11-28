@@ -79,9 +79,6 @@ pub enum AppAction {
     VolumeDown,
     ToggleMute,
     ToggleShuffle,
-    SetShuffle {
-        on: bool,
-    },
     CycleRepeat,
     SetRepeat {
         mode: RepeatMode,
@@ -132,7 +129,6 @@ pub enum AppAction {
         seed: RadioSeed,
         first_keys: Vec<String>,
     },
-    StopRadio,
     SmartShuffle {
         base_keys: Vec<String>,
         pick_keys: Vec<String>,
@@ -278,8 +274,9 @@ impl AtticApp {
                 self.services
                     .player
                     .send(PlayerCommand::AddToQueue { keys });
-                self.router
-                    .snackbar(attic_core::strings::MESSAGE_ADDED_TO_QUEUE);
+                self.dispatch(AppAction::Snackbar(
+                    attic_core::strings::MESSAGE_ADDED_TO_QUEUE.to_owned(),
+                ));
             }
             AppAction::TogglePlayPause => self.services.player.send(PlayerCommand::PlayPause),
             AppAction::Next => self.services.player.send(PlayerCommand::Next),
@@ -339,9 +336,6 @@ impl AtticApp {
                 }
             }
             AppAction::ToggleShuffle => self.services.player.send(PlayerCommand::ToggleShuffle),
-            AppAction::SetShuffle { on } => {
-                self.services.player.send(PlayerCommand::SetShuffle(on))
-            }
             AppAction::CycleRepeat => self.services.player.send(PlayerCommand::CycleRepeat),
             AppAction::SetRepeat { mode } => {
                 self.services.player.send(PlayerCommand::SetRepeat(mode))
@@ -431,7 +425,6 @@ impl AtticApp {
                     .player
                     .send(PlayerCommand::StartRadio { seed, first_keys });
             }
-            AppAction::StopRadio => self.services.player.send(PlayerCommand::StopRadio),
             AppAction::SmartShuffle {
                 base_keys,
                 pick_keys,
@@ -452,9 +445,17 @@ impl AtticApp {
             AppAction::Back => {
                 self.router.back();
             }
-            AppAction::OpenOverlay(overlay) => self.router.open_overlay(overlay),
+            AppAction::OpenOverlay(overlay) => {
+                self.router.open_overlay(overlay);
+                follow_overlay_panel(self, overlay);
+            }
             AppAction::CloseOverlay(overlay) => self.router.close_overlay(overlay),
-            AppAction::ToggleOverlay(overlay) => self.router.toggle_overlay(overlay),
+            AppAction::ToggleOverlay(overlay) => {
+                self.router.toggle_overlay(overlay);
+                if self.router.has_overlay(overlay) {
+                    follow_overlay_panel(self, overlay);
+                }
+            }
             AppAction::CloseTopmost => {
                 self.router.close_topmost();
             }
@@ -664,6 +665,19 @@ impl AtticApp {
             }
         }
     }
+}
+
+/// Now Playing shows the queue or lyrics in its end half when both are open.
+fn follow_overlay_panel(app: &mut AtticApp, overlay: Overlay) {
+    use crate::model::now_playing::NowPlayingPanel;
+    if !app.router.has_overlay(Overlay::NowPlaying) {
+        return;
+    }
+    app.views.now_playing_panel = match overlay {
+        Overlay::Queue => NowPlayingPanel::UpNext,
+        Overlay::Lyrics => NowPlayingPanel::Lyrics,
+        Overlay::NowPlaying | Overlay::Recap => return,
+    };
 }
 
 fn open_url(url: &str) {

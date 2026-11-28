@@ -2,11 +2,9 @@
 //! `AppAction`; the same table drives handling and the duplicate-binding test.
 
 use attic_platform::menus::MenuAction;
-use attic_platform::menus::RepeatMode as MenuRepeatMode;
 use egui::{Event, Key, Modifiers};
 
 use crate::route::Route;
-use crate::services::player::RepeatMode;
 
 use super::actions::AppAction;
 
@@ -448,15 +446,6 @@ pub fn handle_input(
                 actions.push(action);
             }
         }
-    }
-}
-
-/// Maps a menu command to the repeat mode the player uses.
-pub fn menu_repeat(mode: MenuRepeatMode) -> RepeatMode {
-    match mode {
-        MenuRepeatMode::Off => RepeatMode::Off,
-        MenuRepeatMode::All => RepeatMode::All,
-        MenuRepeatMode::One => RepeatMode::One,
     }
 }
 

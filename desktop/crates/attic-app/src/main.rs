@@ -1,9 +1,5 @@
 //! Attic for desktop: the window, the app state and the screens.
 
-// Routes, services and models are merged before the screens; keep them available while the screen
-// tasks land.
-#![allow(dead_code)]
-
 mod app;
 mod covers;
 mod model;

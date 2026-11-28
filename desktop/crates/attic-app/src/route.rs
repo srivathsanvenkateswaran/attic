@@ -1,6 +1,9 @@
 //! Where the app can go, and the transient UI state over it: one navigation stack per tab, the
 //! open overlays, the one dialog, the one menu and the snackbar queue
 //! (desktop/DESIGN.md, App structure and Navigation).
+//!
+//! Route and menu variants kept for the platform layer are still being wired.
+#![allow(dead_code)]
 
 use std::collections::HashMap;
 use std::path::PathBuf;
