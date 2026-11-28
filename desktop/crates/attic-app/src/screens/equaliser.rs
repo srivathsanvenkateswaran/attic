@@ -126,9 +126,10 @@ fn centered(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     let inset = ((width - inner) * 0.5).max(0.0);
     ui.horizontal(|ui| {
         ui.add_space(inset);
-        ui.set_width(inner);
-        add(ui);
-        ui.add_space(inset);
+        ui.vertical(|ui| {
+            ui.set_width(inner);
+            add(ui);
+        });
     });
 }
 
@@ -324,6 +325,7 @@ mod graph {
         rect: Rect,
         gains: &[f32; EqualiserBands::COUNT],
         on: bool,
+        keys: bool,
         view: &mut super::EqualiserViewState,
     ) -> Option<Change> {
         view.graph = rect;
@@ -333,14 +335,6 @@ mod graph {
             .interact(rect, id, Sense::click_and_drag())
             .accessible_name("Equaliser bands");
         let pointer = ui.input(|input| input.pointer.hover_pos());
-        #[cfg(test)]
-        eprintln!(
-            "EQDBG frame: pointer={pointer:?} interact={:?} drag_started={} dragged={} focus={} rect={rect:?}",
-            ui.input(|input| input.pointer.interact_pos()),
-            response.drag_started(),
-            response.dragged(),
-            response.has_focus()
-        );
         let hover = pointer
             .filter(|pos| rect.contains(*pos))
             .map(|pos| band_at(g, pos.x));
@@ -348,6 +342,9 @@ mod graph {
         let mut change = None;
         if response.clicked() || response.drag_started() {
             response.request_focus();
+            // A kit dialog returns focus to its confirm button every frame, even when it has no
+            // button. Keep the band in view state so the arrow keys still belong to the graph.
+            view.focused = Some(hover.unwrap_or_else(|| view.focused.unwrap_or(0)));
         }
         if response.drag_started() {
             // The drag starts where the pointer went down, not where it is after the 4 pt slop.
@@ -401,7 +398,7 @@ mod graph {
             }
         }
 
-        if response.has_focus() {
+        if keys && view.focused.is_some() {
             let (left, right, up, down, reset) = ui.input(|input| {
                 (
                     input.key_pressed(egui::Key::ArrowLeft),
@@ -438,7 +435,7 @@ mod graph {
             }
         }
 
-        draw(ui, &response, g, gains, on, view, hover);
+        draw(ui, &response, g, gains, on, keys, view, hover);
         change
     }
 
@@ -449,6 +446,7 @@ mod graph {
         g: Geo,
         gains: &[f32; EqualiserBands::COUNT],
         on: bool,
+        keys: bool,
         view: &mut super::EqualiserViewState,
         hover: Option<usize>,
     ) {
@@ -514,7 +512,7 @@ mod graph {
         let held = view
             .drag
             .map(|drag| drag.band)
-            .or_else(|| view.focused.filter(|_| response.has_focus()))
+            .or_else(|| view.focused.filter(|_| keys))
             .or(hover);
         let press =
             attic_kit::animate_alpha(ui.ctx(), response.id.with("press"), view.drag.is_some());
@@ -523,7 +521,7 @@ mod graph {
             bar(painter, g, band, gain, grown, bar_color);
         }
 
-        if let Some(band) = view.focused.filter(|_| response.has_focus()) {
+        if let Some(band) = view.focused.filter(|_| keys) {
             let column = Rect::from_min_size(
                 pos2(centre_x(g, band) - g.column * 0.5, g.rect.min.y + TOP),
                 vec2(g.column, PLOT_H),
@@ -834,16 +832,6 @@ fn preset_chips(
                     },
                 );
                 view.chips.push((chip.key.clone(), response.rect));
-                #[cfg(test)]
-                if chip.key == "vocal" {
-                    eprintln!(
-                        "EQCHIP frame: clicked={} hovered={} rect={:?} at={:?}",
-                        response.clicked(),
-                        response.hovered(),
-                        response.rect,
-                        ui.input(|input| input.pointer.interact_pos())
-                    );
-                }
                 if response.clicked() && (!selected || !on) {
                     intents.push(EqualiserIntent::ChoosePreset {
                         key: chip.key.clone(),
@@ -902,7 +890,8 @@ fn editor_cell(
         pos2(cell.min.x, chips.max.y - 8.0),
         vec2(cell.width(), 236.0),
     );
-    if let Some(change) = graph::show(ui, graph_rect, editor.curve.gains(), on, view) {
+    let keys = editor.dialog.is_none();
+    if let Some(change) = graph::show(ui, graph_rect, editor.curve.gains(), on, keys, view) {
         match change {
             graph::Change::Set { band, db } => {
                 intents.push(EqualiserIntent::SetBand { index: band, db })
@@ -1537,7 +1526,9 @@ mod tests {
             .with_context_setup(setup(attic_kit::Scheme::app(false)))
             .build_ui_state(
                 move |ui, st: &mut GraphState| {
-                    if let Some(change) = graph::show(ui, rect, &[0.0; 10], true, &mut st.view) {
+                    if let Some(change) =
+                        graph::show(ui, rect, &[0.0; 10], true, true, &mut st.view)
+                    {
                         st.changes.push(change);
                     }
                 },
@@ -1679,6 +1670,18 @@ mod tests {
         }
     }
 
+    fn click_at(harness: &egui_kittest::Harness<'_, DragState>, at: Pos2) {
+        harness.hover_at(at);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+    }
+
     #[test]
     fn clicking_a_preset_chip_emits_its_intent() {
         let scheme = attic_kit::Scheme::app(false);
@@ -1705,18 +1708,14 @@ mod tests {
             .view
             .chips
             .iter()
-            .find(|(key, _)| key == "vocal")
+            .find(|(key, _)| key == "flat")
             .map(|(_, rect)| *rect)
-            .expect("the built-in Vocal chip");
-        let at = rect.center();
-        harness.hover_at(at);
-        harness.drag_at(at);
-        harness.step();
-        harness.drop_at(at);
+            .expect("the built-in Flat chip");
+        click_at(&harness, rect.center());
         harness.step();
         assert!(
             harness.state().intents.iter().any(|intent| {
-                matches!(intent, EqualiserIntent::ChoosePreset { key } if key == "vocal")
+                matches!(intent, EqualiserIntent::ChoosePreset { key } if key == "flat")
             }),
             "{:?}",
             harness.state().intents
@@ -1746,10 +1745,7 @@ mod tests {
         harness.run();
         let g = graph::geometry(harness.state().view.graph);
         let at = pos2(graph::centre_x(g, 0), g.zero);
-        harness.hover_at(at);
-        harness.drag_at(at);
-        harness.step();
-        harness.drop_at(at);
+        click_at(&harness, at);
         harness.step();
         harness.key_press(egui::Key::ArrowUp);
         harness.step();
