@@ -142,6 +142,9 @@ pub fn show(
 ) -> Vec<ShellIntent> {
     let ctx = ui.ctx().clone();
     let mut intents = Vec::new();
+    // Read before the kit layers run: a menu closes itself on Esc, but the layer under it must not
+    // see that same key press.
+    let kit_overlay_open = attic_kit::foundation::menu::any_open(&ctx);
     let window = ctx.viewport_rect();
     let strip = title_strip_height();
     let bar_height = if model.player_bar.visible {
@@ -285,7 +288,14 @@ pub fn show(
         .default_size(window.size())
         .show(&ctx, |ui| (slots.menu)(ui));
 
-    keyboard(&ctx, model, overlay_open, dialog_open, &mut intents);
+    keyboard(
+        &ctx,
+        model,
+        overlay_open,
+        dialog_open,
+        kit_overlay_open,
+        &mut intents,
+    );
     intents
 }
 
@@ -614,10 +624,11 @@ fn keyboard(
     model: &ShellModel,
     overlay_open: bool,
     dialog_open: bool,
+    kit_overlay_open: bool,
     intents: &mut Vec<ShellIntent>,
 ) {
     let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
-    if escape {
+    if escape && !kit_overlay_open {
         if dialog_open {
             intents.push(ShellIntent::DismissDialog);
         } else if overlay_open {
@@ -707,6 +718,7 @@ mod tests {
         snackbar: bool,
         overlay_content: bool,
         analysis_popover: bool,
+        menu_open: bool,
     }
 
     fn raw(id: i64) -> RawTrack {
@@ -771,6 +783,10 @@ mod tests {
         })
     }
 
+    fn menu_id() -> Id {
+        root_id().with("test_menu")
+    }
+
     fn new_harness(model: ShellModel, flags: SlotFlags, size: (f32, f32)) -> Harness<'static, Rig> {
         let draw_model = model.clone();
         Harness::builder()
@@ -796,7 +812,19 @@ mod tests {
                         dialog: Box::new(|ui: &mut Ui| {
                             attic_kit::text(ui, attic_kit::TextStyle::BodyMedium, "Dialog");
                         }),
-                        menu: Box::new(|_: &mut Ui| {}),
+                        menu: Box::new(|ui: &mut Ui| {
+                            if rig.slots.menu_open {
+                                use attic_kit::foundation::menu::{MenuAnchor, MenuItem};
+                                attic_kit::menu(
+                                    ui,
+                                    menu_id(),
+                                    MenuAnchor::AtPointer(pos2(400.0, 300.0)),
+                                    |menu| {
+                                        menu.item(MenuItem::new("Item"));
+                                    },
+                                );
+                            }
+                        }),
                         snackbar: rig.slots.snackbar.then_some(ShellSnackbar {
                             text: "Saved",
                             action: Some("Undo"),
@@ -845,6 +873,7 @@ mod tests {
                 snackbar: true,
                 overlay_content: true,
                 analysis_popover: true,
+                menu_open: false,
             },
             (1280.0, 800.0),
         );
@@ -1049,6 +1078,48 @@ mod tests {
         );
         settle(&mut harness);
         assert!(harness.state().intents.contains(&ShellIntent::Next));
+    }
+
+    #[test]
+    fn escape_closes_a_menu_without_closing_the_overlay_under_it() {
+        let mut harness = new_harness(
+            model(),
+            SlotFlags {
+                overlay_open: true,
+                overlay_content: true,
+                menu_open: true,
+                ..SlotFlags::default()
+            },
+            (1280.0, 800.0),
+        );
+        settle(&mut harness);
+        attic_kit::open_menu(
+            &harness.ctx,
+            menu_id(),
+            attic_kit::foundation::menu::MenuAnchor::AtPointer(pos2(400.0, 300.0)),
+        );
+        settle(&mut harness);
+        assert!(attic_kit::foundation::menu::is_menu_open(
+            &harness.ctx,
+            menu_id()
+        ));
+        harness.event(egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        settle(&mut harness);
+        assert!(!attic_kit::foundation::menu::is_menu_open(
+            &harness.ctx,
+            menu_id()
+        ));
+        assert!(
+            !harness.state().intents.contains(&ShellIntent::CloseOverlay),
+            "intents: {:?}",
+            harness.state().intents
+        );
     }
 
     fn shoot_frame(name: &str, width: f32, height: f32, dark: bool, flags: SlotFlags) {
