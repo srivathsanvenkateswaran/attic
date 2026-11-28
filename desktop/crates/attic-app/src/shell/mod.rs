@@ -7,6 +7,8 @@
 use attic_kit::components::buttons::{ButtonOpts, button};
 use egui::Ui;
 
+pub mod frame;
+
 use crate::app::AppAction;
 use crate::route::{Overlay, Router, Tab};
 
