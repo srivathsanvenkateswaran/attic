@@ -133,7 +133,7 @@ fn apply(
     }
 }
 
-/// ShowWindow is dispatched from the main window, so its Focus command raises the main viewport.
+/// ShowWindow is dispatched from the main window, which raises and un-hides it.
 fn raise(actions: &mut Vec<AppAction>, open: &mut bool) {
     actions.push(AppAction::ShowWindow);
     *open = false;
