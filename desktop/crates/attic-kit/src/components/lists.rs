@@ -1464,11 +1464,16 @@ pub fn collection_row(
                         content.height(),
                         &[title_height, subtitle_height],
                     ));
+                    let title_color = if opts.selected {
+                        colors.on_secondary_container
+                    } else {
+                        colors.on_surface
+                    };
                     ui.add(
                         egui::Label::new(text_job(
                             TextStyle::RowTitle,
                             title,
-                            colors.on_surface,
+                            title_color,
                             text_column,
                             1,
                             Align::LEFT,
@@ -1632,6 +1637,53 @@ mod tests {
             bottom = bottom.max(shape.pos.y + shape.galley.rect.max.y);
         }
         (top, bottom)
+    }
+
+    #[test]
+    fn a_selected_collection_row_uses_the_on_colour_of_its_fill() {
+        for dark in [false, true] {
+            let ctx = Context::default();
+            install(&ctx);
+            let scheme = Scheme::app(dark);
+            set_app_scheme(&ctx, &scheme);
+            let mut output: Option<egui::FullOutput> = None;
+            for _ in 0..3 {
+                if let Some(previous) = output.take() {
+                    previous.drop_without_applying_deltas();
+                }
+                output = Some(ctx.run_ui(egui::RawInput::default(), |ui| {
+                    ui.set_width(600.0);
+                    collection_row(
+                        ui,
+                        "Paper Lanterns",
+                        "Album, Mira Okafor",
+                        CollectionRowOpts {
+                            selected: true,
+                            ..CollectionRowOpts::default()
+                        },
+                        |ui| {
+                            ui.allocate_space(vec2(56.0, 56.0));
+                        },
+                        None::<&mut dyn FnMut(&mut Ui)>,
+                    );
+                }));
+            }
+            let output = output.expect("frames ran");
+            let mut found = Vec::new();
+            for clipped in &output.shapes {
+                for line in ["Paper Lanterns", "Album, Mira Okafor"] {
+                    collect_text(std::slice::from_ref(&clipped.shape), line, &mut found);
+                }
+            }
+            assert_eq!(found.len(), 2, "both lines were painted in {dark} mode");
+            for shape in found {
+                assert_eq!(
+                    shape.galley.job.sections[0].format.color, scheme.on_secondary_container,
+                    "selected row text in {dark} mode"
+                );
+            }
+            output.drop_without_applying_deltas();
+        }
     }
 
     #[test]
