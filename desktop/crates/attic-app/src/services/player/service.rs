@@ -1402,6 +1402,13 @@ impl PlayerCore {
                 port.send(EngineCommand::Pause);
                 self.publish();
             }
+            EngineEvent::OutputLost { reason } => {
+                // The engine has already stopped and kept the position. Treat it as a pause:
+                // finish the listen, let the UI show the reason, and leave the queue alone.
+                self.error = Some(reason.clone());
+                self.set_playing(port, false);
+                self.emit(PlayerEvent::Error(reason));
+            }
             EngineEvent::Error { key, message } => {
                 self.error = Some(message.clone());
                 self.emit(PlayerEvent::Error(message));

@@ -115,6 +115,11 @@ pub enum EngineEvent {
     Ended { key: String, listened_ms: i64 },
     /// A song couldn't be opened or decoded. The engine moves on to the next song if it has one.
     Error { key: String, message: String },
+    /// The output device in use went away. The engine has reopened on the new default (or lost the
+    /// output entirely) and paused at the current position. Unlike [`EngineEvent::Error`], this
+    /// does not name a bad song: the player shows `reason`, keeps the queue and position, and
+    /// leaves playback paused until the user resumes it.
+    OutputLost { reason: String },
 }
 
 /// Builds the effect chain for one voice. The app supplies the equaliser and levelling effects.
@@ -231,24 +236,16 @@ fn run(
         if last_poll.elapsed() >= DEVICE_POLL_INTERVAL {
             last_poll = Instant::now();
             match output.as_mut() {
-                Some(out) => match out.poll() {
-                    OutputChange::Reopened(new_format, ring) => {
-                        sink.set_output_format(
-                            new_format.sample_rate,
-                            new_format.channels,
-                            &mut raised,
-                        );
-                        producer = Some(ring);
-                        block.resize(BLOCK_FRAMES * new_format.channels, 0.0);
-                        pending_state = true;
-                    }
-                    OutputChange::Lost(reason) => {
-                        sink.device_lost(&reason, &mut raised);
-                        producer = None;
-                        pending_state = true;
-                    }
-                    OutputChange::None => {}
-                },
+                Some(out) => {
+                    let change = out.poll();
+                    pending_state |= apply_output_change(
+                        &mut sink,
+                        change,
+                        &mut producer,
+                        &mut block,
+                        &mut raised,
+                    );
+                }
                 None => {
                     if let Ok((out, new_format, ring)) = Output::open() {
                         sink.set_output_format(
@@ -289,6 +286,38 @@ fn run(
             let _ = events.send(EngineEvent::State(snapshot));
             last_state = Instant::now();
             pending_state = false;
+        }
+    }
+}
+
+/// Applies one host-route change. Shared with the tests so the engine's reaction to a lost device
+/// can be checked without opening an output stream. Returns true when a state snapshot is due.
+fn apply_output_change(
+    sink: &mut mixer::Mixer,
+    change: OutputChange,
+    producer: &mut Option<Producer<f32>>,
+    block: &mut Vec<f32>,
+    raised: &mut Vec<EngineEvent>,
+) -> bool {
+    match change {
+        OutputChange::None => false,
+        OutputChange::Reopened(format, ring) => {
+            sink.set_output_format(format.sample_rate, format.channels, raised);
+            *producer = Some(ring);
+            block.resize(BLOCK_FRAMES * format.channels, 0.0);
+            true
+        }
+        OutputChange::ReopenedPaused(format, ring, reason) => {
+            sink.set_output_format(format.sample_rate, format.channels, raised);
+            sink.output_lost(&reason, raised);
+            *producer = Some(ring);
+            block.resize(BLOCK_FRAMES * format.channels, 0.0);
+            true
+        }
+        OutputChange::Lost(reason) => {
+            sink.output_lost(&reason, raised);
+            *producer = None;
+            true
         }
     }
 }

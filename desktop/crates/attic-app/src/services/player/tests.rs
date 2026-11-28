@@ -21,7 +21,8 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use parking_lot::{Mutex, RwLock};
 
 use super::{
-    EqPill, PlayerCommand, PlayerSources, PlayerState, RadioFeed, RadioSeed, RepeatMode,
+    EqPill, PlayerCommand, PlayerEvent, PlayerSources, PlayerState, RadioFeed, RadioSeed,
+    RepeatMode,
     service::{EnginePort, PlayerCore},
 };
 
@@ -788,4 +789,33 @@ fn settings_changes_reach_the_playing_voice() {
         |command| matches!(command, EngineCommand::SetGain { key, gain_db: -1.0 } if key == "a")
     ));
     assert_eq!(volume_commands(&commands).last(), Some(&1.0));
+}
+
+#[test]
+fn output_loss_pauses_without_dropping_the_song() {
+    let mut rig = rig();
+    rig.set_library(songs(&["a", "b"]));
+    rig.play(&["a", "b"], 0);
+    rig.state_event(12_000, true);
+    let position = rig.state().position_ms;
+    assert!(rig.state().playing);
+    rig.port.clear_commands();
+
+    let reason = "the output device was disconnected";
+    rig.port.emit(EngineEvent::OutputLost {
+        reason: reason.to_owned(),
+    });
+    let event = rig.port.events().try_recv().unwrap();
+    rig.core.handle_engine_event(&*rig.port, event);
+
+    let state = rig.state();
+    assert!(!state.playing);
+    assert_eq!(state.position_ms, position);
+    assert_eq!(state.current_key.as_deref(), Some("a"));
+    assert_eq!(state.keys, ["a", "b"]);
+    assert_eq!(state.error.as_deref(), Some(reason));
+    assert!(rig.port.commands().contains(&EngineCommand::Pause));
+    let events: Vec<_> = rig.events.try_iter().collect();
+    assert!(events.contains(&PlayerEvent::PlaybackChanged { playing: false }));
+    assert!(events.contains(&PlayerEvent::Error(reason.to_owned())));
 }

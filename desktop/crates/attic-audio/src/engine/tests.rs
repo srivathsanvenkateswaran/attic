@@ -12,8 +12,10 @@ use crate::{
     effect::EffectParam,
     engine::{
         EffectFactory, EngineCommand, EngineEvent, FadeCurve, NextSong, SongSource, TransitionPlan,
+        apply_output_change,
         mixer::{self, Mixer},
     },
+    output::{OutputChange, OutputFormat},
 };
 
 const RATE: u32 = 48_000;
@@ -501,4 +503,96 @@ fn resamples_44_1k_to_48k() {
         steady.iter().any(|s| s.abs() > 0.05),
         "resampled audio is silent"
     );
+}
+
+#[test]
+fn output_loss_pauses_and_keeps_the_position() {
+    let mut events = Vec::new();
+    let mut sink = mixer();
+    sink.command(
+        EngineCommand::Load {
+            song: song("join-a.wav"),
+            start_ms: 0,
+            play: true,
+        },
+        &mut events,
+    );
+    render(&mut sink, 2_400, &mut events);
+    let before = sink.state();
+    assert!(before.playing);
+    assert!(before.position_ms > 0);
+
+    let (ring, _consumer) = rtrb::RingBuffer::new(65_536);
+    let mut producer = None;
+    let mut block = vec![0.0; 512 * CHANNELS];
+    let format = OutputFormat {
+        sample_rate: RATE,
+        channels: CHANNELS,
+    };
+    assert!(apply_output_change(
+        &mut sink,
+        OutputChange::ReopenedPaused(format, ring, "unplugged".to_owned()),
+        &mut producer,
+        &mut block,
+        &mut events,
+    ));
+
+    let after = sink.state();
+    assert!(!after.playing);
+    assert_eq!(after.key, before.key);
+    assert_eq!(after.position_ms, before.position_ms);
+    assert!(producer.is_some());
+    let lost = events_of_type(&events, |event| match event {
+        EngineEvent::OutputLost { reason } => Some(reason.clone()),
+        _ => None,
+    });
+    assert_eq!(lost, vec!["unplugged"]);
+
+    let paused = render(&mut sink, 2_000, &mut events);
+    assert!(
+        paused[600 * CHANNELS..].iter().all(|s| s.abs() < 1e-4),
+        "output loss did not reach silence"
+    );
+    assert!(!sink.state().playing);
+}
+
+#[test]
+fn a_new_device_keeps_playing_but_a_lost_stream_pauses() {
+    let mut events = Vec::new();
+    let mut sink = mixer();
+    sink.command(
+        EngineCommand::Load {
+            song: song("join-a.wav"),
+            start_ms: 0,
+            play: true,
+        },
+        &mut events,
+    );
+    render(&mut sink, 2_400, &mut events);
+    let format = OutputFormat {
+        sample_rate: RATE,
+        channels: CHANNELS,
+    };
+    let (ring, _consumer) = rtrb::RingBuffer::new(65_536);
+    let mut producer = Some(ring);
+    let mut block = vec![0.0; 512 * CHANNELS];
+
+    assert!(apply_output_change(
+        &mut sink,
+        OutputChange::Reopened(format, rtrb::RingBuffer::new(65_536).0),
+        &mut producer,
+        &mut block,
+        &mut events,
+    ));
+    assert!(sink.state().playing);
+
+    assert!(apply_output_change(
+        &mut sink,
+        OutputChange::Lost("no default device".to_owned()),
+        &mut producer,
+        &mut block,
+        &mut events,
+    ));
+    assert!(!sink.state().playing);
+    assert!(producer.is_none());
 }
