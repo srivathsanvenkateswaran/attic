@@ -889,6 +889,12 @@ pub(crate) fn measure_trailing(ui: &mut Ui, rect: Rect, add: &mut impl FnMut(&mu
     measure.min_rect().width().min(rect.width())
 }
 
+/// Space above a text block so its centre matches the row's centre.
+pub(crate) fn text_block_top_padding(content_height: f32, lines: &[f32]) -> f32 {
+    let block: f32 = lines.iter().sum();
+    (content_height - block) * 0.5
+}
+
 /// The part of a row's content that the trailing slot occupies, hugging `content.max.x`.
 pub(crate) fn trailing_rect(content: Rect, width: f32) -> Rect {
     let left = (content.max.x - width).max(content.min.x);
@@ -998,9 +1004,17 @@ pub fn song_row(
                     } else {
                         colors.on_surface
                     };
+                    let title_height = measure_text(ui, style, title, text_column, 1).y;
+                    let subtitle_height = if subtitle.is_empty() {
+                        0.0
+                    } else {
+                        measure_text(ui, TextStyle::BodyMedium, subtitle, text_column, 1).y
+                    };
+                    ui.add_space(text_block_top_padding(
+                        content.height(),
+                        &[title_height, subtitle_height],
+                    ));
                     if subtitle.is_empty() {
-                        let height = measure_text(ui, style, title, text_column, 1).y;
-                        ui.add_space((content.height() - height) * 0.5);
                         ui.add(
                             egui::Label::new(text_job(
                                 style,
@@ -1412,6 +1426,17 @@ pub fn collection_row(
                 Layout::top_down(Align::LEFT),
                 |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    let title_height =
+                        measure_text(ui, TextStyle::RowTitle, title, text_column, 1).y;
+                    let subtitle_height = if subtitle.is_empty() {
+                        0.0
+                    } else {
+                        measure_text(ui, TextStyle::BodyMedium, subtitle, text_column, 1).y
+                    };
+                    ui.add_space(text_block_top_padding(
+                        content.height(),
+                        &[title_height, subtitle_height],
+                    ));
                     ui.add(
                         egui::Label::new(text_job(
                             TextStyle::RowTitle,
@@ -1498,6 +1523,37 @@ mod tests {
             }
         })
         .drop_without_applying_deltas();
+    }
+
+    fn collect_text(shapes: &[Shape], text: &str, found: &mut Vec<egui::epaint::TextShape>) {
+        for shape in shapes {
+            match shape {
+                Shape::Vec(nested) => collect_text(nested, text, found),
+                Shape::Text(candidate) if candidate.galley.job.text == text => {
+                    found.push(candidate.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The painted vertical bounds of a text block, from its first to its last line.
+    fn text_block_bounds(shapes: &[egui::epaint::ClippedShape], lines: &[&str]) -> (f32, f32) {
+        let mut top = f32::INFINITY;
+        let mut bottom = f32::NEG_INFINITY;
+        for line in lines {
+            let mut found = Vec::new();
+            for clipped in shapes {
+                collect_text(std::slice::from_ref(&clipped.shape), line, &mut found);
+            }
+            let shape = found
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("no painted text for {line}"));
+            top = top.min(shape.pos.y + shape.galley.rect.min.y);
+            bottom = bottom.max(shape.pos.y + shape.galley.rect.max.y);
+        }
+        (top, bottom)
     }
 
     #[test]
@@ -1656,6 +1712,74 @@ mod tests {
                 row.rect.right()
             );
         });
+    }
+
+    #[test]
+    fn song_and_collection_row_text_blocks_are_centred() {
+        let ctx = Context::default();
+        install(&ctx);
+        set_app_scheme(&ctx, &Scheme::app(false));
+        let max_rect = Rect::from_min_size(Pos2::ZERO, vec2(600.0, 900.0));
+        for (title, subtitle) in [("Solo", ""), ("Paper Lanterns", "Mira Okafor")] {
+            let mut row = Rect::NOTHING;
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.scope_builder(UiBuilder::new().max_rect(max_rect), |ui| {
+                    row = song_row(
+                        ui,
+                        title,
+                        subtitle,
+                        RowLead::Cover(None),
+                        SongRowOpts::default(),
+                        |_| {},
+                    )
+                    .rect;
+                });
+            });
+            let shapes = output.shapes.clone();
+            output.drop_without_applying_deltas();
+            let lines = if subtitle.is_empty() {
+                vec![title]
+            } else {
+                vec![title, subtitle]
+            };
+            let (top, bottom) = text_block_bounds(&shapes, &lines);
+            assert!(
+                ((top + bottom) * 0.5 - row.center().y).abs() <= 1.0,
+                "song text [{top}, {bottom}] against row centre {}",
+                row.center().y
+            );
+        }
+        for (title, subtitle) in [("Solo", ""), ("Paper Lanterns", "Mira Okafor")] {
+            let mut row = Rect::NOTHING;
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.scope_builder(UiBuilder::new().max_rect(max_rect), |ui| {
+                    row = collection_row(
+                        ui,
+                        title,
+                        subtitle,
+                        CollectionRowOpts::default(),
+                        |ui| {
+                            ui.allocate_space(Vec2::splat(56.0));
+                        },
+                        None::<fn(&mut Ui)>,
+                    )
+                    .rect;
+                });
+            });
+            let shapes = output.shapes.clone();
+            output.drop_without_applying_deltas();
+            let lines = if subtitle.is_empty() {
+                vec![title]
+            } else {
+                vec![title, subtitle]
+            };
+            let (top, bottom) = text_block_bounds(&shapes, &lines);
+            assert!(
+                ((top + bottom) * 0.5 - row.center().y).abs() <= 1.0,
+                "collection text [{top}, {bottom}] against row centre {}",
+                row.center().y
+            );
+        }
     }
 
     #[test]
