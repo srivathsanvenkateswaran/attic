@@ -464,7 +464,7 @@ fn header(ui: &mut Ui, model: &NowPlayingModel, track: &TrackView, rect: Rect) -
                 });
             },
         );
-        tooltip(&response, eq.description, Some("⇧⌘E"));
+        tooltip(&response, eq.description, Some(&shortcut("Shift+E")));
         if response.clicked() {
             intents.push(Intent::OpenEqualiser);
         }

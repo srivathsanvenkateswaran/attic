@@ -197,3 +197,50 @@ fn set_scroll_offset(ctx: &Context, offset: usize) {
 fn close_scroll(ctx: &Context) {
     ctx.data_mut(|data| data.remove_temp::<usize>(id().with("scroll")));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_menu_row_label_comes_from_its_accelerator() {
+        let state = AppMenuState {
+            has_queue: true,
+            playing: false,
+            shuffle: false,
+            repeat: MenuRepeatMode::Off,
+            liked: false,
+            muted: false,
+            recap_available: true,
+            full_screen: false,
+        };
+        let mut labelled = 0;
+        for os in MenuOs::ALL {
+            for row in menu_rows(state, os) {
+                let Some(raw) = row.shortcut else {
+                    continue;
+                };
+                let label = shortcut_label(raw, os);
+                assert!(
+                    !label.contains("CmdOrCtrl") && !label.contains("Shift+CmdOrCtrl"),
+                    "raw accelerator in {os:?} label {label}"
+                );
+                labelled += 1;
+            }
+        }
+        assert!(labelled > 60);
+        assert_eq!(shortcut_label("CmdOrCtrl+R", MenuOs::Macos), "⌘R");
+        assert_eq!(shortcut_label("CmdOrCtrl+R", MenuOs::Windows), "Ctrl+R");
+        assert_eq!(
+            shortcut_label("Shift+CmdOrCtrl+Z", MenuOs::Windows),
+            "Ctrl+Shift+Z"
+        );
+        assert_eq!(
+            shortcut_label("Shift+CmdOrCtrl+P", MenuOs::Linux),
+            "Ctrl+Shift+P"
+        );
+        assert_eq!(shortcut_label("CmdOrCtrl+Right", MenuOs::Macos), "⌘→");
+        assert_eq!(shortcut_label("F11", MenuOs::Windows), "F11");
+        assert_eq!(shortcut_label("Space", MenuOs::Macos), "Space");
+    }
+}

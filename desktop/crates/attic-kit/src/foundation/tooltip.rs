@@ -12,6 +12,7 @@ use crate::foundation::elevation::Elevation;
 use crate::foundation::focus::keyboard_focus;
 use crate::foundation::motion::TOOLTIP_DELAY_MS;
 use crate::foundation::text::{TextStyle, paint_text, text_job};
+use crate::space::Os;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct TipState {
@@ -46,30 +47,93 @@ pub fn platform_modifier() -> &'static str {
 }
 
 /// A platform shortcut label, e.g. `⌘F` on macOS and `Ctrl+F` elsewhere.
-///
-/// `Shift` and `Alt` prefixes are written in the platform's own notation.
 pub fn command_shortcut(key: &str) -> String {
     shortcut(key)
 }
 
 /// [`command_shortcut`], under a shorter name for menu items and status updates.
 pub fn shortcut(key: &str) -> String {
-    let (head, tail) = match key.split_once('+') {
-        Some((head, tail))
-            if head.eq_ignore_ascii_case("shift") || head.eq_ignore_ascii_case("alt") =>
-        {
-            (Some(head), tail)
+    shortcut_for(key, Os::current())
+}
+
+/// Formats an accelerator — muda's `CmdOrCtrl+…` spelling or the app's `shift+P` — for `os`.
+/// Modifiers come out as Ctrl, Shift, Alt, the system's main modifier, then the key.
+pub fn shortcut_for(raw: &str, os: Os) -> String {
+    let mut ctrl = false;
+    let mut shift = false;
+    let mut alt = false;
+    let mut primary = false;
+    let mut key = None;
+    for token in raw.split('+') {
+        let trimmed = token.trim();
+        let name = trimmed.to_ascii_lowercase();
+        match name.as_str() {
+            "cmdorctrl" | "cmd" | "command" | "mod" => primary = true,
+            "ctrl" | "control" => ctrl = true,
+            "shift" => shift = true,
+            "alt" | "option" => alt = true,
+            "" => {}
+            _ => key = Some(trimmed),
         }
-        _ => (None, key),
-    };
-    let modifier = platform_modifier();
-    match head {
-        Some("Shift") | Some("shift") if cfg!(target_os = "macos") => format!("⇧{modifier}{tail}"),
-        Some("Shift") | Some("shift") => format!("Shift+{modifier}{tail}"),
-        Some("Alt") | Some("alt") if cfg!(target_os = "macos") => format!("⌥{modifier}{tail}"),
-        Some("Alt") | Some("alt") => format!("Alt+{modifier}{tail}"),
-        _ => format!("{modifier}{tail}"),
     }
+    let key = key.map(named_key).unwrap_or("+");
+    // App shortcuts written without a modifier ("S", "shift+P") imply ⌘/Ctrl. Keys that name
+    // themselves, like F11 and Escape, stand alone.
+    if !ctrl && !primary && !is_bare_key(key) {
+        primary = true;
+    }
+    let mut label = String::new();
+    match os {
+        Os::Macos => {
+            if ctrl {
+                label.push('⌃');
+            }
+            if shift {
+                label.push('⇧');
+            }
+            if alt {
+                label.push('⌥');
+            }
+            if primary {
+                label.push('⌘');
+            }
+            label.push_str(key);
+        }
+        Os::Windows | Os::Linux => {
+            if ctrl || primary {
+                label.push_str("Ctrl+");
+            }
+            if shift {
+                label.push_str("Shift+");
+            }
+            if alt {
+                label.push_str("Alt+");
+            }
+            label.push_str(key);
+        }
+    }
+    label
+}
+
+fn named_key(key: &str) -> &str {
+    match key.to_ascii_lowercase().as_str() {
+        "right" => "→",
+        "left" => "←",
+        "up" => "↑",
+        "down" => "↓",
+        "-" => "−",
+        "plus" => "+",
+        _ => key,
+    }
+}
+
+fn is_bare_key(key: &str) -> bool {
+    matches!(
+        key.to_ascii_lowercase().as_str(),
+        "escape" | "space" | "enter" | "tab" | "delete" | "backspace" | "home" | "end"
+    ) || (key.len() > 1
+        && key.to_ascii_lowercase().starts_with('f')
+        && key[1..].chars().all(|ch| ch.is_ascii_digit()))
 }
 
 /// Show a tooltip for `response`, or nothing until the pointer or keyboard has rested.
@@ -228,5 +292,26 @@ mod tests {
                 "Ctrl+"
             }
         );
+    }
+
+    #[test]
+    fn accelerator_labels_are_built_for_each_platform() {
+        let cases = [
+            ("CmdOrCtrl+R", "⌘R", "Ctrl+R"),
+            ("Shift+CmdOrCtrl+Z", "⇧⌘Z", "Ctrl+Shift+Z"),
+            ("Alt+CmdOrCtrl+Down", "⌥⌘↓", "Ctrl+Alt+↓"),
+            ("Shift+CmdOrCtrl+M", "⇧⌘M", "Ctrl+Shift+M"),
+            ("Shift+CmdOrCtrl+Right", "⇧⌘→", "Ctrl+Shift+→"),
+            ("Ctrl+CmdOrCtrl+F", "⌃⌘F", "Ctrl+F"),
+            ("CmdOrCtrl++", "⌘+", "Ctrl++"),
+            ("CmdOrCtrl+-", "⌘−", "Ctrl+−"),
+            ("F11", "F11", "F11"),
+            ("alt+↓", "⌥⌘↓", "Ctrl+Alt+↓"),
+        ];
+        for (raw, mac, other) in cases {
+            assert_eq!(shortcut_for(raw, Os::Macos), mac, "{raw}");
+            assert_eq!(shortcut_for(raw, Os::Windows), other, "{raw}");
+            assert_eq!(shortcut_for(raw, Os::Linux), other, "{raw}");
+        }
     }
 }
