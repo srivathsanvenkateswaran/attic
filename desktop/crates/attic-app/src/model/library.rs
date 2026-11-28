@@ -474,7 +474,7 @@ pub fn build(
         shuffle_all_cd: strings::LIBRARY_SHUFFLE_ALL_CD,
         show_new_playlist: view.filter.is_none() || view.filter == Some(LibraryFilter::Playlists),
         new_playlist_cd: strings::PLAYLIST_PICKER_NEW,
-        new_playlist_title: strings::DIALOG_NAME_PLAYLIST_TITLE,
+        new_playlist_title: strings::PLAYLIST_PICKER_NEW,
         selected_id,
         selected_destination,
         current_key: player.current_key.clone(),
@@ -574,6 +574,21 @@ mod tests {
             filter,
             ..LibraryView::default()
         }
+    }
+
+    #[test]
+    fn the_new_playlist_button_uses_the_android_label() {
+        let lib = library();
+        let model = build(
+            &lib,
+            &UserDataSnapshot::default(),
+            &PlayerState::default(),
+            &[],
+            &filter(None),
+            None,
+        );
+        assert_eq!(model.new_playlist_title, strings::PLAYLIST_PICKER_NEW);
+        assert_eq!(model.new_playlist_cd, strings::PLAYLIST_PICKER_NEW);
     }
 
     #[test]
