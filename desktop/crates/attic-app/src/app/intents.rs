@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use attic_audio::eq::{EqBands, EqCurve, EqTarget, preset_by_id};
 use attic_kit::MenuAnchor;
+use attic_radio::mood_mixes::Mood;
 
 use crate::model::library::LibraryFilter;
 use crate::model::recap::build_recap_page;
@@ -147,8 +148,35 @@ fn toggle_collection(app: &mut AtticApp, keys: Vec<String>, context: String) {
     }
 }
 
-fn start_radio(app: &mut AtticApp, seed: RadioSeed, first_keys: Vec<String>) {
-    act(app, AppAction::StartRadio { seed, first_keys });
+fn start_radio(app: &mut AtticApp, seed: RadioSeed) {
+    act(app, AppAction::StartRadio { seed });
+}
+
+/// Android's `playMood`: tell radio which mix is starting so autoplay carries on in that mood.
+fn start_mood_mix(app: &mut AtticApp, keys: &[String], context: &str) {
+    if keys.is_empty() {
+        return;
+    }
+    for mood in Mood::ALL {
+        let name = crate::model::moods::mood_name(mood);
+        if context == crate::model::moods::mood_context_name(&name) {
+            app.services
+                .radio
+                .playing_mood_mix(context.to_owned(), mood, keys.to_vec());
+            return;
+        }
+    }
+}
+
+/// Android's `isThisContext`: smart shuffle carries the song playing on when this collection is
+/// already the one playing, including a pick radio added to it.
+pub(super) fn smart_shuffle_keep_current(app: &AtticApp, keys: &[String], context: &str) -> bool {
+    let player = app.services.player.state();
+    player.context_name.as_deref() == Some(context)
+        && player.current_key.as_deref().is_some_and(|key| {
+            keys.iter().any(|candidate| candidate == key)
+                || player.smart_picks.iter().any(|pick| pick == key)
+        })
 }
 
 fn song_seed(app: &AtticApp, key: &str, context: Option<&str>) -> RadioSeed {
@@ -323,7 +351,7 @@ fn home(app: &mut AtticApp, events: Vec<crate::screens::home::Intent>) {
             Intent::OpenRecap => act(app, AppAction::OpenOverlay(Overlay::Recap)),
             Intent::OpenSettings => act(app, AppAction::Navigate(Route::Settings)),
             Intent::StartMix { key, context } => {
-                start_radio(app, song_seed(app, &key, Some(&context)), vec![key]);
+                start_radio(app, song_seed(app, &key, Some(&context)));
             }
             Intent::DismissMoodPrompt => {
                 if let Err(error) = app.services.store.dismiss_mood_prompt() {
@@ -810,8 +838,8 @@ fn genre(app: &mut AtticApp, events: Vec<crate::screens::collections::GenreInten
                         RadioSeed::Genre {
                             key: route_key(app, "genre"),
                             name,
+                            keys,
                         },
-                        keys,
                     );
                 } else if matches!(intent, GenreIntent::Shuffle) {
                     play_shuffled(app, keys, Some(model.header.title.clone()));
@@ -1096,7 +1124,7 @@ fn song_menu(app: &mut AtticApp, events: Vec<SongMenuIntent>) {
             SongMenuIntent::AddToQueue(key) => act(app, AppAction::AddToQueue { keys: vec![key] }),
             SongMenuIntent::StartRadio(key) => {
                 let seed = song_seed(app, &key, None);
-                start_radio(app, seed, vec![key]);
+                start_radio(app, seed);
             }
             SongMenuIntent::ToggleLike(key) => act(app, AppAction::ToggleLike { key }),
             SongMenuIntent::AddToPlaylist(key) => open_playlist_picker(app, vec![key]),

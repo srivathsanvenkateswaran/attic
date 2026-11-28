@@ -58,17 +58,28 @@ pub type EqScopeSource = Arc<dyn Fn(&Track) -> EqPill + Send + Sync>;
 /// A cached cover file for the system's Now Playing panel.
 pub type CoverPath = Arc<dyn Fn(&Track) -> Option<PathBuf> + Send + Sync>;
 
-/// What starts a radio session. The radio service chooses the first song for a genre or mood; the
-/// player receives it in `PlayerCommand::StartRadio::first_keys`.
+/// What starts a radio session. Genre and mood carry the collection radio chooses a seed from;
+/// an ordinary song already has its seed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RadioSeed {
-    Song { key: String, name: String },
-    Genre { key: String, name: String },
-    Mood { key: String, name: String },
+    Song {
+        key: String,
+        name: String,
+    },
+    Genre {
+        key: String,
+        name: String,
+        keys: Vec<String>,
+    },
+    Mood {
+        key: String,
+        name: String,
+        keys: Vec<String>,
+    },
 }
 
 impl RadioSeed {
-    /// The seed song, if the session has one.
+    /// The seed song, or the genre or mood's own key. Radio picks the song to play from `keys`.
     pub fn key(&self) -> &str {
         match self {
             Self::Song { key, .. } | Self::Genre { key, .. } | Self::Mood { key, .. } => key,
@@ -81,11 +92,14 @@ impl RadioSeed {
             Self::Song { name, .. } | Self::Genre { name, .. } | Self::Mood { name, .. } => name,
         }
     }
+}
 
-    /// The context name Android's `RadioController.begin` builds.
-    pub fn context_name(&self) -> String {
-        format!("Radio · {}", self.title())
-    }
+/// The opening song and the context chosen by the radio feed, as Android's `startFromGenre` and
+/// `startFromMood` hand back to the player.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RadioStart {
+    pub seed_key: String,
+    pub context: String,
 }
 
 /// The radio service the player asks for songs. `start` returns the context name to show, or `None`
@@ -94,10 +108,14 @@ impl RadioSeed {
 ///
 /// The defaults let a feed implement only what the player needs; `radio.rs` supplies the real ones.
 pub trait RadioFeed: Send + Sync {
-    /// Opens a session. Returns the name its queue plays under.
-    fn start(&self, seed: RadioSeed) -> Option<String>;
+    /// Opens a session. Returns the song to play first and the name its queue plays under.
+    fn start(&self, seed: RadioSeed) -> Option<RadioStart>;
     /// Up to `n` new keys, leaving out everything in `exclude`.
     fn next(&self, n: usize, exclude: &[String]) -> Vec<String>;
+    /// Smart shuffle's picks for a collection, computed away from the UI thread.
+    fn smart_picks(&self, _collection: Vec<String>, _count: usize) -> Vec<String> {
+        Vec::new()
+    }
     /// A song was heard. Called for every key already in the queue before a top-up.
     fn played(&self, key: &str);
     /// A song was skipped or removed: "less like this".
@@ -309,6 +327,8 @@ pub enum PlayerEvent {
     },
     QueueChanged,
     SleepTimer(SleepTimerStatus),
+    /// A message from a radio action, shown once as a snackbar.
+    Notice(String),
     RadioChanged {
         on: bool,
         context_name: Option<String>,
@@ -1208,32 +1228,29 @@ impl PlayerCore {
                     self.after_queue_change(port);
                 }
             }
-            PlayerCommand::StartRadio { seed, first_keys } => {
+            PlayerCommand::StartRadio { seed } => {
                 let Some(feed) = self.sources.radio.clone() else {
                     return;
                 };
-                let context = feed
-                    .start(seed.clone())
-                    .unwrap_or_else(|| seed.context_name());
-                let keys: Vec<String> = first_keys
-                    .into_iter()
-                    .filter(|key| self.resolve(key).is_some())
-                    .collect();
-                if keys.is_empty() {
+                let Some(opening) = feed.start(seed) else {
+                    return;
+                };
+                if self.resolve(&opening.seed_key).is_none() {
                     feed.stop();
                     return;
                 }
-                self.set_context(Some(context.clone()));
-                self.queue.set_radio_seed(Some(seed.key().to_owned()));
-                self.queue.order_new(keys, 0, false, &mut self.rng());
+                self.set_context(Some(opening.context.clone()));
+                self.queue.set_radio_seed(Some(opening.seed_key.clone()));
+                self.queue
+                    .order_new(vec![opening.seed_key], 0, false, &mut self.rng());
                 self.radio_on = true;
-                self.radio_context = Some(context.clone());
+                self.radio_context = Some(opening.context.clone());
                 self.load_current(port, 0, true);
                 self.after_queue_change(port);
                 self.top_up_radio(port);
                 self.emit(PlayerEvent::RadioChanged {
                     on: true,
-                    context_name: Some(context),
+                    context_name: Some(opening.context),
                 });
             }
             PlayerCommand::StopRadio => {

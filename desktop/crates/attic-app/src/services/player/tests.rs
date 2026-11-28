@@ -9,20 +9,23 @@ use std::{
     },
 };
 
+use attic_analysis::effnet;
 use attic_audio::{EngineCommand, EngineEvent, EngineState, NextSong, eq::BAND_COUNT};
 use attic_core::{
     listen_tracker::{FINISHED, PARTIAL, REMOVED, SKIPPED},
     models::{Library, Track},
-    records::{ListeningEvent, SavedQueue},
+    records::{ListeningEvent, SavedQueue, SongAnalysis},
     sleep_timer::SleepChoice,
 };
 use attic_store::{Store, settings::TransitionMode as StoreTransitionMode};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use parking_lot::{Mutex, RwLock};
 
+use crate::services::radio::{PlayerRadioFeed, RadioController};
+
 use super::{
     EqPill, PlayerCommand, PlayerEvent, PlayerSources, PlayerState, RadioFeed, RadioSeed,
-    RepeatMode,
+    RadioStart, RepeatMode,
     service::{EnginePort, PlayerCore},
 };
 
@@ -135,6 +138,11 @@ impl RadioFeed for FakeFeed {
             }
         }
         picks
+    }
+
+    fn smart_picks(&self, collection: Vec<String>, count: usize) -> Vec<String> {
+        self.asked_for_picks.lock().push((collection, count));
+        self.picks.clone()
     }
 
     fn played(&self, key: &str) {
@@ -433,6 +441,37 @@ fn smart_shuffle_interleaves_picks_and_takes_them_out_again() {
 }
 
 #[test]
+fn smart_shuffle_without_picks_shuffles_and_reports_why() {
+    let mut rig = rig_with_feed(Some(FakeFeed::with_picks(&[])));
+    let keys = ["a", "b", "c", "d", "e", "f"];
+    rig.set_library(songs(&keys));
+    rig.play(&keys, 0);
+
+    rig.send(PlayerCommand::StartSmartShuffle {
+        base_keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+        context_name: "Playlist".to_owned(),
+        keep_current: false,
+    });
+    let state = rig.state();
+    assert!(state.shuffle);
+    assert_eq!(6, state.keys.len());
+    assert!(!state.smart_shuffle_on);
+    assert_eq!(state.context_name.as_deref(), Some("Playlist"));
+    let notices: Vec<String> = rig
+        .events
+        .try_iter()
+        .filter_map(|event| match event {
+            PlayerEvent::Notice(message) => Some(message),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        vec![attic_core::strings::MESSAGE_SMART_SHUFFLE_NOTHING.to_owned()],
+        notices
+    );
+}
+
+#[test]
 fn radio_keeps_ten_songs_up_next() {
     let feed = FakeFeed::pool(&[
         "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11",
@@ -449,7 +488,6 @@ fn radio_keeps_ten_songs_up_next() {
             key: "seed".to_owned(),
             name: "Seed".to_owned(),
         },
-        first_keys: vec!["seed".to_owned()],
     });
     assert_eq!(rig.state().keys.len(), 11);
     assert_eq!(rig.state().context_name.as_deref(), Some("Radio · Test"));
@@ -470,6 +508,87 @@ fn radio_keeps_ten_songs_up_next() {
         10
     );
     assert!(feed.heard.lock().len() >= 10);
+}
+
+fn unit(values: Vec<f32>) -> Vec<f32> {
+    let norm: f32 = values.iter().map(|value| value * value).sum::<f32>().sqrt();
+    values.into_iter().map(|value| value / norm).collect()
+}
+
+#[test]
+fn genre_radio_keeps_ten_songs_from_the_genre_s_sound() {
+    let indie: Vec<String> = (0..12).map(|index| format!("indie-{index}")).collect();
+    let other: Vec<String> = (0..3).map(|index| format!("other-{index}")).collect();
+    let mut all = indie.clone();
+    all.extend(other.iter().cloned());
+    // Twelve directions inside a 40-degree cap, so no two are close enough to count as the same
+    // song. The other songs sit behind the genre, away from its centre.
+    let vectors: Vec<Vec<f32>> = vec![
+        vec![0.1393, 0.0, 0.9903],
+        vec![-0.177, 0.1622, 0.9708],
+        vec![0.027, -0.3072, 0.9513],
+        vec![0.2209, 0.2881, 0.9318],
+        vec![-0.4033, -0.0713, 0.9123],
+        vec![0.3801, -0.2418, 0.8928],
+        vec![-0.1265, 0.4705, 0.8733],
+        vec![-0.24, -0.462, 0.8538],
+        vec![0.5179, 0.1891, 0.8343],
+        vec![-0.5359, 0.2212, 0.8148],
+        vec![0.2569, -0.5491, 0.7953],
+        vec![0.1888, 0.6021, 0.7758],
+        unit(vec![0.0, 0.0, -1.0]),
+        unit(vec![0.1, 0.0, -1.0]),
+        unit(vec![-0.1, 0.1, -1.0]),
+    ];
+    let store = attic_store::open(Path::new(":memory:")).unwrap();
+    for (index, key) in all.iter().enumerate() {
+        let vector = effnet::to_bytes(&vectors[index]);
+        store
+            .save_analysis(&SongAnalysis {
+                track_key: key.clone(),
+                model_version: 1,
+                embedding: Some(vector),
+                chroma: Some(vec![index as u8; 36]),
+                analyzed_at: 0,
+                embedding_norm: None,
+            })
+            .unwrap();
+    }
+    let all_refs: Vec<&str> = all.iter().map(String::as_str).collect();
+    let library = Arc::new(Library::new(
+        songs(&all_refs),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    ));
+    let radio = RadioController::new(
+        store,
+        Arc::new(move || Arc::clone(&library)),
+        Arc::new(|_| Vec::new()),
+    );
+    let feed = Arc::new(PlayerRadioFeed::new(radio));
+    let mut rig = rig_with_feed(Some(feed));
+    rig.set_library(songs(&all_refs));
+
+    rig.send(PlayerCommand::StartRadio {
+        seed: RadioSeed::Genre {
+            key: "indie".to_owned(),
+            name: "Indie".to_owned(),
+            keys: indie.clone(),
+        },
+    });
+    let state = rig.state();
+    assert_eq!(state.context_name.as_deref(), Some("Radio · Indie"));
+    assert!(state.radio_on);
+    assert_eq!(
+        11,
+        state.keys.len(),
+        "the seed and ten songs from its sound"
+    );
+    assert!(
+        state.keys.iter().all(|key| indie.contains(key)),
+        "no song outside the genre was queued"
+    );
 }
 
 #[test]

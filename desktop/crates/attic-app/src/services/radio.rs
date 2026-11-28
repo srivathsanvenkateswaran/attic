@@ -20,7 +20,7 @@ use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use parking_lot::{Mutex, RwLock};
 
 use super::home::{epoch_day_at, now_millis};
-use super::player::{RadioFeed, RadioSeed};
+use super::player::{RadioFeed, RadioSeed, RadioStart};
 
 /// Supplies the current library. The library service owns rescanning and swaps this snapshot.
 pub type LibrarySource = Arc<dyn Fn() -> Arc<Library> + Send + Sync>;
@@ -1207,27 +1207,36 @@ impl PlayerRadioFeed {
 }
 
 impl RadioFeed for PlayerRadioFeed {
-    fn start(&self, seed: RadioSeed) -> Option<String> {
-        let context = match seed {
+    fn start(&self, seed: RadioSeed) -> Option<RadioStart> {
+        let opening = match seed {
             RadioSeed::Song { key, name } => {
-                self.controller
-                    .begin(key, Some(name), None, None, Vec::new())
+                let context =
+                    self.controller
+                        .begin(key.clone(), Some(name), None, None, Vec::new());
+                (!context.is_empty()).then_some(RadioStart {
+                    seed_key: key,
+                    context,
+                })
             }
-            RadioSeed::Genre { key, name } => {
+            RadioSeed::Genre { name, keys, .. } => self
+                .controller
+                .open_genre_radio(name, keys)
+                .map(|opening| RadioStart {
+                    seed_key: opening.seed_key,
+                    context: opening.context,
+                }),
+            RadioSeed::Mood { name, keys, .. } => {
+                let mood = Mood::from_id(&name.to_lowercase()).unwrap_or(Mood::Chill);
                 self.controller
-                    .begin(key, Some(name), None, None, Vec::new())
+                    .open_mood_radio(mood, name, keys)
+                    .map(|opening| RadioStart {
+                        seed_key: opening.seed_key,
+                        context: opening.context,
+                    })
             }
-            RadioSeed::Mood { key, name } => {
-                let mood = Mood::from_id(&name.to_lowercase());
-                self.controller
-                    .begin(key, Some(name), None, mood, Vec::new())
-            }
-        };
-        if context.is_empty() {
-            return None;
-        }
-        *self.context.write() = Some(context.clone());
-        Some(context)
+        }?;
+        *self.context.write() = Some(opening.context.clone());
+        Some(opening)
     }
 
     fn next(&self, n: usize, exclude: &[String]) -> Vec<String> {
@@ -1236,6 +1245,10 @@ impl RadioFeed for PlayerRadioFeed {
         };
         // The player tops up a running queue, so it is not at the very end when it asks.
         self.controller.next(context, exclude.to_vec(), n, false)
+    }
+
+    fn smart_picks(&self, collection: Vec<String>, count: usize) -> Vec<String> {
+        self.controller.smart_picks(collection, count)
     }
 
     fn played(&self, key: &str) {
@@ -1558,8 +1571,8 @@ mod tests {
         let keys = ["seed", "near", "far"];
         let vectors = [
             unit(vec![1.0, 0.0]),
-            unit(vec![0.95, 0.3]),
             unit(vec![0.9, 0.4]),
+            unit(vec![0.6, 0.8]),
         ];
         let feed = PlayerRadioFeed::new(controller(
             store_with_songs(&keys, &vectors),
@@ -1568,12 +1581,14 @@ mod tests {
         ));
         let genre = feed
             .start(RadioSeed::Genre {
-                key: "seed".to_owned(),
+                key: "rock".to_owned(),
                 name: "Rock".to_owned(),
+                keys: keys.iter().map(|key| (*key).to_owned()).collect(),
             })
             .unwrap();
-        assert_eq!("Radio · Rock", genre);
-        assert!(!feed.next(2, &[]).is_empty());
+        assert_eq!("Radio · Rock", genre.context);
+        assert_eq!("near", genre.seed_key, "the song nearest the genre's sound");
+        assert_eq!(2, feed.next(2, &[]).len());
 
         let keys = ["seed", "local", "fit"];
         let vectors = [
@@ -1596,13 +1611,15 @@ mod tests {
         }));
         let mood = feed
             .start(RadioSeed::Mood {
-                key: "seed".to_owned(),
+                key: "chill".to_owned(),
                 name: "Chill".to_owned(),
+                keys: vec!["seed".to_owned(), "local".to_owned(), "fit".to_owned()],
             })
             .unwrap();
-        assert_eq!("Radio · Chill", mood);
-        // The mood's fit is closer in sound, but the Hindi song doesn't fit the Tamil seed.
-        assert_eq!(vec!["local".to_owned()], feed.next(2, &[]));
+        assert_eq!("Radio · Chill", mood.context);
+        assert_eq!("local", mood.seed_key, "the fit nearest the mix's sound");
+        // The Hindi song doesn't fit the Tamil seed's language, and is its other version.
+        assert_eq!(vec!["seed".to_owned()], feed.next(2, &[]));
     }
 
     #[test]

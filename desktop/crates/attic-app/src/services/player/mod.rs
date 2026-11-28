@@ -20,5 +20,5 @@ pub use queue::{Queue, RepeatMode};
 #[allow(unused_imports)]
 pub use service::{
     CoverPath, CurveSource, EqPill, EqScopeSource, GainSource, Player, PlayerCommand, PlayerEvent,
-    PlayerSources, PlayerState, RADIO_UP_NEXT, RadioFeed, RadioSeed, TransitionInfo,
+    PlayerSources, PlayerState, RADIO_UP_NEXT, RadioFeed, RadioSeed, RadioStart, TransitionInfo,
 };
