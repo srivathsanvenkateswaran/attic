@@ -18,13 +18,14 @@ cargo test --workspace --no-fail-fast
 | --- | --- | --- | --- |
 | macos-latest (arm64) | `scripts/build.sh test` | `scripts/bundle-macos.sh release` | `attic-macos-arm64` |
 | windows-latest | the three cargo commands | `scripts/bundle-windows.ps1` | `attic-windows-x64` |
-| ubuntu-24.04 | `scripts/build.sh test` | none | none |
-| ubuntu-22.04 | none | `scripts/bundle-linux.sh release` | `attic-linux-x64` |
+| ubuntu-24.04 (tests) | `scripts/build.sh test` | none | none |
+| ubuntu-24.04 (AppImage) | none | `scripts/bundle-linux.sh release` | `attic-linux-x64`, containing `Attic-<version>-x86_64.AppImage` |
 
-The AppImage is built on 22.04 so it links glibc 2.35 and runs on Ubuntu 22.04 and Debian 12. The
-Cargo cache keys separate the two Linux runners; reusing 24.04 artifacts on 22.04 would defeat that.
-The Windows job finds `VCToolsRedistDir` for the runtime DLLs and prints `dumpbin /dependents` for
-the built executable.
+The AppImage is built on Ubuntu 24.04 with `attic-app`'s `pipewire` feature on. It needs glibc 2.39
+and libpipewire 1.0.5 at runtime, the versions in 24.04. Ubuntu 22.04 has libpipewire 0.3.48, which
+is older than the 0.3.53 cpal requires. The Cargo cache keys separate the two Linux jobs. The
+Windows job finds `VCToolsRedistDir` for the runtime DLLs and prints `dumpbin /dependents` for the
+built executable.
 
 The artifact is the bundle each script writes to `desktop/dist/`, kept for seven days. The gate
 does not need a display or an audio device: the engine tests render through the mixer directly, and

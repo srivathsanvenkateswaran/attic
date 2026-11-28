@@ -1,5 +1,5 @@
 # Checks the desktop workspace on macOS, Windows and Ubuntu 24.04. The AppImage is built on
-# Ubuntu 22.04 so its glibc requirement matches Ubuntu 22.04 and Debian 12.
+# 24.04 with the PipeWire feature on; desktop/docs/LINUX.md records the minimum runtime versions.
 # Native library lists here follow desktop/docs/LINUX.md; keep the two in step.
 name: Desktop
 
@@ -235,8 +235,8 @@ jobs:
         run: bash scripts/build.sh test
 
   linux-appimage:
-    name: ubuntu-22.04 AppImage
-    runs-on: ubuntu-22.04
+    name: ubuntu-24.04 AppImage
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
       run:
@@ -244,7 +244,7 @@ jobs:
     env:
       ATTIC_TARGET: ${{ github.workspace }}/desktop/target
       CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/target
-      CACHE_KEY: linux-22
+      CACHE_KEY: linux-24-appimage
       # bundle-linux.sh renders the Debian control template; this job builds an AppImage, not a .deb.
       ATTIC_DEB_MAINTAINER: "Attic <noreply@users.noreply.github.com>"
 
@@ -276,6 +276,8 @@ jobs:
           path: ~/.cache/ort.pyke.io
           key: ort-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
 
+      # The bundle script builds with default features, so the AppImage includes the PipeWire
+      # backend. It therefore needs the libpipewire from 24.04, not the one on 22.04.
       # Pinned so the AppDir is turned into an AppImage by a tool with a known checksum.
       - name: Install appimagetool
         run: |

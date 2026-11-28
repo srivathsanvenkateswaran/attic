@@ -2,6 +2,8 @@
 
 The Linux port is assembled on macOS from the same workspace as the macOS app. It has not been run on Linux yet, so the package lists below are the ones to verify on a real machine. The macOS merge gate stays green with the Linux dependency choices.
 
+The AppImage is built on Ubuntu 24.04 with the `pipewire` feature on. It needs glibc 2.39 and libpipewire 1.0.5 or newer at runtime.
+
 ## Cargo features
 
 | Crate | Choice | Effect on Linux |
@@ -10,8 +12,20 @@ The Linux port is assembled on macOS from the same workspace as the macOS app. I
 | `rfd` 0.18 | left at its defaults, `xdg-portal` and `wayland` | File dialogs go through the XDG Desktop Portal, not GTK. No `gtk3` or `gtk4` feature is enabled. This version of `rfd` declares the portal D-Bus calls itself, loads libdbus at runtime and falls back to Zenity. A portal backend and Zenity are still needed at runtime. |
 | `tray-icon` 0.27, `muda` 0.22 | `ksni` on Linux; default features off in the workspace | tray-icon registers a Status Notifier Item over the session D-Bus on a worker thread. Neither crate needs GTK 3 or libappindicator; muda has no GTK feature on Linux and the app draws the mini player itself. An activate event arrives as a left click and toggles the mini player. A desktop panel with a Status Notifier host is needed for the icon to show. |
 | `eframe` 0.37, `winit` 0.30 | defaults: `wgpu`, `x11`, `wayland` | winit loads X11 and Wayland libraries at runtime. wgpu needs a Vulkan loader and driver, or Mesa. Checking `attic-platform` on its own makes `rfd` ask pkg-config for `wayland-client`; a full app build also enables winit's `wayland-dlopen` and skips that probe. |
-| `cpal` 0.18 | `pipewire` feature on Linux, ALSA still built | cpal prefers PipeWire and falls back to ALSA. PipeWire follows the default sink and reports route changes, so unplugging headphones pauses playback. The PipeWire bindings need `libpipewire-0.3-dev` and `clang` at build time. `alsa-sys` still asks pkg-config for ALSA; install `pipewire-alsa` to give the ALSA fallback a device. |
+| `attic-audio` / `cpal` 0.18 | `pipewire` feature on by default, ALSA still built | cpal prefers PipeWire and falls back to ALSA. PipeWire follows the default sink and reports route changes, so unplugging headphones pauses playback. The feature turns on cpal's `v0_3_53` bindings, which need libpipewire 0.3.53 or newer, `libpipewire-0.3-dev` and `clang` at build time. `alsa-sys` still asks pkg-config for ALSA; install `pipewire-alsa` to give the ALSA fallback a device. |
 | `rusqlite` (bundled), the Opus build | build tools | Bundled SQLite and libopus compile C and need a compiler, `cmake` and `pkg-config`. |
+
+For an older system that has libpipewire below 0.3.53, build without the feature:
+
+```sh
+cargo build -p attic-app --release --no-default-features
+```
+
+`pipewire` is the only default feature of `attic-app`, so `--no-default-features` turns it off. Add
+`--features pipewire` to the same command to bring it back. `cargo check -p attic-audio
+--no-default-features` checks the audio crate on its own with PipeWire off. That build outputs
+through ALSA, or through `pipewire-alsa` when PipeWire is running; unplug-to-pause through PipeWire
+does not work in it.
 
 ## Build packages
 
@@ -97,7 +111,7 @@ From the repository root:
 desktop/scripts/bundle-linux.sh release
 ```
 
-The script builds `attic-app`, fills `desktop/dist/Attic.AppDir` with `usr/bin/attic`, the analysis models and mood files in `usr/share/attic/assets`, the desktop file, the hicolor icons, the metainfo and the licences, and writes `AppRun`. When `appimagetool` is on PATH it also writes `desktop/dist/Attic-<version>-<arch>.AppImage`; `APPIMAGETOOL=/path/to/appimagetool` works too. `ATTIC_TARGET` selects the Cargo target folder, as it does for the macOS bundle script.
+The script builds `attic-app`, fills `desktop/dist/Attic.AppDir` with `usr/bin/attic`, the analysis models and mood files in `usr/share/attic/assets`, the desktop file, the hicolor icons, the metainfo and the licences, and writes `AppRun`. When `appimagetool` is on PATH it also writes `desktop/dist/Attic-<version>-<arch>.AppImage`; `APPIMAGETOOL=/path/to/appimagetool` works too. `ATTIC_TARGET` selects the Cargo target folder, as it does for the macOS bundle script. CI downloads a pinned `appimagetool`, verifies its checksum and uploads the AppImage as `attic-linux-x64`.
 
 `desktop/crates/attic-analysis/src/effnet.rs` looks in `<exe>/../share/attic/assets`, which is where the AppDir and the `.deb` put the models, after `ATTIC_ASSETS` and the macOS `<exe>/../Resources/assets` path. Setting `ATTIC_ASSETS` in `AppRun` is therefore redundant, and `AppRun` just runs the bundled binary.
 
