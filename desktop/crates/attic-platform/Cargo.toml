@@ -12,6 +12,7 @@ tray-icon.workspace = true
 muda.workspace = true
 rfd.workspace = true
 directories.workspace = true
+dunce.workspace = true
 crossbeam-channel.workspace = true
 serde.workspace = true
 serde_json.workspace = true
