@@ -265,6 +265,60 @@ enum Dynamic {
     FullScreen,
 }
 
+/// The systems the kit-drawn menu can run on, as a value so filtering is testable on a Mac.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Os {
+    Macos,
+    Windows,
+    Linux,
+}
+
+impl Os {
+    /// Every system, for tests that check a rule on all three.
+    pub const ALL: [Self; 3] = [Self::Macos, Self::Windows, Self::Linux];
+
+    /// The system this build runs on.
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Macos
+        } else if cfg!(target_os = "windows") {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
+}
+
+/// Which systems show a row. Native items the system draws only exist on macOS; the Edit
+/// commands that act on a focused text field have no handler in the kit-drawn menu.
+#[derive(Debug, Clone, Copy)]
+struct Platforms {
+    macos: bool,
+    windows: bool,
+    linux: bool,
+}
+
+impl Platforms {
+    const ALL: Self = Self {
+        macos: true,
+        windows: true,
+        linux: true,
+    };
+    const MACOS: Self = Self {
+        macos: true,
+        windows: false,
+        linux: false,
+    };
+
+    fn contains(self, os: Os) -> bool {
+        match os {
+            Os::Macos => self.macos,
+            Os::Windows => self.windows,
+            Os::Linux => self.linux,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Requirement {
     Always,
@@ -1229,11 +1283,22 @@ pub struct AppMenuRow {
     pub repeat_parent: bool,
 }
 
-/// Builds the flat menu rows from the item table. Call on Windows and Linux, where there is no
-/// native menu bar and the rail's mark opens this menu instead.
-pub fn menu_rows(state: AppMenuState) -> Vec<AppMenuRow> {
-    ITEMS
+/// The accelerator registered on `os`. The table keeps macOS spelling; two bindings change
+/// outside macOS because Ctrl+Alt+Down switches desktops and Ctrl+F already means Find.
+fn accelerator(spec: &ItemSpec, os: Os) -> Option<&'static str> {
+    match (spec.id, os) {
+        ("menu.mute", Os::Windows | Os::Linux) => Some("Shift+CmdOrCtrl+M"),
+        ("menu.full_screen", Os::Windows | Os::Linux) => Some("F11"),
+        _ => spec.shortcut,
+    }
+}
+
+/// Builds the flat menu rows from the item table for `os`, dropping rows the system draws
+/// itself and commands the kit menu cannot dispatch. Consecutive and edge separators go too.
+pub fn menu_rows(state: AppMenuState, os: Os) -> Vec<AppMenuRow> {
+    let rows: Vec<AppMenuRow> = ITEMS
         .iter()
+        .filter(|spec| spec.platforms.contains(os))
         .map(|spec| {
             let checked = match spec.dynamic {
                 Dynamic::Shuffle => state.shuffle,

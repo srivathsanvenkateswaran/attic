@@ -1339,7 +1339,11 @@ pub fn volume_popover(
     let slider_id = id.with("volume_slider");
     let slider_rect = Rect::from_min_size(rect.min, vec2(48.0, 112.0));
     let mute_rect = Rect::from_min_size(rect.min + vec2(4.0, 116.0), vec2(40.0, 40.0));
-    let mute_shortcut = shortcut("alt+↓");
+    let mute_shortcut = shortcut(if cfg!(target_os = "macos") {
+        "alt+↓"
+    } else {
+        "shift+M"
+    });
     Area::new(id.with("volume_area"))
         .order(Order::Foreground)
         .interactable(true)

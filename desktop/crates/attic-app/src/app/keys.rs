@@ -62,6 +62,68 @@ const SHIFT_COMMAND: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
 const ALT_COMMAND: Modifiers = Modifiers::COMMAND.plus(Modifiers::ALT);
 const CTRL_COMMAND: Modifiers = Modifiers::COMMAND.plus(Modifiers::CTRL);
 
+/// The systems the keyboard table is checked against.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Os {
+    Macos,
+    Windows,
+    Linux,
+}
+
+impl Os {
+    #[cfg(test)]
+    const ALL: [Self; 3] = [Self::Macos, Self::Windows, Self::Linux];
+
+    fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Macos
+        } else if cfg!(target_os = "windows") {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
+}
+
+/// Bindings whose key or modifiers differ outside macOS.
+const NON_MACOS_BINDINGS: &[(Command, Modifiers, Key)] = &[
+    (Command::FullScreen, NONE, Key::F11),
+    (Command::Mute, SHIFT_COMMAND, Key::M),
+];
+
+impl Shortcut {
+    /// The combination a person presses on `os`. `COMMAND` is ⌘ on macOS and Ctrl elsewhere;
+    /// winit sets both the `command` and the matching physical modifier bit on each system.
+    fn effective(&self, os: Os) -> (Modifiers, Key) {
+        let (m, key) = if os != Os::Macos
+            && let Some((_, modifiers, key)) = NON_MACOS_BINDINGS
+                .iter()
+                .find(|(command, ..)| *command == self.command)
+        {
+            (*modifiers, *key)
+        } else {
+            (self.modifiers, self.key)
+        };
+        let modifiers = match os {
+            Os::Macos => Modifiers {
+                mac_cmd: m.command,
+                command: m.command,
+                ctrl: m.ctrl,
+                shift: m.shift,
+                alt: m.alt,
+            },
+            Os::Windows | Os::Linux => Modifiers {
+                mac_cmd: false,
+                command: m.command || m.ctrl,
+                ctrl: m.command || m.ctrl,
+                shift: m.shift,
+                alt: m.alt,
+            },
+        };
+        (modifiers, key)
+    }
+}
+
 /// Every binding the app handles itself. Menu accelerators also appear here so the same command
 /// works whether muda or egui delivers the key.
 pub const SHORTCUTS: &[Shortcut] = &[
@@ -222,6 +284,11 @@ pub const SHORTCUTS: &[Shortcut] = &[
     },
     Shortcut {
         modifiers: COMMAND,
+        key: Key::Equals,
+        command: Command::ZoomIn,
+    },
+    Shortcut {
+        modifiers: COMMAND,
         key: Key::Minus,
         command: Command::ZoomOut,
     },
@@ -246,7 +313,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         command: Command::Quit,
     },
     Shortcut {
-        modifiers: Modifiers::ALT,
+        modifiers: Modifiers::SHIFT,
         key: Key::F10,
         command: Command::ContextMenu,
     },
@@ -267,6 +334,17 @@ impl Command {
         let action = match self {
             Self::PlayPause if text_focus => return None,
             Self::PlayPause => AppAction::TogglePlayPause,
+            Self::Next
+            | Self::Previous
+            | Self::SeekForward
+            | Self::SeekBack
+            | Self::VolumeUp
+            | Self::VolumeDown
+            | Self::Mute
+                if text_focus =>
+            {
+                return None;
+            }
             Self::Next => AppAction::Next,
             Self::Previous => AppAction::Previous,
             Self::SeekForward => AppAction::SeekBy { delta_ms: 10_000 },
@@ -427,9 +505,21 @@ pub fn handle_input(
         else {
             continue;
         };
+        let os = Os::current();
         if let Some(shortcut) = SHORTCUTS
             .iter()
-            .find(|item| item.key == key && item.modifiers.matches_exact(modifiers))
+            .find(|item| {
+                let (pattern, bound_key) = item.effective(os);
+                if bound_key != key {
+                    return false;
+                }
+                // Shift+= is how US and UK keyboards produce +; zoom matches either spelling.
+                if matches!(item.command, Command::ZoomIn | Command::ZoomOut) {
+                    modifiers.matches_logically(pattern)
+                } else {
+                    modifiers.matches_exact(pattern)
+                }
+            })
             .filter(|shortcut| shortcut.command.allowed_in(layer))
         {
             if shortcut
@@ -455,15 +545,54 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn no_binding_is_duplicated() {
-        let mut seen = HashSet::new();
-        for shortcut in SHORTCUTS {
-            assert!(
-                seen.insert((shortcut.modifiers, shortcut.key)),
-                "duplicate binding {:?} {:?}",
-                shortcut.modifiers,
-                shortcut.key
+    fn no_binding_is_duplicated_on_any_platform() {
+        for os in Os::ALL {
+            let mut seen = HashSet::new();
+            for shortcut in SHORTCUTS {
+                let binding = shortcut.effective(os);
+                assert!(
+                    seen.insert(binding),
+                    "duplicate binding {:?} for {:?} on {os:?}",
+                    binding.0,
+                    binding.1
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn platform_specific_bindings_do_not_collide() {
+        let binding = |command, os| {
+            SHORTCUTS
+                .iter()
+                .find(|item| item.command == command)
+                .unwrap()
+                .effective(os)
+        };
+        let (mac_full_screen, key) = binding(Command::FullScreen, Os::Macos);
+        assert_eq!(key, Key::F);
+        assert!(mac_full_screen.ctrl && mac_full_screen.mac_cmd && mac_full_screen.command);
+        let cmd_ctrl = Modifiers {
+            ctrl: true,
+            command: true,
+            ..NONE
+        };
+        for os in [Os::Windows, Os::Linux] {
+            assert_eq!(binding(Command::FullScreen, os), (NONE, Key::F11));
+            assert_eq!(
+                binding(Command::Mute, os),
+                (
+                    Modifiers {
+                        shift: true,
+                        ..cmd_ctrl
+                    },
+                    Key::M
+                )
             );
+        }
+        for os in Os::ALL {
+            assert_eq!(binding(Command::ContextMenu, os).1, Key::F10);
+            assert!(binding(Command::ContextMenu, os).0.shift);
         }
     }
 
@@ -491,10 +620,56 @@ mod tests {
     fn text_fields_keep_space_and_escape() {
         assert_eq!(Command::PlayPause.action(true, None, None), None);
         assert_eq!(Command::CloseTopmost.action(true, None, None), None);
+    }
+
+    #[test]
+    fn arrow_commands_are_ignored_while_typing() {
+        for command in [
+            Command::Next,
+            Command::Previous,
+            Command::SeekForward,
+            Command::SeekBack,
+            Command::VolumeUp,
+            Command::VolumeDown,
+            Command::Mute,
+            Command::MoveUp,
+            Command::MoveDown,
+        ] {
+            assert_eq!(
+                command.action(true, None, Some(2)),
+                None,
+                "{command:?} fired while typing"
+            );
+        }
         assert_eq!(
-            Command::Next.action(true, None, None),
+            Command::Next.action(false, None, None),
             Some(AppAction::Next)
         );
+    }
+
+    #[test]
+    fn zoom_accepts_equals_on_us_and_uk_layouts() {
+        let keys: Vec<Key> = SHORTCUTS
+            .iter()
+            .filter(|item| item.command == Command::ZoomIn)
+            .map(|item| item.key)
+            .collect();
+        assert!(keys.contains(&Key::Equals));
+        assert!(keys.contains(&Key::Plus));
+        // Shift+= produces Equals with shift down on a US keyboard; the binding is shift-free.
+        let pressed = Modifiers {
+            shift: true,
+            ..Modifiers {
+                mac_cmd: true,
+                ..COMMAND
+            }
+        };
+        let (pattern, _) = SHORTCUTS
+            .iter()
+            .find(|item| item.command == Command::ZoomIn && item.key == Key::Equals)
+            .unwrap()
+            .effective(Os::Macos);
+        assert!(pressed.matches_logically(pattern));
     }
 
     #[test]
