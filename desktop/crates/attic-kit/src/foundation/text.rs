@@ -8,7 +8,9 @@
 use std::collections::HashMap;
 
 use egui::epaint::text::{LayoutJob, TextFormat};
-use egui::{Align, Color32, FontId, Id, Response, Ui, Vec2};
+use egui::{
+    Align, Align2, Color32, FontId, Id, Rect, Response, Role, Sense, Ui, Vec2, WidgetInfo,
+};
 
 use crate::foundation::scheme_scope::scheme;
 use crate::typography::{TYPE_SCALE, TypeStyle, font_name_for};
@@ -448,6 +450,50 @@ pub fn text_aligned(
     ui.add(egui::Label::new(job).selectable(false))
 }
 
+/// Paint a laid-out job at an exact position without moving the caller's cursor.
+///
+/// `ui.put` gives its child egui's centred-and-justified layout, so a job meant to start at the
+/// left of its slot comes out centred; `put` also moves the caller's cursor. Components own both
+/// the slot and the cursor, so they paint the galley here instead. The alignment is applied to
+/// the laid-out galley, which matters when the job's own `halign` is not the alignment wanted.
+///
+/// Pass `widget` when the text belongs to a control that already owns `rect`: the label is then
+/// registered on that response, so AccessKit and `get_by_label` still find the control. Plain
+/// text gets a hover-only response and a `Label` widget info of its own.
+pub fn paint_text(
+    ui: &Ui,
+    rect: Rect,
+    job: LayoutJob,
+    align: Align2,
+    widget: Option<(&Response, Role)>,
+) -> Response {
+    let galley = ui.painter().layout_job(job);
+    let spare = rect.size() - galley.rect.size();
+    let pos = rect.min
+        + egui::vec2(
+            -galley.rect.min.x + spare.x * align.x().to_factor(),
+            -galley.rect.min.y + spare.y * align.y().to_factor(),
+        );
+    ui.painter()
+        .galley(pos, galley.clone(), Color32::WHITE);
+    let (response, role) = match widget {
+        Some((response, role)) => (response.clone(), role),
+        None => {
+            let id = ui.scope_id().with((
+                "attic_kit::paint_text",
+                rect.min.x.to_bits(),
+                rect.min.y.to_bits(),
+                rect.max.x.to_bits(),
+                rect.max.y.to_bits(),
+                galley.text(),
+            ));
+            (ui.interact(rect, id, Sense::hover()), Role::Label)
+        }
+    };
+    response.widget_info(|| WidgetInfo::labeled(role, ui.is_enabled(), galley.text()));
+    response
+}
+
 /// Draw selectable text in a kit style, for licences and the About window's version line.
 pub fn selectable_text(
     ui: &mut Ui,
@@ -627,6 +673,7 @@ fn ordered_float(value: f32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::vec2;
 
     #[test]
     fn every_named_style_maps_to_a_cut_face() {
@@ -1096,6 +1143,94 @@ mod tests {
         assert_eq!(TextStyle::Button.emphasized(), None);
         assert!(TextStyle::PlayerTitle.narrowed(75).font.contains("wd75"));
         assert!(TextStyle::PlayerTitle.narrowed(50).font.contains("wd50"));
+    }
+
+    #[test]
+    fn painted_text_starts_where_told_without_moving_the_cursor() {
+        let job = |align| {
+            text_job(
+                TextStyle::BodyMedium,
+                "Start here",
+                Color32::WHITE,
+                200.0,
+                1,
+                align,
+            )
+        };
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let mut before = egui::Pos2::ZERO;
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rect = Rect::from_min_size(egui::pos2(40.0, 10.0), vec2(200.0, 40.0));
+            before = ui.cursor().min;
+            paint_text(ui, rect, job(Align::LEFT), Align2::LEFT_CENTER, None);
+            assert_eq!(ui.cursor().min, before, "paint_text moved the cursor");
+        });
+        let ink = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.rect.translate(text.pos.to_vec2())),
+                _ => None,
+            })
+            .expect("the job was painted");
+        assert_eq!(ink.min.x, 40.0);
+        assert!((ink.center().y - 30.0).abs() < 1.0, "ink at {ink:?}");
+        output.drop_without_applying_deltas();
+
+        // A centred job still starts at the left edge when the caller asks for LEFT.
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            paint_text(
+                ui,
+                Rect::from_min_size(egui::pos2(40.0, 10.0), vec2(200.0, 40.0)),
+                job(Align::Center),
+                Align2::LEFT_CENTER,
+                None,
+            );
+        });
+        let ink = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.rect.translate(text.pos.to_vec2())),
+                _ => None,
+            })
+            .expect("the centred job was painted");
+        assert_eq!(ink.min.x, 40.0, "a centred job painted at {ink:?}");
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn painted_text_registers_its_label_on_the_widget_that_owns_it() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(400.0, 200.0))
+            .with_context_setup(crate::install)
+            .build_ui(|ui| {
+                let (rect, response) = ui.allocate_exact_size(
+                    vec2(120.0, 32.0),
+                    egui::Sense::click(),
+                );
+                let job = text_job(
+                    TextStyle::Button,
+                    "Cancel",
+                    Color32::WHITE,
+                    120.0,
+                    1,
+                    Align::Center,
+                );
+                paint_text(
+                    ui,
+                    rect,
+                    job,
+                    Align2::CENTER_CENTER,
+                    Some((&response, Role::Button)),
+                );
+            });
+        harness.run_ok();
+        let button = harness.get_by_label("Cancel");
+        assert_eq!(button.accesskit_node().role(), Role::Button);
     }
 
     #[test]
