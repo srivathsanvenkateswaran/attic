@@ -1,7 +1,8 @@
 # Attic privacy policy
 
-Effective 25 November 2026. Applies to Attic for Android, package `app.attic.player`, version 1.0
-and later.
+Effective 28 November 2026. Applies to Attic for Android, package `app.attic.player`, version 1.0
+and later, and to Attic for desktop. The sections up to "Children" describe the Android app; "Attic
+for desktop", near the end, says where the desktop app differs.
 
 Attic is a music player for the audio files already on your phone. It has no account, no ads, no
 analytics and no crash reporting. The developer receives no data from the app.
@@ -134,6 +135,42 @@ your phone. Nothing is sent anywhere unless you choose to share it.
 - No ads and no advertising identifier.
 - No location, contacts, camera, microphone or other personal data.
 - No selling or sharing of data with anyone, because the developer collects none.
+
+## Attic for desktop
+
+Attic for desktop plays the music files on a computer. It has no account, no ads, no analytics and
+no crash reporting, the developer receives no data from it, and ONNX Runtime's usage reporting is
+turned off, as on Android. Where it differs:
+
+- **Your music.** Attic reads the folders you add to it, and no others: the songs' tags, embedded
+  cover art, cover images and `.lrc` lyrics files in those folders, and the audio itself. There is
+  no media index on a computer, so it scans the folders itself and watches them for changes. On
+  macOS the system may ask whether Attic can read a folder; you can change the answer in System
+  Settings > Privacy & Security > Files and Folders.
+- **What it stores.** The same kinds of data as the Android app, listed above, in its own folders
+  on the computer: `~/Library/Application Support/app.attic.Attic` and
+  `~/Library/Caches/app.attic.Attic` on macOS; `%APPDATA%\attic\Attic` and
+  `%LOCALAPPDATA%\attic\Attic` on Windows; `~/.local/share/attic`, `~/.config/attic` and
+  `~/.cache/attic` on Linux. A release build also keeps a log there, `attic.log`, capped at 1 MiB,
+  which can contain the paths of your music files. It stays on the computer unless you attach it to
+  a report yourself. Deleting these folders deletes Attic's data; removing the app alone may leave
+  them in place. Your music files are never changed or deleted.
+- **Backups.** There is no system backup. "Back up to a file" saves the same unencrypted JSON file
+  as on Android, to a place you choose, and "Restore from a file" adds a file you choose to what is
+  on the computer. A file made on a phone restores on a computer, and the other way.
+- **Lyrics lookups.** The same requests to `lrclib.net`, with the same fields, as described under
+  "What leaves your phone". The User-Agent carries the desktop app's version.
+- **The system's media controls.** While Attic plays, it gives the system's Now Playing controls
+  (Now Playing on macOS, the media controls on Windows, MPRIS on Linux) the song's title, artist,
+  album, length and cover, so they can show it and send play, pause and skip back to Attic. The
+  system handles them under its own terms. None of this goes to the internet from Attic.
+- **Sharing.** For a Recap card, "Save as…" writes the image to a place you choose and "Copy
+  image" puts it on the clipboard. For a song, "Show in folder", "Copy file" and "Save a copy…"
+  work with the song's own file on the computer. Nothing is sent anywhere.
+- **Links.** The Help, Privacy Policy and Report an Issue items, and the links in About, open
+  Attic's website or its GitHub pages in your web browser.
+- **Permissions.** The Android permissions above don't apply. The desktop app asks the system for
+  nothing beyond access to the folders you add.
 
 ## Children
 
