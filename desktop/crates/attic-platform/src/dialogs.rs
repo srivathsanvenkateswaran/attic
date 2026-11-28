@@ -9,13 +9,17 @@
 
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
+use raw_window_handle::{
+    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle,
+    RawWindowHandle, WindowHandle,
+};
 use rfd::{AsyncFileDialog, FileHandle};
 
 /// One extension filter shown in a native picker.
@@ -101,11 +105,61 @@ impl<T> PendingDialog<T> {
     }
 }
 
+/// The main window's handles, kept for the life of the process so every picker can be modal to it.
+#[derive(Clone, Copy)]
+struct Parent {
+    window: RawWindowHandle,
+    display: RawDisplayHandle,
+}
+
+// SAFETY: the handles describe the app's main window, which outlives every picker. rfd only reads
+// them to set the native dialog's owner; it never takes ownership of the window.
+unsafe impl Send for Parent {}
+unsafe impl Sync for Parent {}
+
+impl HasWindowHandle for Parent {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        // SAFETY: the raw handle was borrowed from a live window that stays alive for the process.
+        unsafe { Ok(WindowHandle::borrow_raw(self.window)) }
+    }
+}
+
+impl HasDisplayHandle for Parent {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        // SAFETY: the display handle stays valid with the main window.
+        unsafe { Ok(DisplayHandle::borrow_raw(self.display)) }
+    }
+}
+
+static PARENT: OnceLock<Parent> = OnceLock::new();
+
+/// Remembers the main window so native pickers stay on top of it and open modally. Call this in
+/// eframe's creation callback, where `CreationContext` exposes both handles.
+pub fn set_parent(handle: &(impl HasWindowHandle + HasDisplayHandle)) {
+    let (Ok(window), Ok(display)) = (handle.window_handle(), handle.display_handle()) else {
+        log::debug!("the main window has no handles for native dialogs");
+        return;
+    };
+    let _ = PARENT.set(Parent {
+        window: window.as_raw(),
+        display: display.as_raw(),
+    });
+}
+
+fn with_parent(dialog: AsyncFileDialog) -> AsyncFileDialog {
+    match PARENT.get() {
+        Some(parent) => dialog.set_parent(parent),
+        None => dialog,
+    }
+}
+
 /// Pick one or more folders to scan for music.
 pub fn pick_music_folders() -> PendingDialog<Vec<PathBuf>> {
-    let dialog = AsyncFileDialog::new()
-        .set_title("Music folders")
-        .set_can_create_directories(false);
+    let dialog = with_parent(
+        AsyncFileDialog::new()
+            .set_title("Music folders")
+            .set_can_create_directories(false),
+    );
     spawn_dialog(dialog.pick_folders(), |handles| match handles {
         Some(handles) => DialogOutcome::Selected(
             handles
@@ -119,7 +173,7 @@ pub fn pick_music_folders() -> PendingDialog<Vec<PathBuf>> {
 
 /// Open a backup written by Attic, plain or gzipped.
 pub fn open_backup() -> PendingDialog<PathBuf> {
-    let mut dialog = AsyncFileDialog::new().set_title("Open an Attic backup");
+    let mut dialog = with_parent(AsyncFileDialog::new().set_title("Open an Attic backup"));
     dialog = apply_filters(dialog, &backup_filters());
     spawn_dialog(dialog.pick_file(), path_of)
 }
@@ -130,9 +184,11 @@ pub fn save_image(
     title: impl Into<String>,
     filter: FileFilter,
 ) -> PendingDialog<PathBuf> {
-    let mut dialog = AsyncFileDialog::new()
-        .set_title(title)
-        .set_file_name(suggested_name.into());
+    let mut dialog = with_parent(
+        AsyncFileDialog::new()
+            .set_title(title)
+            .set_file_name(suggested_name.into()),
+    );
     if let Some(dirs) = directories::UserDirs::new()
         && let Some(pictures) = dirs.picture_dir()
     {
@@ -146,17 +202,21 @@ pub fn save_file_copy(
     suggested_name: impl Into<String>,
     title: impl Into<String>,
 ) -> PendingDialog<PathBuf> {
-    let dialog = AsyncFileDialog::new()
-        .set_title(title)
-        .set_file_name(suggested_name.into());
+    let dialog = with_parent(
+        AsyncFileDialog::new()
+            .set_title(title)
+            .set_file_name(suggested_name.into()),
+    );
     spawn_dialog(dialog.save_file(), path_of)
 }
 
 /// Save a backup, with Android's file name as the suggestion.
 pub fn save_backup(suggested_name: impl Into<String>) -> PendingDialog<PathBuf> {
-    let mut dialog = AsyncFileDialog::new()
-        .set_title("Save an Attic backup")
-        .set_file_name(suggested_name.into());
+    let mut dialog = with_parent(
+        AsyncFileDialog::new()
+            .set_title("Save an Attic backup")
+            .set_file_name(suggested_name.into()),
+    );
     dialog = apply_filters(dialog, &backup_filters());
     spawn_dialog(dialog.save_file(), path_of)
 }
@@ -230,10 +290,26 @@ fn send_cancelled<T>(tx: &Sender<DialogOutcome<T>>) {
 
 #[cfg(test)]
 mod tests {
+    use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle};
+
     use super::{
-        BACKUP_EXTENSIONS, DialogOutcome, FileFilter, apply_filters, backup_filters,
-        civil_from_days, format_backup_name, spawn_dialog, suggested_backup_name,
+        BACKUP_EXTENSIONS, DialogOutcome, FileFilter, PARENT, apply_filters, backup_filters,
+        civil_from_days, format_backup_name, set_parent, spawn_dialog, suggested_backup_name,
     };
+
+    struct NoHandle;
+
+    impl HasWindowHandle for NoHandle {
+        fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, HandleError> {
+            Err(HandleError::NotSupported)
+        }
+    }
+
+    impl HasDisplayHandle for NoHandle {
+        fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, HandleError> {
+            Err(HandleError::NotSupported)
+        }
+    }
     use rfd::AsyncFileDialog;
     use std::future::ready;
     use std::path::Path;
@@ -272,6 +348,12 @@ mod tests {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(-1), (1969, 12, 31));
         assert_eq!(civil_from_days(20_454), (2026, 1, 1));
+    }
+
+    #[test]
+    fn a_window_without_handles_does_not_change_the_parent() {
+        set_parent(&NoHandle);
+        assert!(PARENT.get().is_none());
     }
 
     #[test]
