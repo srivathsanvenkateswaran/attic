@@ -6,6 +6,7 @@ use attic_core::strings;
 use attic_kit::{
     ButtonOpts, ButtonVariant, CoverShape, EmptyPicture as KitEmptyPicture, IconButtonOpts,
     LayerShape, RowLead, ScrollOpts, SegOpts, SongRowOpts, Symbol, TextStyle, TileOpts,
+    icon_button, root_app_bar, scrolled_fraction, shortcut,
 };
 use egui::{Align, Id, Layout, Pos2, Rect, Response, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 
@@ -63,6 +64,7 @@ pub enum Intent {
         at: Pos2,
     },
     SetFilter(HomeFilter),
+    OpenSettings,
     AddFolder,
     Rescan,
     Retry {
@@ -79,6 +81,30 @@ pub enum Intent {
 /// in the kit's egui state, so this screen needs no view-state argument.
 pub fn show(ui: &mut Ui, model: &HomeModel, covers: &dyn Covers) -> Vec<Intent> {
     let mut intents = Vec::new();
+
+    let scroll_id = Id::NULL.with("home/scrolled");
+    let scrolled = if model.scan.is_some() || model.empty.is_some() {
+        0.0
+    } else {
+        ui.ctx()
+            .data(|data| data.get_temp::<f32>(scroll_id))
+            .unwrap_or(0.0)
+    };
+    let settings_tip = format!("{} {}", strings::SETTINGS, shortcut(","));
+    let mut settings = false;
+    root_app_bar(ui, strings::APP_NAME, scrolled, |ui| {
+        settings |= icon_button(
+            ui,
+            Symbol::Settings,
+            &settings_tip,
+            IconButtonOpts::default(),
+        )
+        .clicked();
+    });
+    if settings {
+        intents.push(Intent::OpenSettings);
+    }
+
     if let Some(scan) = &model.scan {
         scan_block(ui, scan);
         return intents;
@@ -94,13 +120,14 @@ pub fn show(ui: &mut Ui, model: &HomeModel, covers: &dyn Covers) -> Vec<Intent> 
     } else {
         0.0
     };
-    attic_kit::scroll_area(
+    let output = attic_kit::scroll_area(
         ui,
         Id::NULL.with("home/page"),
         ScrollOpts {
             bottom_inset: bottom,
         },
         |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             filter(ui, model, &mut intents);
             if model.filter == HomeFilter::All {
                 all_sections(ui, model, covers, page_width, &mut intents);
@@ -110,6 +137,8 @@ pub fn show(ui: &mut Ui, model: &HomeModel, covers: &dyn Covers) -> Vec<Intent> 
             ui.add_space(attic_kit::space::DOCK_CLEARANCE + bottom);
         },
     );
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(scroll_id, scrolled_fraction(output.offset)));
     intents
 }
 
@@ -133,7 +162,6 @@ fn all_sections(
 
     if !model.shortcuts.is_empty() {
         carousel(ui, model, covers, page_width, intents);
-        ui.add_space(attic_kit::space::SHELF_GAP);
     }
     recap_and_mixes(ui, model, covers, page_width, intents);
 
@@ -323,10 +351,11 @@ fn filter(ui: &mut Ui, model: &HomeModel, intents: &mut Vec<Intent>) {
         .iter()
         .position(|item| *item == model.filter)
         .unwrap_or(0);
+    // The group carries the phone's 16 margin itself; the page adds 8 to reach 24.
     inset(
         ui,
-        attic_kit::space::PAGE_MARGIN,
-        attic_kit::space::PAGE_MARGIN,
+        attic_kit::space::COMPONENT_MARGIN,
+        attic_kit::space::COMPONENT_MARGIN,
         |ui| {
             if let Some(index) = attic_kit::connected_button_group(
                 ui,
@@ -637,30 +666,51 @@ fn recap_and_mixes(
     };
     let open_recap = |intents: &mut Vec<Intent>| intents.push(Intent::OpenRecap);
     let mixes = |ui: &mut Ui, intents: &mut Vec<Intent>| {
-        attic_kit::section_header(ui, strings::HOME_INSTANT_MIXES, None, None::<fn(&mut Ui)>);
+        // The header carries the phone's 16 margin. Give it that room, then take the margin
+        // back for the pills: both land on the column's own edge, as the frame draws them.
+        inset(
+            ui,
+            -attic_kit::space::COMPONENT_MARGIN,
+            -attic_kit::space::COMPONENT_MARGIN,
+            |ui| {
+                attic_kit::section_header(
+                    ui,
+                    strings::HOME_INSTANT_MIXES,
+                    None,
+                    None::<fn(&mut Ui)>,
+                );
+            },
+        );
         let mut local = Vec::new();
-        attic_kit::instant_mixes(ui, &model.speed_dial, 3, |ui, mix| {
-            let response = attic_kit::instant_mix_pill(
-                ui,
-                &mix.title,
-                covers.texture(&mix.cover, 40.0),
-                mix.now,
-                true,
-            );
-            if response.clicked() {
-                local.push(Intent::StartMix {
-                    key: mix.key.clone(),
-                    context: mix.context_name.clone(),
+        inset(
+            ui,
+            attic_kit::space::COMPONENT_MARGIN,
+            attic_kit::space::COMPONENT_MARGIN,
+            |ui| {
+                attic_kit::instant_mixes(ui, &model.speed_dial, 3, |ui, mix| {
+                    let response = attic_kit::instant_mix_pill(
+                        ui,
+                        &mix.title,
+                        covers.texture(&mix.cover, 40.0),
+                        mix.now,
+                        true,
+                    );
+                    if response.clicked() {
+                        local.push(Intent::StartMix {
+                            key: mix.key.clone(),
+                            context: mix.context_name.clone(),
+                        });
+                    }
+                    if response.secondary_clicked() {
+                        local.push(Intent::ShowMenu {
+                            key: mix.key.clone(),
+                            title: mix.title.clone(),
+                            at: menu_at(ui, &response),
+                        });
+                    }
                 });
-            }
-            if response.secondary_clicked() {
-                local.push(Intent::ShowMenu {
-                    key: mix.key.clone(),
-                    title: mix.title.clone(),
-                    at: menu_at(ui, &response),
-                });
-            }
-        });
+            },
+        );
         intents.extend(local);
     };
 
@@ -707,18 +757,20 @@ fn recap_and_mixes(
                             vec2(card + 32.0, row_h),
                             Layout::top_down(Align::LEFT),
                             |ui| {
-                                let response = attic_kit::recap_card(
+                                let response = attic_kit::recap_card_with_height(
                                     ui,
                                     &wrapped.title,
                                     &wrapped.body,
                                     recap_art,
+                                    row_h - attic_kit::space::COMPONENT_MARGIN,
                                 );
                                 if response.clicked() {
                                     open_recap(intents);
                                 }
                             },
                         );
-                        ui.add_space(24.0);
+                        // The horizontal layout adds 8 of its own between the two boxes.
+                        ui.add_space(16.0);
                         let mixes_width = (width - 48.0 - card - 40.0).max(1.0);
                         ui.allocate_ui_with_layout(
                             vec2(mixes_width, row_h),
@@ -1011,14 +1063,19 @@ fn filter_grid(ui: &mut Ui, model: &HomeModel, covers: &dyn Covers, intents: &mu
 // ---------------------------------------------------------------------------
 
 fn section(ui: &mut Ui, title: &str, overline: Option<&str>, add: impl FnOnce(&mut Ui)) {
+    // The header carries the phone's 16 margin itself; its 8 plus the page's 8 reach 24. The
+    // body has no such padding and starts at the page margin.
+    inset(
+        ui,
+        attic_kit::space::COMPONENT_MARGIN,
+        attic_kit::space::COMPONENT_MARGIN,
+        |ui| attic_kit::section_header(ui, title, overline, None::<fn(&mut Ui)>),
+    );
     inset(
         ui,
         attic_kit::space::PAGE_MARGIN,
         attic_kit::space::PAGE_MARGIN,
-        |ui| {
-            attic_kit::section_header(ui, title, overline, None::<fn(&mut Ui)>);
-            add(ui);
-        },
+        add,
     );
 }
 
@@ -1427,6 +1484,25 @@ mod tests {
                     cover: key("Blue Hour"),
                     mosaic: Vec::new(),
                 }),
+                Shortcut::Album(crate::model::home::ShortcutTile {
+                    key: "glasshouse".to_owned(),
+                    title: "Glasshouse".to_owned(),
+                    subtitle: "Mira Okafor, 2024".to_owned(),
+                    cover: key("Glasshouse"),
+                    mosaic: Vec::new(),
+                }),
+                Shortcut::Folder(crate::model::home::ShortcutTile {
+                    key: "Evening Ragas".to_owned(),
+                    title: "Evening Ragas".to_owned(),
+                    subtitle: "18 songs".to_owned(),
+                    cover: key("Amber Sky"),
+                    mosaic: vec![
+                        key("Amber Sky"),
+                        key("Kettle On"),
+                        key("Low Water"),
+                        key("Nightjar"),
+                    ],
+                }),
             ],
             favourite_count: "42".to_owned(),
             favourite_unit: strings::home_favourites_unit(42),
@@ -1616,7 +1692,7 @@ mod tests {
             },
             |ui| {
                 let area =
-                    Rect::from_min_max(pos2(attic_kit::space::RAIL, 100.0), pos2(size.x, size.y));
+                    Rect::from_min_max(pos2(attic_kit::space::RAIL, 0.0), pos2(size.x, size.y));
                 ui.scope_builder(
                     UiBuilder::new()
                         .max_rect(area)
@@ -1707,7 +1783,7 @@ mod tests {
         for input in inputs {
             ctx.run_ui(input, |ui| {
                 let area =
-                    Rect::from_min_max(pos2(attic_kit::space::RAIL, 100.0), pos2(1280.0, 800.0));
+                    Rect::from_min_max(pos2(attic_kit::space::RAIL, 0.0), pos2(1280.0, 800.0));
                 ui.scope_builder(
                     UiBuilder::new()
                         .max_rect(area)
@@ -1760,10 +1836,8 @@ mod tests {
                     ..egui::RawInput::default()
                 },
                 |ui| {
-                    let area = Rect::from_min_max(
-                        pos2(attic_kit::space::RAIL, 100.0),
-                        pos2(size.x, size.y),
-                    );
+                    let area =
+                        Rect::from_min_max(pos2(attic_kit::space::RAIL, 0.0), pos2(size.x, size.y));
                     ui.scope_builder(
                         UiBuilder::new()
                             .max_rect(area)
@@ -1846,10 +1920,23 @@ mod tests {
     }
 
     #[test]
+    fn clicking_the_settings_gear_reports_the_settings_intent() {
+        let model = full_model();
+        let intents = click_at(
+            &context(),
+            &model,
+            vec2(1280.0, 800.0),
+            pos2(1248.0, 24.0),
+            egui::PointerButton::Primary,
+        );
+        assert!(intents.contains(&Intent::OpenSettings), "got {intents:?}");
+    }
+
+    #[test]
     fn clicking_an_instant_mix_starts_radio_or_opens_its_menu() {
         let model = full_model();
         let size = vec2(1280.0, 800.0);
-        let point = pos2(620.0, 540.0);
+        let point = pos2(700.0, 485.0);
         assert_eq!(
             click_at(
                 &context(),
@@ -1885,7 +1972,7 @@ mod tests {
         let model = full_model();
         let size = vec2(1280.0, 2200.0);
         let primary = egui::PointerButton::Primary;
-        let played = click_at(&context(), &model, size, pos2(130.0, 870.0), primary);
+        let played = click_at(&context(), &model, size, pos2(130.0, 850.0), primary);
         assert!(
             played.iter().any(|intent| matches!(
                 intent,
@@ -1895,15 +1982,15 @@ mod tests {
             "expected the mix to play from its first song, got {played:?}"
         );
         assert_eq!(
-            click_at(&context(), &model, size, pos2(200.0, 1320.0), primary),
+            click_at(&context(), &model, size, pos2(200.0, 1200.0), primary),
             vec![Intent::OpenInterests]
         );
         assert_eq!(
-            click_at(&context(), &model, size, pos2(270.0, 1320.0), primary),
+            click_at(&context(), &model, size, pos2(270.0, 1200.0), primary),
             vec![Intent::DismissMoodPrompt]
         );
         assert_eq!(
-            click_at(&context(), &model, size, pos2(130.0, 1380.0), primary),
+            click_at(&context(), &model, size, pos2(130.0, 1300.0), primary),
             vec![Intent::OpenMood {
                 name: strings::MOOD_CHILL.to_owned()
             }]
@@ -1971,7 +2058,7 @@ mod tests {
         let primary = egui::PointerButton::Primary;
         let problem = problem_model();
         assert!(
-            click_at(&context(), &problem, size, pos2(160.0, 270.0), primary)
+            click_at(&context(), &problem, size, pos2(160.0, 234.0), primary)
                 .iter()
                 .any(|intent| matches!(
                     intent,
@@ -1980,11 +2067,11 @@ mod tests {
                 ))
         );
         assert!(
-            click_at(&context(), &problem, size, pos2(270.0, 270.0), primary)
+            click_at(&context(), &problem, size, pos2(270.0, 234.0), primary)
                 .contains(&Intent::OpenLibrarySettings)
         );
         assert!(
-            click_at(&context(), &problem, size, pos2(800.0, 159.0), primary)
+            click_at(&context(), &problem, size, pos2(800.0, 150.0), primary)
                 .iter()
                 .any(|intent| matches!(
                     intent,
@@ -1993,7 +2080,7 @@ mod tests {
         );
         let empty = empty_model();
         assert!(
-            click_at(&context(), &empty, size, pos2(480.0, 450.0), primary)
+            click_at(&context(), &empty, size, pos2(480.0, 422.0), primary)
                 .contains(&Intent::AddFolder)
         );
     }
@@ -2032,7 +2119,7 @@ mod tests {
         for (name, model, width, height, dark) in shots {
             match shoot(name, width, height, dark, |ui| {
                 let area =
-                    Rect::from_min_max(pos2(attic_kit::space::RAIL, 100.0), pos2(width, height));
+                    Rect::from_min_max(pos2(attic_kit::space::RAIL, 0.0), pos2(width, height));
                 ui.scope_builder(
                     UiBuilder::new()
                         .max_rect(area)
