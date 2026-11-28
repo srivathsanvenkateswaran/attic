@@ -284,8 +284,17 @@ fn shell(app: &mut AtticApp, events: Vec<crate::shell::frame::ShellIntent>) {
             ShellIntent::ToggleMute => act(app, AppAction::ToggleMute),
             // The frame reads Escape for dialogs and overlays; the key layer keeps it for menus
             // and pages so one press closes only the topmost layer.
-            ShellIntent::CloseOverlay => act(app, AppAction::CloseTopmost),
-            ShellIntent::DismissDialog => act(app, AppAction::CloseDialog),
+            // The frame does not know a menu is open; the key layer closes that first.
+            ShellIntent::CloseOverlay => {
+                if app.router.menu.is_none() {
+                    act(app, AppAction::CloseTopmost);
+                }
+            }
+            ShellIntent::DismissDialog => {
+                if app.router.menu.is_none() {
+                    act(app, AppAction::CloseDialog);
+                }
+            }
             ShellIntent::SnackbarAction => {
                 if let Some(action) = app.pending_snackbar_action.take() {
                     app.dispatch(action);

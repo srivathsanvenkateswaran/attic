@@ -191,6 +191,23 @@ fn overlays_open_and_escape_closes_the_topmost_one() {
 }
 
 #[test]
+fn escape_closes_a_menu_before_the_overlay_under_it() {
+    let mut h = harness(test_app());
+    settle(&mut h);
+    dispatch(&mut h, AppAction::OpenOverlay(Overlay::Queue));
+    let key = h.state().services.library.library().tracks[0].key.clone();
+    dispatch(
+        &mut h,
+        AppAction::OpenMenu(crate::route::PopupMenu::Track { key }),
+    );
+    press_key(&mut h, Key::Escape);
+    assert!(h.state().router.menu.is_none());
+    assert!(h.state().router.has_overlay(Overlay::Queue));
+    press_key(&mut h, Key::Escape);
+    assert!(!h.state().router.has_overlay(Overlay::Queue));
+}
+
+#[test]
 fn space_toggles_playback_outside_a_text_field() {
     let mut h = harness(test_app());
     settle(&mut h);
