@@ -1335,56 +1335,59 @@ pub fn volume_popover(
     let alpha = motion::animate_alpha(ui.ctx(), id.with("volume_alpha"), true);
     let slider_id = id.with("volume_slider");
     let slider_rect = Rect::from_min_size(rect.min, vec2(48.0, 112.0));
-    let slider = ui.interact(slider_rect, slider_id, Sense::click_and_drag());
-    let pointer = ui.input(|input| {
-        (
-            input.pointer.latest_pos(),
-            input.pointer.primary_down(),
-            input.pointer.primary_pressed(),
-            input.pointer.primary_released(),
-        )
-    });
-    let (position, down, pressed, released) = pointer;
-    let from_pointer = |point: Pos2| {
-        (1.0 - (point.y - rect.min.y - 12.0) / 96.0)
-            .clamp(0.0, 1.0)
-            .mul_add(100.0, 0.5)
-            .floor()
-            / 100.0
-    };
-    if ((pressed && position.is_some_and(|point| slider_rect.contains(point)))
-        || (down && slider.dragged()))
-        && let Some(point) = position
-    {
-        result.level = Some(from_pointer(point));
-    }
-    if released
-        && !down
-        && result.level.is_none()
-        && slider.clicked()
-        && let Some(point) = position
-    {
-        result.level = Some(from_pointer(point));
-    }
-    if slider.has_focus() {
-        let step = |key| ui.input(|input| input.key_pressed(key));
-        if step(egui::Key::ArrowUp) {
-            result.level = Some((shown + 0.05).min(1.0));
-        } else if step(egui::Key::ArrowDown) {
-            result.level = Some((shown - 0.05).max(0.0));
-        }
-    }
     let mute_rect = Rect::from_min_size(rect.min + vec2(4.0, 116.0), vec2(40.0, 40.0));
-    let mute = ui.interact(mute_rect, id.with("mute"), Sense::click());
-    if mute.clicked() {
-        result.toggle_mute = true;
-    }
     let mute_shortcut = shortcut("alt+↓");
     Area::new(id.with("volume_area"))
         .order(Order::Foreground)
-        .interactable(false)
+        .interactable(true)
         .fixed_pos(rect.min)
+        .default_size(size)
         .show(ui.ctx(), |ui| {
+            // The pop-over is painted above the bar, outside its clip rect. Its controls must be
+            // registered on the Area's own layer or the pointer never reaches them.
+            let slider = ui.interact(slider_rect, slider_id, Sense::click_and_drag());
+            let pointer = ui.input(|input| {
+                (
+                    input.pointer.latest_pos(),
+                    input.pointer.primary_down(),
+                    input.pointer.primary_pressed(),
+                    input.pointer.primary_released(),
+                )
+            });
+            let (position, down, pressed, released) = pointer;
+            let from_pointer = |point: Pos2| {
+                (1.0 - (point.y - rect.min.y - 12.0) / 96.0)
+                    .clamp(0.0, 1.0)
+                    .mul_add(100.0, 0.5)
+                    .floor()
+                    / 100.0
+            };
+            if ((pressed && position.is_some_and(|point| slider_rect.contains(point)))
+                || (down && slider.dragged()))
+                && let Some(point) = position
+            {
+                result.level = Some(from_pointer(point));
+            }
+            if released
+                && !down
+                && result.level.is_none()
+                && slider.clicked()
+                && let Some(point) = position
+            {
+                result.level = Some(from_pointer(point));
+            }
+            if slider.has_focus() {
+                let step = |key| ui.input(|input| input.key_pressed(key));
+                if step(egui::Key::ArrowUp) {
+                    result.level = Some((shown + 0.05).min(1.0));
+                } else if step(egui::Key::ArrowDown) {
+                    result.level = Some((shown - 0.05).max(0.0));
+                }
+            }
+            let mute = ui.interact(mute_rect, id.with("mute"), Sense::click());
+            if mute.clicked() {
+                result.toggle_mute = true;
+            }
             let background = tinted(colors.surface_container_high, alpha);
             let corners = egui::CornerRadius::same(24);
             crate::paint_elevation(ui.painter(), rect, corners, Elevation::Level2);

@@ -883,7 +883,7 @@ mod tests {
     }
 
     #[test]
-    fn volume_button_opens_the_popover_and_the_shortcut_changes_the_level() {
+    fn the_volume_popover_slider_can_be_dragged() {
         let mut harness = new_harness(model(), SlotFlags::default(), (1280.0, 800.0));
         settle(&mut harness);
         click_at(&harness, pos2(1240.0, 760.0));
@@ -893,27 +893,35 @@ mod tests {
             &harness.ctx,
             root_id().with("player_bar").with("volume_popover")
         ));
-        let command = egui::Modifiers {
-            command: true,
-            ..egui::Modifiers::NONE
-        };
-        harness.event_modifiers(
-            egui::Event::Key {
-                key: egui::Key::ArrowUp,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-            command,
-        );
+
+        // The pop-over spans y 552..712 and its slider maps y 584 to about 79%.
+        let from = pos2(1240.0, 600.0);
+        let to = pos2(1240.0, 584.0);
+        harness.hover_at(from);
+        harness.event(egui::Event::PointerButton {
+            pos: from,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run_steps(2);
+        harness.hover_at(to);
+        harness.run_steps(2);
+        harness.event(egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
         settle(&mut harness);
         assert!(
             harness
                 .state()
                 .intents
                 .iter()
-                .any(|intent| matches!(intent, ShellIntent::Volume(v) if *v > 0.68 && *v < 0.70))
+                .any(|intent| matches!(intent, ShellIntent::Volume(v) if *v > 0.78 && *v < 0.82)),
+            "intents: {:?}",
+            harness.state().intents
         );
     }
 
