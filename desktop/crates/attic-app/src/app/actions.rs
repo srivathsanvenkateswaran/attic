@@ -476,7 +476,13 @@ impl AtticApp {
             }
 
             AppAction::Navigate(route) => self.router.go(route),
-            AppAction::SelectTab(tab) => self.router.select_tab(tab),
+            AppAction::SelectTab(tab) => {
+                if self.router.select_tab(tab) {
+                    for name in tab.page_scroll_ids() {
+                        attic_kit::scroll_to(&self.ctx, egui::Id::NULL.with(*name), 0.0);
+                    }
+                }
+            }
             AppAction::Back => {
                 self.router.back();
             }

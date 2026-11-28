@@ -17,6 +17,15 @@ pub enum Tab {
 
 impl Tab {
     pub const ALL: [Tab; 3] = [Tab::Home, Tab::Search, Tab::Library];
+
+    /// The kit scroll areas drawn by this tab's root page, by id.
+    pub fn page_scroll_ids(self) -> &'static [&'static str] {
+        match self {
+            Self::Home => &["home/page"],
+            Self::Search => &["attic.search.page"],
+            Self::Library => &["attic_library_songs", "attic_library_list", "attic_library_grid"],
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -212,13 +221,16 @@ impl Router {
         }
     }
 
-    pub fn select_tab(&mut self, tab: Tab) {
-        if self.tab == tab {
+    /// True when the selected tab was clicked again, so its page should scroll to the top.
+    pub fn select_tab(&mut self, tab: Tab) -> bool {
+        let reselected = self.tab == tab;
+        if reselected {
             self.pop_to_root();
         } else {
             self.tab = tab;
         }
         self.close_menu();
+        reselected
     }
 
     /// Returns false when already at the tab's root.
@@ -344,7 +356,7 @@ mod tests {
     fn clicking_the_selected_tab_returns_to_the_root() {
         let mut r = Router::default();
         r.go(Route::Settings);
-        r.select_tab(Tab::Home);
+        assert!(r.select_tab(Tab::Home));
         assert_eq!(r.current(), &Route::Tab(Tab::Home));
         assert_eq!(r.stack().len(), 1);
     }
@@ -392,6 +404,14 @@ mod tests {
         r.go(Route::Settings);
         assert!(r.menu.is_none());
         assert_eq!(r.dialog, Some(Dialog::About));
+    }
+
+    #[test]
+    fn selecting_another_tab_does_not_reselect_it() {
+        let mut r = Router::default();
+        assert!(!r.select_tab(Tab::Library));
+        assert_eq!(r.tab, Tab::Library);
+        assert!(r.select_tab(Tab::Library));
     }
 
     #[test]
