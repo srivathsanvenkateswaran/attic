@@ -14,13 +14,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(test)]
+use attic_core::records::PlayCount;
 use attic_core::{
     language_labels,
     open_with::ExternalTrack,
     records::{History, Liked, Playlist, PlaylistTrack, SongLanguage},
 };
-#[cfg(test)]
-use attic_core::records::PlayCount;
 use attic_store::{Change, Result as StoreResult, Store, StoreError};
 use crossbeam_channel::{Receiver, Sender, select};
 use parking_lot::{Mutex, RwLock};
@@ -440,7 +440,7 @@ fn read_snapshot(store: &Store) -> StoreResult<UserDataSnapshot> {
 }
 
 /// Builds the playlist list directly from the store, without waiting for the snapshot.
-    #[cfg(test)]
+#[cfg(test)]
 fn playlists_from_store(store: &Store) -> StoreResult<Vec<UserPlaylist>> {
     let rows = store.playlists()?;
     let mut keys: HashMap<i64, Vec<String>> = HashMap::new();

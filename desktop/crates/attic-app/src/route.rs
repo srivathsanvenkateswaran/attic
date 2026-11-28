@@ -23,7 +23,11 @@ impl Tab {
         match self {
             Self::Home => &["home/page"],
             Self::Search => &["attic.search.page"],
-            Self::Library => &["attic_library_songs", "attic_library_list", "attic_library_grid"],
+            Self::Library => &[
+                "attic_library_songs",
+                "attic_library_list",
+                "attic_library_grid",
+            ],
         }
     }
 }

@@ -1033,5 +1033,4 @@ mod tests {
         assert_eq!(card.title, "Can't find Hindi");
         assert_eq!(model.empty, None);
     }
-
 }

@@ -1166,7 +1166,10 @@ fn reselecting_a_tab_scrolls_its_page_to_the_top() {
     let id = Id::NULL.with(Tab::Home.page_scroll_ids()[0]);
     attic_kit::scroll_to(&ctx, id, 240.0);
     settle(&mut h);
-    assert!(attic_kit::scroll_offset(&ctx, id) > 0.0, "the page scrolled");
+    assert!(
+        attic_kit::scroll_offset(&ctx, id) > 0.0,
+        "the page scrolled"
+    );
 
     h.state_mut().dispatch(AppAction::SelectTab(Tab::Home));
     settle(&mut h);

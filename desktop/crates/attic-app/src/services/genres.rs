@@ -147,7 +147,6 @@ impl Genres {
         *self.snapshot.write() = Some(Arc::new(built));
         Ok(())
     }
-
 }
 
 /// Builds the list from tags in the library and styles in the store. The codec scores are converted

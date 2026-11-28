@@ -245,9 +245,7 @@ pub(crate) fn song_list<T>(
 pub(crate) mod test_support {
     use std::sync::{Arc, Mutex};
 
-    use attic_core::{
-        Album, Library, RawTrack, library_builder, strings::CONTEXT_FAVOURITES,
-    };
+    use attic_core::{Album, Library, RawTrack, library_builder, strings::CONTEXT_FAVOURITES};
     use attic_kit::{Scheme, space};
     use egui::{Event, Key, PointerButton, Pos2, Rect, Vec2};
 
@@ -257,10 +255,7 @@ pub(crate) mod test_support {
             CollectionSong, FolderModel, GenreModel, GoneKind, GoneState, LikedModel, PlayControls,
             PlaylistModel, PlaylistView, RadioInfo, SongLead,
         },
-        services::{
-            library::CoverKey,
-            player::RadioSeed,
-        },
+        services::{library::CoverKey, player::RadioSeed},
     };
 
     /// Covers with no art, shared by the frame tests.
@@ -702,9 +697,8 @@ pub(crate) mod test_support {
                 } else {
                     0.0
                 };
-                let cell_width = ((frame.cells.width() - gap * (columns - 1) as f32)
-                    / columns as f32)
-                    .max(0.0);
+                let cell_width =
+                    ((frame.cells.width() - gap * (columns - 1) as f32) / columns as f32).max(0.0);
                 let x = frame.cells.min.x + column as f32 * (cell_width + gap);
                 let rect = Rect::from_min_size(
                     egui::pos2(x, top + line as f32 * pitch),

@@ -310,5 +310,4 @@ mod tests {
         assert_eq!(current.track.title, "Audio file");
         assert_eq!(model.up_next[0].track.title, "Jaan Se Guzarte Hain");
     }
-
 }

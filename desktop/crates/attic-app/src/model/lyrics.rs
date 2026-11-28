@@ -8,11 +8,7 @@ use attic_core::{lrc::LyricLine, models::Library, strings};
 
 use crate::{
     model::now_playing::{format_duration, track_view},
-    services::{
-        library::CoverKey,
-        lyrics::LyricsSnapshot,
-        player::PlayerState,
-    },
+    services::{library::CoverKey, lyrics::LyricsSnapshot, player::PlayerState},
 };
 
 /// The sentence under Settings › Lyrics that names where words come from.
@@ -470,5 +466,4 @@ mod tests {
         );
         assert!(!no_song.download.can_download);
     }
-
 }

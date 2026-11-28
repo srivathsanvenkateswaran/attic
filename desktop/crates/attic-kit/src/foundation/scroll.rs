@@ -4,7 +4,9 @@
 //! no track. The thumb is 8 wide, fully round and 2 from the area's end edge.
 
 use egui::containers::scroll_area::ScrollBarVisibility;
-use egui::{Color32, Context, Id, Key, Rect, Response, Role, Sense, Ui, UiBuilder, Vec2, WidgetInfo};
+use egui::{
+    Color32, Context, Id, Key, Rect, Response, Role, Sense, Ui, UiBuilder, Vec2, WidgetInfo,
+};
 
 use crate::foundation::focus::{focus_ring, keyboard_focus};
 use crate::foundation::motion::SCROLLBAR_FADE_MS;

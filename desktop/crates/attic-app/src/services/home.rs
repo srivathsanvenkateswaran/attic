@@ -67,7 +67,7 @@ pub(crate) fn epoch_day_at(millis: i64) -> i64 {
 }
 
 /// The local UTC offset at one instant, for the Recap's wall-clock hours and days.
-    #[cfg(test)]
+#[cfg(test)]
 pub(crate) fn local_offset_ms(millis: i64) -> i64 {
     zoned_at(millis).map_or(0, |zoned| i64::from(zoned.offset().seconds()) * 1000)
 }
@@ -93,7 +93,7 @@ pub(crate) fn epoch_day_of(year: i32, month: u8, day: u8) -> i64 {
 }
 
 /// Epoch milliseconds when a local calendar day began, used for the Recap's period boundaries.
-    #[cfg(test)]
+#[cfg(test)]
 pub(crate) fn local_midnight_of_day(epoch_day: i64) -> i64 {
     let (year, month, day) = civil_from_days(epoch_day);
     jiff::civil::DateTime::new(year as i16, month as i8, day as i8, 0, 0, 0, 0)
@@ -106,7 +106,7 @@ pub(crate) fn local_midnight_of_day(epoch_day: i64) -> i64 {
 }
 
 /// Epoch milliseconds when the local day containing `millis` began.
-    #[cfg(test)]
+#[cfg(test)]
 pub(crate) fn local_midnight_ms(millis: i64) -> i64 {
     zoned_at(millis)
         .and_then(|zoned| {
@@ -847,7 +847,6 @@ impl HomeFeed {
     pub fn publish_for_test(&self, feed: Feed) {
         *self.snapshot.write() = Arc::new(feed);
     }
-
 }
 
 impl Drop for HomeFeed {

@@ -618,7 +618,6 @@ impl EnginePort for Engine {
     fn events(&self) -> &Receiver<EngineEvent> {
         Engine::events(self)
     }
-
 }
 
 #[derive(Debug, Clone, Copy)]

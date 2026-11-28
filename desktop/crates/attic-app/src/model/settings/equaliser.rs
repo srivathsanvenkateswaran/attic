@@ -462,7 +462,6 @@ impl EqualiserBands {
             format!("\u{2212}{magnitude}")
         }
     }
-
 }
 
 #[cfg(test)]

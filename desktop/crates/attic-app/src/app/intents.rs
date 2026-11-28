@@ -345,14 +345,7 @@ fn home(app: &mut AtticApp, events: Vec<crate::screens::home::Intent>) {
             }
             Intent::OpenInterests => act(app, AppAction::Navigate(Route::Interests)),
             Intent::ShowMenu { key, title: _, at } => {
-                open_menu_at(
-                    app,
-                    key,
-                    MenuAnchor::AtPointer(at),
-                    None,
-                    false,
-                    false,
-                );
+                open_menu_at(app, key, MenuAnchor::AtPointer(at), None, false, false);
             }
             Intent::SetFilter(filter) => app.views.home_filter = filter,
             Intent::AddFolder => act(app, AppAction::AddMusicFolder),
@@ -460,14 +453,7 @@ fn library(app: &mut AtticApp, events: Vec<crate::screens::library::LibraryInten
                 app.router.open_dialog(Dialog::NewPlaylist);
             }
             LibraryIntent::RowMenu { key, anchor } => {
-                open_menu_at(
-                    app,
-                    key,
-                    MenuAnchor::AtPointer(anchor),
-                    None,
-                    false,
-                    false,
-                );
+                open_menu_at(app, key, MenuAnchor::AtPointer(anchor), None, false, false);
             }
         }
     }
@@ -508,14 +494,7 @@ fn album(app: &mut AtticApp, events: Vec<crate::screens::collections::AlbumInten
                 play(app, keys, index, Some(context));
             }
             AlbumIntent::RowMenu { key, anchor } => {
-                open_menu_at(
-                    app,
-                    key,
-                    MenuAnchor::AtPointer(anchor),
-                    None,
-                    false,
-                    false,
-                );
+                open_menu_at(app, key, MenuAnchor::AtPointer(anchor), None, false, false);
             }
             AlbumIntent::OpenArtist(key) => act(app, AppAction::Navigate(Route::Artist(key))),
         }
@@ -559,14 +538,7 @@ fn artist(app: &mut AtticApp, events: Vec<crate::screens::collections::ArtistInt
                 context,
             } => play(app, keys, index, Some(context)),
             ArtistIntent::RowMenu { key, anchor } => {
-                open_menu_at(
-                    app,
-                    key,
-                    MenuAnchor::AtPointer(anchor),
-                    None,
-                    false,
-                    false,
-                );
+                open_menu_at(app, key, MenuAnchor::AtPointer(anchor), None, false, false);
             }
             ArtistIntent::OpenAlbum(route) => act(app, AppAction::Navigate(route)),
         }
@@ -667,14 +639,7 @@ fn playlist(app: &mut AtticApp, events: Vec<crate::screens::collections::Playlis
             } => play(app, keys, index, Some(context)),
             PlaylistIntent::RowMenu { key, anchor } => {
                 let id = app.router.current().clone().playlist_id();
-                open_menu_at(
-                    app,
-                    key,
-                    MenuAnchor::AtPointer(anchor),
-                    id,
-                    false,
-                    false,
-                );
+                open_menu_at(app, key, MenuAnchor::AtPointer(anchor), id, false, false);
             }
         }
     }
@@ -715,14 +680,7 @@ fn folder(app: &mut AtticApp, events: Vec<crate::screens::collections::FolderInt
                 context,
             } => play(app, keys, index, Some(context)),
             FolderIntent::RowMenu { key, anchor } => {
-                open_menu_at(
-                    app,
-                    key,
-                    MenuAnchor::AtPointer(anchor),
-                    None,
-                    false,
-                    false,
-                );
+                open_menu_at(app, key, MenuAnchor::AtPointer(anchor), None, false, false);
             }
         }
     }
@@ -765,14 +723,7 @@ fn liked(app: &mut AtticApp, events: Vec<crate::screens::collections::LikedInten
                 context,
             } => play(app, keys, index, Some(context)),
             LikedIntent::RowMenu { key, anchor } => {
-                open_menu_at(
-                    app,
-                    key,
-                    MenuAnchor::AtPointer(anchor),
-                    None,
-                    false,
-                    false,
-                );
+                open_menu_at(app, key, MenuAnchor::AtPointer(anchor), None, false, false);
             }
             LikedIntent::ToggleSmartShuffle => {
                 let library = app.services.library.library();
@@ -852,14 +803,7 @@ fn genre(app: &mut AtticApp, events: Vec<crate::screens::collections::GenreInten
                 context,
             } => play(app, keys, index, Some(context)),
             GenreIntent::RowMenu { key, anchor } => {
-                open_menu_at(
-                    app,
-                    key,
-                    MenuAnchor::AtPointer(anchor),
-                    None,
-                    false,
-                    false,
-                );
+                open_menu_at(app, key, MenuAnchor::AtPointer(anchor), None, false, false);
             }
             GenreIntent::OpenAlbum(route) => act(app, AppAction::Navigate(route)),
         }
@@ -923,14 +867,7 @@ fn queue(app: &mut AtticApp, events: Vec<QueueIntent>) {
             }
             QueueIntent::Close => act(app, AppAction::CloseOverlay(Overlay::Queue)),
             QueueIntent::More { key, at } => {
-                open_menu_at(
-                    app,
-                    key,
-                    MenuAnchor::AtPointer(at),
-                    None,
-                    true,
-                    false,
-                );
+                open_menu_at(app, key, MenuAnchor::AtPointer(at), None, true, false);
             }
         }
     }
@@ -1574,14 +1511,7 @@ fn recap(app: &mut AtticApp, events: Vec<crate::screens::recap::RecapIntent>) {
                 play(app, keys, index, Some(model.top_songs_context.to_owned()));
             }
             crate::screens::recap::RecapIntent::SongMenu { key, at } => {
-                open_menu_at(
-                    app,
-                    key,
-                    MenuAnchor::AtPointer(at),
-                    None,
-                    false,
-                    false,
-                );
+                open_menu_at(app, key, MenuAnchor::AtPointer(at), None, false, false);
             }
             crate::screens::recap::RecapIntent::OpenArtist(key) => {
                 act(app, AppAction::Navigate(Route::Artist(key)))

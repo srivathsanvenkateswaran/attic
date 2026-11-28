@@ -38,7 +38,8 @@ pub use scheme_scope::{
 };
 pub use scroll::{
     HorizontalScrollOpts, HorizontalScrollOutput, MIN_THUMB, ScrollOpts, ScrollOutput,
-    horizontal_scroll_area, paint_scrollbar, scroll_area, scroll_offset, scroll_to, scrollbar_thumb,
+    horizontal_scroll_area, paint_scrollbar, scroll_area, scroll_offset, scroll_to,
+    scrollbar_thumb,
 };
 pub use spacing::space;
 pub use state::{

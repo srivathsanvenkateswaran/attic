@@ -585,5 +585,4 @@ mod tests {
         draft.moods.push("focus".to_string());
         assert!(build_interests(&saved, &draft, None, None).changed);
     }
-
 }

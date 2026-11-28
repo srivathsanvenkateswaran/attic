@@ -64,7 +64,6 @@ impl EnginePort for FakePort {
     fn events(&self) -> &Receiver<EngineEvent> {
         &self.events.1
     }
-
 }
 
 #[test]

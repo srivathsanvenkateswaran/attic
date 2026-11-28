@@ -11,17 +11,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use attic_analysis::analyzer::LOUDNESS_VERSION;
 use attic_analysis::transition_meter::TRANSITIONS_VERSION;
-use attic_audio::eq::{
-    EqCurve, EqScope, EqTarget, EqualiserState,
-};
+use attic_audio::eq::{EqCurve, EqScope, EqTarget, EqualiserState};
 #[cfg(test)]
 use attic_audio::eq::{EqPreset as BuiltInPreset, presets};
 use attic_audio::levelling::{self, LevelTrack, MeasuredLevel, TagGain};
 use attic_core::models::{Library, Track};
+use attic_core::records::SongTransitions;
 use attic_core::records::{
     EQ_SCOPE_ALBUM, EQ_SCOPE_SONG, EqPreset as PresetRow, EqSetting as SettingRow, SongLoudness,
 };
-use attic_core::records::SongTransitions;
 use attic_library::tags::ReplayGainTags;
 use attic_store::Store;
 use attic_store::settings::TransitionSetting;

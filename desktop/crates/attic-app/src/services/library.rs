@@ -347,10 +347,7 @@ impl LibraryService {
         folders.list = list;
         drop(folders);
 
-        emit(
-            &self.0.scan.subscribers,
-            LibraryEvent::FoldersChanged,
-        );
+        emit(&self.0.scan.subscribers, LibraryEvent::FoldersChanged);
         restart_watcher(&self.0.scan, &self.0.scan.folders.lock().roots);
         self.rescan();
         Ok(())
@@ -383,10 +380,7 @@ impl LibraryService {
         folders.list = list;
         drop(folders);
 
-        emit(
-            &self.0.scan.subscribers,
-            LibraryEvent::FoldersChanged,
-        );
+        emit(&self.0.scan.subscribers, LibraryEvent::FoldersChanged);
         restart_watcher(&self.0.scan, &self.0.scan.folders.lock().roots);
         self.rescan();
         Ok(())

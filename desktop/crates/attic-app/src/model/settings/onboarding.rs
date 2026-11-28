@@ -258,24 +258,14 @@ mod tests {
         let library = Library::default();
         let scan = ScanStatus::default();
         let missing = [folder("/Volumes/Gone/Music", true, 0)];
-        let state = build(&input(
-            OnboardingStep::Music,
-            &missing,
-            &scan,
-            &library,
-        ));
+        let state = build(&input(OnboardingStep::Music, &missing, &scan, &library));
         assert!(!state.can_continue);
         assert_eq!(strings::DESKTOP_FOLDERS_CHOOSE, state.button_label);
         assert_eq!(2, state.position);
         assert_eq!("Step 2 of 4", state.step_cd);
 
         let here = [folder("/Users/me/Music", false, 12)];
-        let state = build(&input(
-            OnboardingStep::Music,
-            &here,
-            &scan,
-            &library,
-        ));
+        let state = build(&input(OnboardingStep::Music, &here, &scan, &library));
         assert!(state.can_continue);
         assert_eq!(strings::ONBOARDING_CONTINUE, state.button_label);
         assert_eq!("12 songs", state.folders[0].status);
@@ -293,12 +283,7 @@ mod tests {
             fraction: Some(0.5),
             ..ScanStatus::default()
         };
-        let state = build(&input(
-            OnboardingStep::Library,
-            &[],
-            &scan,
-            &library,
-        ));
+        let state = build(&input(OnboardingStep::Library, &[], &scan, &library));
         assert_eq!(
             LibraryScan::Scanning {
                 folders_done: 2,
@@ -314,12 +299,7 @@ mod tests {
         assert_eq!("19", state.scan_block.songs);
 
         scan.running = false;
-        let state = build(&input(
-            OnboardingStep::Library,
-            &[],
-            &scan,
-            &library,
-        ));
+        let state = build(&input(OnboardingStep::Library, &[], &scan, &library));
         assert_eq!(LibraryScan::FoundNone, state.scan);
         assert_eq!(strings::ONBOARDING_START, state.button_label);
 
@@ -340,12 +320,7 @@ mod tests {
             composer: None,
             path: PathBuf::from("/Music/song.mp3"),
         });
-        let state = build(&input(
-            OnboardingStep::Library,
-            &[],
-            &scan,
-            &library,
-        ));
+        let state = build(&input(OnboardingStep::Library, &[], &scan, &library));
         assert_eq!(LibraryScan::Found { count: 1 }, state.scan);
         assert_eq!("Found 1 song", state.title);
     }

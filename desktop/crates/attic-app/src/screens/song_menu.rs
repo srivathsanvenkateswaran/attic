@@ -3,8 +3,7 @@
 use attic_core::strings;
 use attic_kit::{
     Elevation, LayerShape, MenuAnchor, Symbol, TextStyle, close_menu, elevation_shadows,
-    is_menu_open, menu_position, paint_text, scheme, state_layer,
-    symbol_job, text_job, text_width,
+    is_menu_open, menu_position, paint_text, scheme, state_layer, symbol_job, text_job, text_width,
 };
 use egui::{Align2, Area, Order, Painter, Pos2, Rect, Role, Sense, Ui, Vec2};
 
@@ -38,7 +37,6 @@ impl SongMenuViewState {
         self.anchor = MenuAnchor::AtPointer(at);
         attic_kit::open_context_menu(ui.ctx(), menu_id(), at);
     }
-
 }
 
 /// What the song menu did. Every item carries the song's key so the shell needs no other state.
