@@ -2071,8 +2071,10 @@ mod tests {
                 ))
         );
         let empty = empty_model();
+        // The empty state's action sits below the copy now that painting its glyph leaves the
+        // cursor where the allocated square ends.
         assert!(
-            click_at(&context(), &empty, size, pos2(480.0, 422.0), primary)
+            click_at(&context(), &empty, size, pos2(480.0, 466.0), primary)
                 .contains(&Intent::AddFolder)
         );
     }

@@ -8,9 +8,7 @@
 use std::collections::HashMap;
 
 use egui::epaint::text::{LayoutJob, TextFormat};
-use egui::{
-    Align, Align2, Color32, FontId, Id, Rect, Response, Role, Sense, Ui, Vec2, WidgetInfo,
-};
+use egui::{Align, Align2, Color32, FontId, Id, Rect, Response, Role, Ui, Vec2, WidgetInfo};
 
 use crate::foundation::scheme_scope::scheme;
 use crate::typography::{TYPE_SCALE, TypeStyle, font_name_for};
@@ -474,24 +472,19 @@ pub fn paint_text(
             -galley.rect.min.x + spare.x * align.x().to_factor(),
             -galley.rect.min.y + spare.y * align.y().to_factor(),
         );
-    ui.painter()
-        .galley(pos, galley.clone(), Color32::WHITE);
-    let (response, role) = match widget {
-        Some((response, role)) => (response.clone(), role),
-        None => {
-            let id = ui.scope_id().with((
-                "attic_kit::paint_text",
-                rect.min.x.to_bits(),
-                rect.min.y.to_bits(),
-                rect.max.x.to_bits(),
-                rect.max.y.to_bits(),
-                galley.text(),
-            ));
-            (ui.interact(rect, id, Sense::hover()), Role::Label)
+    ui.painter().galley(pos, galley.clone(), Color32::WHITE);
+    match widget {
+        Some((response, role)) => {
+            let response = response.clone();
+            response.widget_info(|| WidgetInfo::labeled(role, ui.is_enabled(), galley.text()));
+            response
         }
-    };
-    response.widget_info(|| WidgetInfo::labeled(role, ui.is_enabled(), galley.text()));
-    response
+        None => {
+            // Decorative text must not take a hit area: a hover-only widget on top of a button
+            // would swallow its click. The caller's own response carries the accessibility info.
+            ui.response()
+        }
+    }
 }
 
 /// Draw selectable text in a kit style, for licences and the About window's version line.
@@ -1170,7 +1163,9 @@ mod tests {
             .shapes
             .iter()
             .find_map(|clipped| match &clipped.shape {
-                egui::epaint::Shape::Text(text) => Some(text.galley.rect.translate(text.pos.to_vec2())),
+                egui::epaint::Shape::Text(text) => {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()))
+                }
                 _ => None,
             })
             .expect("the job was painted");
@@ -1192,12 +1187,64 @@ mod tests {
             .shapes
             .iter()
             .find_map(|clipped| match &clipped.shape {
-                egui::epaint::Shape::Text(text) => Some(text.galley.rect.translate(text.pos.to_vec2())),
+                egui::epaint::Shape::Text(text) => {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()))
+                }
                 _ => None,
             })
             .expect("the centred job was painted");
         assert_eq!(ink.min.x, 40.0, "a centred job painted at {ink:?}");
         output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn plain_painted_text_does_not_take_a_click() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let clicked = Arc::new(AtomicBool::new(false));
+        let seen = clicked.clone();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(400.0, 200.0))
+            .with_context_setup(crate::install)
+            .build_ui(move |ui| {
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(120.0, 32.0), egui::Sense::click());
+                response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Click"));
+                if response.clicked() {
+                    seen.store(true, Ordering::SeqCst);
+                }
+                paint_text(
+                    ui,
+                    rect,
+                    text_job(
+                        TextStyle::Button,
+                        "Click",
+                        Color32::WHITE,
+                        120.0,
+                        1,
+                        Align::Center,
+                    ),
+                    Align2::CENTER_CENTER,
+                    None,
+                );
+            });
+        harness.run_ok();
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: egui::pos2(60.0, 16.0),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.run_ok();
+        }
+        assert!(
+            clicked.load(Ordering::SeqCst),
+            "the label swallowed the click"
+        );
     }
 
     #[test]
@@ -1208,10 +1255,8 @@ mod tests {
             .with_size(egui::vec2(400.0, 200.0))
             .with_context_setup(crate::install)
             .build_ui(|ui| {
-                let (rect, response) = ui.allocate_exact_size(
-                    vec2(120.0, 32.0),
-                    egui::Sense::click(),
-                );
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(120.0, 32.0), egui::Sense::click());
                 let job = text_job(
                     TextStyle::Button,
                     "Cancel",
