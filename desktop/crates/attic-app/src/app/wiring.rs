@@ -264,6 +264,19 @@ pub fn apply_debug_launch(app: &mut AtticApp) {
             super::debug_launch::LaunchScreen::Tab(tab) => app.router.select_tab(tab),
             super::debug_launch::LaunchScreen::Route(route) => app.router.go(route),
             super::debug_launch::LaunchScreen::Overlay(overlay) => app.router.open_overlay(overlay),
+            super::debug_launch::LaunchScreen::Dialog(dialog) => app.router.open_dialog(dialog),
+            super::debug_launch::LaunchScreen::Menu(menu) => app.router.open_menu(menu),
+            super::debug_launch::LaunchScreen::Window(window) => {
+                if window == super::debug_launch::WindowDebug::Drop {
+                    app.views.drop = Some(crate::screens::first_run::DropOverlay {
+                        kind: crate::screens::first_run::DropKind::Folders,
+                        name: "Music".to_owned(),
+                        count: 1,
+                    });
+                    app.drop_until = None;
+                }
+                app.views.debug_window = Some(window);
+            }
         }
     }
 }

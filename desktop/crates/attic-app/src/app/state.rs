@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use attic_core::backup::Interests;
 use attic_radio::recap::RecapPeriod;
 
+use super::debug_launch::WindowDebug;
+
 use crate::model::home::HomeFilter;
 use crate::model::library::LibraryView;
 use crate::model::settings::onboarding::OnboardingStep;
@@ -73,6 +75,8 @@ pub struct UiState {
     pub story_index: usize,
     pub story: StoryViewState,
     pub drop: Option<DropOverlay>,
+    /// A window state forced by `--attic-screen` for screenshots.
+    pub debug_window: Option<WindowDebug>,
 }
 
 impl Default for UiState {
@@ -110,6 +114,7 @@ impl Default for UiState {
             story_index: 0,
             story: StoryViewState::default(),
             drop: None,
+            debug_window: None,
         }
     }
 }

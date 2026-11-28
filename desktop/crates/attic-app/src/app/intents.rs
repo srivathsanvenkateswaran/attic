@@ -282,8 +282,10 @@ fn shell(app: &mut AtticApp, events: Vec<crate::shell::frame::ShellIntent>) {
             }
             ShellIntent::Volume(level) => act(app, AppAction::SetVolume { volume: level }),
             ShellIntent::ToggleMute => act(app, AppAction::ToggleMute),
-            // Escape is handled by the key layer, which knows whether a menu is open.
-            ShellIntent::CloseOverlay | ShellIntent::DismissDialog => {}
+            // The frame reads Escape for dialogs and overlays; the key layer keeps it for menus
+            // and pages so one press closes only the topmost layer.
+            ShellIntent::CloseOverlay => act(app, AppAction::CloseTopmost),
+            ShellIntent::DismissDialog => act(app, AppAction::CloseDialog),
             ShellIntent::SnackbarAction => {
                 if let Some(action) = app.pending_snackbar_action.take() {
                     app.dispatch(action);
@@ -1085,6 +1087,7 @@ fn empty(app: &mut AtticApp, events: Vec<EmptyIntent>) {
 fn song_menu(app: &mut AtticApp, events: Vec<SongMenuIntent>) {
     use crate::screens::song_menu::SongMenuIntent;
     let context = app.views.song_menu_context.clone();
+    let acted = !events.is_empty();
     for intent in events {
         match intent {
             SongMenuIntent::SleepTimer => app.router.open_dialog(Dialog::SleepTimer),
@@ -1139,7 +1142,9 @@ fn song_menu(app: &mut AtticApp, events: Vec<SongMenuIntent>) {
         }
     }
     let _ = context;
-    act(app, AppAction::CloseMenu);
+    if acted {
+        act(app, AppAction::CloseMenu);
+    }
 }
 
 fn playlist_picker(app: &mut AtticApp, events: Vec<AddToPlaylistIntent>) {

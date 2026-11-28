@@ -14,6 +14,9 @@ mod screenshot;
 mod state;
 mod wiring;
 
+#[cfg(test)]
+mod tests;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -418,7 +421,7 @@ fn track_window(app: &mut AtticApp, frame: &mut eframe::Frame) {
 }
 
 #[cfg(test)]
-mod tests {
+mod unit_tests {
     use super::*;
 
     #[test]

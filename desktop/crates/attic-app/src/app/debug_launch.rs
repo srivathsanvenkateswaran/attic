@@ -3,9 +3,11 @@
 //!
 //! - `--attic-folder PATH` add a music folder without opening the native picker. Repeatable.
 //! - `--attic-play N` play song N of the library once the first scan finishes.
-//! - `--attic-screen NAME` open `home`, `search`, `library`, `album:KEY`, `artist:KEY`,
-//!   `playlist:ID`, `folder:KEY`, `genre:KEY`, `mood:KEY`, `liked`, `settings`, `equaliser`,
-//!   `recap`, `nowplaying`, `queue` or `lyrics`.
+//! - `--attic-screen NAME` open a tab, route, overlay, dialog or menu. `story` reaches the Recap
+//!   story, `firstrun`, `scanning`, `empty` and `drop` the window states, and `songmenu:KEY` the
+//!   song menu. Dialog names include `newplaylist`, `addtoplaylist`, `deleteplaylist`,
+//!   `addsongs:ID`, `language:KEY`, `share:KEY`, `sleeptimer`, `equaliserdialog`, `about` and
+//!   `restore`.
 //! - `--attic-theme light|dark|system` override the stored theme for this run.
 //! - `--attic-size WxH` open the window at this size, clamped to the minimum.
 //! - `--attic-screenshot PATH` save one PNG of the loaded app to PATH, then close the window.
@@ -15,7 +17,7 @@ use std::path::PathBuf;
 
 use attic_store::settings::{ThemeMode, WindowSize};
 
-use crate::route::{Overlay, Route, Tab};
+use crate::route::{Dialog, Overlay, PopupMenu, Route, Tab};
 
 /// Where `--attic-screen` should leave the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +25,18 @@ pub enum LaunchScreen {
     Tab(Tab),
     Route(Route),
     Overlay(Overlay),
+    Dialog(Dialog),
+    Menu(PopupMenu),
+    Window(WindowDebug),
+}
+
+/// A window state the launch flag can show without changing the stored library flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowDebug {
+    FirstRun,
+    Scanning,
+    Empty,
+    Drop,
 }
 
 /// Parsed launch arguments. Unknown arguments are ignored.
@@ -138,6 +152,41 @@ pub fn screen(name: &str) -> Option<LaunchScreen> {
         "nowplaying" => Some(LaunchScreen::Overlay(Overlay::NowPlaying)),
         "queue" => Some(LaunchScreen::Overlay(Overlay::Queue)),
         "lyrics" => Some(LaunchScreen::Overlay(Overlay::Lyrics)),
+        "story" => Some(LaunchScreen::Overlay(Overlay::Recap)),
+        "newplaylist" => Some(LaunchScreen::Dialog(Dialog::NewPlaylist)),
+        "addtoplaylist" => Some(LaunchScreen::Dialog(Dialog::PlaylistPicker {
+            keys: vec![key.to_owned()],
+        })),
+        "deleteplaylist" => Some(LaunchScreen::Dialog(Dialog::DeletePlaylist {
+            id: key.parse().unwrap_or(0),
+            name: "Fixture playlist".to_owned(),
+        })),
+        "addsongs" => Some(LaunchScreen::Dialog(Dialog::AddSongs {
+            id: key.parse().unwrap_or(0),
+        })),
+        "language" => Some(LaunchScreen::Dialog(Dialog::Language {
+            key: key.to_owned(),
+            current: None,
+        })),
+        "share" => Some(LaunchScreen::Dialog(Dialog::Share {
+            key: key.to_owned(),
+        })),
+        "sleeptimer" => Some(LaunchScreen::Dialog(Dialog::SleepTimer)),
+        "equaliserdialog" => Some(LaunchScreen::Dialog(Dialog::Equaliser)),
+        "about" => Some(LaunchScreen::Dialog(Dialog::About)),
+        "restore" => Some(LaunchScreen::Dialog(Dialog::RestoreConfirm {
+            file_name: "backup.json".to_owned(),
+            likes: 3,
+            playlists: 2,
+            plays: 42,
+        })),
+        "songmenu" => Some(LaunchScreen::Menu(PopupMenu::Track {
+            key: key.to_owned(),
+        })),
+        "firstrun" => Some(LaunchScreen::Window(WindowDebug::FirstRun)),
+        "scanning" => Some(LaunchScreen::Window(WindowDebug::Scanning)),
+        "empty" => Some(LaunchScreen::Window(WindowDebug::Empty)),
+        "drop" => Some(LaunchScreen::Window(WindowDebug::Drop)),
         _ => None,
     }
 }

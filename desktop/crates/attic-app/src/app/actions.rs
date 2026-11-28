@@ -461,7 +461,13 @@ impl AtticApp {
             }
             AppAction::OpenDialog(dialog) => self.router.open_dialog(dialog),
             AppAction::CloseDialog => self.router.close_dialog(),
-            AppAction::OpenMenu(menu) => self.router.open_menu(menu),
+            AppAction::OpenMenu(menu) => {
+                if let Some(anchor) = menu_anchor(&menu, &self.ctx) {
+                    self.views.song_menu.anchor = anchor;
+                    attic_kit::open_menu(&self.ctx, crate::screens::song_menu::menu_id(), anchor);
+                }
+                self.router.open_menu(menu);
+            }
             AppAction::CloseMenu => self.router.close_menu(),
             AppAction::ConfirmRestore { apply_settings } => {
                 self.confirm_restore(apply_settings);
@@ -664,6 +670,18 @@ impl AtticApp {
                     .open_dialog(Dialog::RestoreProblem(error.to_string()));
             }
         }
+    }
+}
+
+/// Where a keyboard or shell command opens the song menu.
+fn menu_anchor(menu: &PopupMenu, ctx: &egui::Context) -> Option<attic_kit::MenuAnchor> {
+    let at = ctx.input(|input| input.pointer.latest_pos().unwrap_or(egui::Pos2::ZERO));
+    match menu {
+        PopupMenu::Track { .. } | PopupMenu::NowPlaying | PopupMenu::QueueRow { .. } => {
+            Some(attic_kit::MenuAnchor::AtPointer(at))
+        }
+        PopupMenu::Rail => Some(attic_kit::MenuAnchor::AtPointer(egui::pos2(48.0, 108.0))),
+        PopupMenu::Sort | PopupMenu::FolderSort => None,
     }
 }
 

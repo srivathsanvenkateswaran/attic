@@ -600,7 +600,7 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
     let events = RefCell::new(Vec::<UiEvent>::new());
     let events_ref = &events;
     let ctx_ref = &ctx;
-    let window = crate::model::shell::build_window(
+    let mut window = crate::model::shell::build_window(
         app.services.store.onboarding_done().ok().flatten(),
         !snaps.user.liked_keys.is_empty()
             || app
@@ -613,6 +613,21 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
         &snaps.library,
         &snaps.scan,
     );
+    use super::debug_launch::WindowDebug;
+    match app.views.debug_window {
+        Some(WindowDebug::FirstRun) => window = AppWindowState::FirstRun,
+        Some(WindowDebug::Scanning) => {
+            window =
+                AppWindowState::Scanning(crate::model::shell::build_scan_progress(&snaps.scan));
+        }
+        Some(WindowDebug::Empty) => {
+            window = AppWindowState::EmptyLibrary(crate::model::shell::build_empty_library(
+                &snaps.folders,
+                &snaps.library,
+            ));
+        }
+        Some(WindowDebug::Drop) | None => {}
+    }
 
     if matches!(window, AppWindowState::FirstRun) {
         let model = crate::model::settings::onboarding::build(
@@ -707,6 +722,23 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
                     events_ref.borrow_mut().push(UiEvent::Empty(intents));
                 }
                 Page::Home(model) => {
+                    // Home's content starts below the root bar. Search and Library draw their
+                    // own bars; the shell's page slot supplies this one.
+                    let mut settings = false;
+                    attic_kit::root_app_bar(ui, attic_core::strings::APP_NAME, 0.0, |ui| {
+                        settings |= attic_kit::icon_button(
+                            ui,
+                            attic_kit::Symbol::Settings,
+                            attic_core::strings::SETTINGS,
+                            attic_kit::IconButtonOpts::default(),
+                        )
+                        .clicked();
+                    });
+                    if settings {
+                        events_ref.borrow_mut().push(UiEvent::RailActions(vec![
+                            AppAction::Navigate(Route::Settings),
+                        ]));
+                    }
                     let intents = crate::screens::home::show(ui, &model, covers);
                     events_ref.borrow_mut().push(UiEvent::Home(intents));
                 }
