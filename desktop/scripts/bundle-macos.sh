@@ -7,6 +7,9 @@ cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_TARGET_DIR="${ATTIC_TARGET:-$HOME/.cache/attic-desktop-target}"
 export CARGO_TERM_COLOR=never
+# The prebuilt ONNX Runtime objects that ort downloads have LC_BUILD_VERSION minos 13.4.
+# Link every object at that minimum so rustc and cc agree with the archive and the app.
+export MACOSX_DEPLOYMENT_TARGET=13.4
 
 mode="${1:-release}"
 case "$mode" in

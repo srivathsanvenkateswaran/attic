@@ -1,6 +1,6 @@
 # Build and run
 
-Attic Desktop needs Rust 1.90+ and macOS 13+. The desktop workspace lives in `desktop/`.
+Attic Desktop needs Rust 1.90+ and macOS 13.4+, the minimum of the bundled ONNX Runtime. The desktop workspace lives in `desktop/`.
 
 ```
 desktop/scripts/build.sh test

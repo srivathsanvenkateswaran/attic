@@ -59,6 +59,12 @@ jobs:
         with:
           workspaces: desktop
 
+      # The prebuilt ONNX Runtime objects that ort downloads have LC_BUILD_VERSION minos 13.4.
+      # The macOS build and bundle scripts set the same value; set it here for plain cargo too.
+      - name: Set macOS deployment target
+        if: runner.os == 'macOS'
+        run: echo 'MACOSX_DEPLOYMENT_TARGET=13.4' >> "$GITHUB_ENV"
+
       # symphonia-adapter-libopus builds libopus with CMake. The macOS and Windows images normally
       # ship CMake, so check first and install only when it is missing. Ubuntu gets it below.
       - name: Check CMake on macOS

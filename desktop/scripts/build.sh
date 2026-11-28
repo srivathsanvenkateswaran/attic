@@ -14,6 +14,11 @@ cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_TARGET_DIR="${ATTIC_TARGET:-$HOME/.cache/attic-desktop-target}"
 export CARGO_TERM_COLOR=never
+if [ "$(uname -s)" = Darwin ]; then
+  # The prebuilt ONNX Runtime objects that ort downloads have LC_BUILD_VERSION minos 13.4.
+  # Keep rustc and cc on the same minimum as the bundle script and Info.plist.
+  export MACOSX_DEPLOYMENT_TARGET=13.4
+fi
 action="${1:-test}"; shift || true
 scope="${ATTIC_SCOPE:---workspace}"
 mkdir -p .build
