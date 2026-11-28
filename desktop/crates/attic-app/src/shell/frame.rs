@@ -19,7 +19,7 @@ use attic_kit::{
 };
 use egui::{Area, Context, Id, Order, Pos2, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 
-use crate::model::shell::{AnalysisGlyph, AnalysisIndicator, ShellModel};
+use crate::model::shell::{AnalysisCard, AnalysisGlyph, AnalysisIndicator, ShellModel};
 use crate::screens::Covers;
 use crate::services::library::CoverKey;
 
@@ -208,7 +208,7 @@ pub fn show(
         }
     });
 
-    draw_analysis_popover(&ctx, model, &analysis_id, &mut intents);
+    draw_analysis_popover(ui, model, &analysis_id, &mut intents);
 
     if overlay_open {
         Area::new(root_id().with("overlay"))
@@ -362,17 +362,108 @@ fn draw_analysis_indicator(ui: &mut Ui, indicator: &AnalysisIndicator, popover_i
     attic_kit::tooltip(&response, &text, None);
 }
 
-/// The pop-over is 320 wide and hugs its content. All four cards carry the privacy paragraph and
-/// three carry a button; 240 leaves room for a wrapped paragraph at 288 wide.
-const ANALYSIS_POPOVER_H: f32 = 240.0;
+const ANALYSIS_POPOVER_W: f32 = 320.0;
+const ANALYSIS_CONTENT_W: f32 = 288.0;
+const ANALYSIS_PADDING: f32 = 16.0;
 
-fn draw_analysis_popover(
-    ctx: &Context,
-    model: &ShellModel,
-    id: &Id,
+/// Measure one of the pop-over's labels at its actual wrap width and line limit.
+fn analysis_text_height(ui: &Ui, style: TextStyle, text: &str, max_lines: usize) -> f32 {
+    attic_kit::measure_text(ui, style, text, ANALYSIS_CONTENT_W, max_lines).y
+}
+
+/// The content height, before the pop-over's padding. Every gap is the one `draw_analysis_content`
+/// puts between its rows; egui adds eight points of item spacing after each widget.
+fn analysis_content_height(ui: &Ui, card: &AnalysisCard) -> f32 {
+    let mut height =
+        analysis_text_height(ui, TextStyle::TitleMediumEmphasized, &card.title, 4) + 8.0;
+    if let Some(count) = card.count.as_deref() {
+        height += 4.0 + analysis_text_height(ui, TextStyle::BodyMedium, count, 4) + 8.0;
+    }
+    if let Some(note) = card.note.as_deref() {
+        height += analysis_text_height(ui, TextStyle::BodyMedium, note, 4) + 8.0;
+    }
+    height += 14.0 + 10.0 + 8.0;
+    height += 14.0 + analysis_text_height(ui, TextStyle::BodySmall, card.body, 6) + 8.0;
+    if card.button.is_some() {
+        height += 16.0 + 40.0 + 8.0;
+    }
+    height
+}
+
+/// Draw the pop-over's rows into a ui whose width is `ANALYSIS_CONTENT_W`.
+/// Returns the button's rect, or `Rect::NOTHING` for the Done card.
+fn draw_analysis_content(
+    ui: &mut Ui,
+    card: &AnalysisCard,
+    state: &AnalysisIndicator,
     intents: &mut Vec<ShellIntent>,
-) {
-    if !attic_kit::is_popover_open(ctx, *id) {
+) -> Rect {
+    let colors = attic_kit::scheme(ui);
+    attic_kit::text_aligned(
+        ui,
+        TextStyle::TitleMediumEmphasized,
+        &card.title,
+        colors.on_surface,
+        egui::Align::LEFT,
+        4,
+    );
+    if let Some(count) = card.count.as_deref() {
+        ui.add_space(4.0);
+        attic_kit::text_aligned(
+            ui,
+            TextStyle::BodyMedium,
+            count,
+            colors.on_surface_variant,
+            egui::Align::LEFT,
+            4,
+        );
+    }
+    if let Some(note) = &card.note {
+        attic_kit::text_aligned(
+            ui,
+            TextStyle::BodyMedium,
+            note,
+            colors.on_surface_variant,
+            egui::Align::LEFT,
+            4,
+        );
+    }
+    ui.add_space(14.0);
+    let running = matches!(state, AnalysisIndicator::Running(_));
+    attic_kit::wavy_linear_progress(ui, card.fraction, running, None);
+    ui.add_space(14.0);
+    attic_kit::text_aligned(
+        ui,
+        TextStyle::BodySmall,
+        card.body,
+        colors.on_surface_variant,
+        egui::Align::LEFT,
+        6,
+    );
+    let Some(label) = card.button else {
+        return Rect::NOTHING;
+    };
+    ui.add_space(16.0);
+    let opts = ButtonOpts {
+        variant: ButtonVariant::Tonal,
+        size: ButtonSize::Small,
+        ..ButtonOpts::default()
+    };
+    let button = attic_kit::button(ui, label, opts);
+    if button.clicked() {
+        match state {
+            AnalysisIndicator::Running(_) => intents.push(ShellIntent::AnalysisPause),
+            AnalysisIndicator::Paused(_) => intents.push(ShellIntent::AnalysisResume),
+            AnalysisIndicator::Waiting(_) => intents.push(ShellIntent::AnalyseOnBattery),
+            AnalysisIndicator::Done(_) | AnalysisIndicator::Hidden => {}
+        }
+    }
+    button.rect
+}
+
+fn draw_analysis_popover(ui: &mut Ui, model: &ShellModel, id: &Id, intents: &mut Vec<ShellIntent>) {
+    let ctx = ui.ctx().clone();
+    if !attic_kit::is_popover_open(&ctx, *id) {
         return;
     }
     let (AnalysisIndicator::Running(card)
@@ -380,12 +471,13 @@ fn draw_analysis_popover(
     | AnalysisIndicator::Waiting(card)
     | AnalysisIndicator::Done(card)) = &model.analysis
     else {
-        attic_kit::close_popover(ctx);
+        attic_kit::close_popover(&ctx);
         return;
     };
     let window = ctx.viewport_rect();
-    let height = ANALYSIS_POPOVER_H;
-    let size = vec2(320.0, height);
+    let content_height = analysis_content_height(ui, card);
+    let height = (content_height + ANALYSIS_PADDING * 2.0).min(window.height() - 16.0);
+    let size = vec2(ANALYSIS_POPOVER_W, height);
     let rail_foot_y = window.max.y - 16.0 - 40.0;
     let pos = pos2(
         window.min.x + 16.0,
@@ -402,7 +494,7 @@ fn draw_analysis_popover(
         )
     });
     if input.0 || input.1.is_some_and(|point| !rect.contains(point)) {
-        attic_kit::close_popover(ctx);
+        attic_kit::close_popover(&ctx);
         return;
     }
     let state = model.analysis.clone();
@@ -411,79 +503,19 @@ fn draw_analysis_popover(
         .interactable(true)
         .fixed_pos(rect.min)
         .default_size(size)
-        .show(ctx, |ui| {
+        .show(&ctx, |ui| {
             let colors = attic_kit::scheme(ui);
             let corners = egui::CornerRadius::same(16);
             attic_kit::paint_elevation(ui.painter(), rect, corners, attic_kit::Elevation::Level2);
             ui.painter()
                 .rect_filled(rect, corners, colors.surface_container);
-            let content =
-                Rect::from_min_size(rect.min + vec2(16.0, 16.0), vec2(288.0, height - 32.0));
+            let content = Rect::from_min_size(
+                rect.min + vec2(ANALYSIS_PADDING, ANALYSIS_PADDING),
+                vec2(ANALYSIS_CONTENT_W, height - ANALYSIS_PADDING * 2.0),
+            );
             ui.scope_builder(UiBuilder::new().max_rect(content), |ui| {
-                ui.set_clip_rect(rect.shrink(8.0));
-                attic_kit::text_aligned(
-                    ui,
-                    TextStyle::TitleMediumEmphasized,
-                    &card.title,
-                    colors.on_surface,
-                    egui::Align::LEFT,
-                    4,
-                );
-                if let Some(count) = card.count.as_deref() {
-                    ui.add_space(4.0);
-                    attic_kit::text_aligned(
-                        ui,
-                        TextStyle::BodyMedium,
-                        count,
-                        colors.on_surface_variant,
-                        egui::Align::LEFT,
-                        4,
-                    );
-                }
-                if let Some(note) = &card.note {
-                    attic_kit::text_aligned(
-                        ui,
-                        TextStyle::BodyMedium,
-                        note,
-                        colors.on_surface_variant,
-                        egui::Align::LEFT,
-                        4,
-                    );
-                }
-                ui.add_space(14.0);
-                let running = matches!(state, AnalysisIndicator::Running(_));
-                attic_kit::wavy_linear_progress(ui, card.fraction, running, None);
-                ui.add_space(14.0);
-                attic_kit::text_aligned(
-                    ui,
-                    TextStyle::BodySmall,
-                    card.body,
-                    colors.on_surface_variant,
-                    egui::Align::LEFT,
-                    6,
-                );
-                if let Some(label) = card.button {
-                    ui.add_space(16.0);
-                    let opts = ButtonOpts {
-                        variant: ButtonVariant::Tonal,
-                        size: ButtonSize::Small,
-                        ..ButtonOpts::default()
-                    };
-                    if attic_kit::button(ui, label, opts).clicked() {
-                        match state {
-                            AnalysisIndicator::Running(_) => {
-                                intents.push(ShellIntent::AnalysisPause);
-                            }
-                            AnalysisIndicator::Paused(_) => {
-                                intents.push(ShellIntent::AnalysisResume);
-                            }
-                            AnalysisIndicator::Waiting(_) => {
-                                intents.push(ShellIntent::AnalyseOnBattery);
-                            }
-                            AnalysisIndicator::Done(_) | AnalysisIndicator::Hidden => {}
-                        }
-                    }
-                }
+                ui.set_clip_rect(rect);
+                draw_analysis_content(ui, card, &state, intents);
             });
         });
 }
@@ -930,6 +962,35 @@ mod tests {
                 .intents
                 .contains(&ShellIntent::AnalysisPause)
         );
+    }
+
+    #[test]
+    fn the_analysis_popover_button_fits_inside_the_surface() {
+        let ctx = Context::default();
+        attic_kit::theme::install(&ctx);
+        attic_kit::set_app_scheme(&ctx, &attic_kit::Scheme::app(false));
+        let model = model();
+        let AnalysisIndicator::Running(card) = &model.analysis else {
+            panic!("the test model has a running analysis");
+        };
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let height = analysis_content_height(ui, card) + ANALYSIS_PADDING * 2.0;
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(ANALYSIS_POPOVER_W, height));
+            let content = Rect::from_min_size(
+                rect.min + vec2(ANALYSIS_PADDING, ANALYSIS_PADDING),
+                vec2(ANALYSIS_CONTENT_W, height - ANALYSIS_PADDING * 2.0),
+            );
+            let button = ui
+                .scope_builder(UiBuilder::new().max_rect(content), |ui| {
+                    draw_analysis_content(ui, card, &model.analysis, &mut Vec::new())
+                })
+                .inner;
+            assert!(
+                rect.contains_rect(button),
+                "button {button:?} lies outside the pop-over {rect:?}"
+            );
+        });
+        output.drop_without_applying_deltas();
     }
 
     #[test]
