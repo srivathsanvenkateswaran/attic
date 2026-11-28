@@ -177,9 +177,9 @@ impl Mixer {
         }
     }
 
-    /// Pauses when the output device goes away. The reason is reported in an Error event and the
-    /// shared state changes through `playing = false`.
-    pub fn device_lost(&mut self, reason: &str, events: &mut Vec<EngineEvent>) {
+    /// Pauses when the output device goes away. The position and the current voice are kept, so
+    /// the player can resume on the new route from where it stopped.
+    pub fn output_lost(&mut self, reason: &str, events: &mut Vec<EngineEvent>) {
         self.device_lost = Some(reason.to_owned());
         self.wants_play = false;
         self.ramp.target = 0.0;
@@ -187,12 +187,9 @@ impl Mixer {
         self.fade = None;
         self.state.playing = false;
         self.state.in_transition = false;
-        if let Some(key) = self.current.as_ref().map(|v| v.key.clone()) {
-            events.push(EngineEvent::Error {
-                key,
-                message: format!("audio output stopped: {reason}"),
-            });
-        }
+        events.push(EngineEvent::OutputLost {
+            reason: reason.to_owned(),
+        });
         self.state_dirty = true;
     }
 

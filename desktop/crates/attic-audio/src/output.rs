@@ -42,14 +42,89 @@ pub enum OutputError {
 pub enum OutputChange {
     /// The stream is still on the default device.
     None,
-    /// The default device (or its format) changed; the stream was reopened on it.
+    /// The default device (or its format) changed while the old device was still there; the stream
+    /// was reopened and playback carries on.
     Reopened(OutputFormat, Producer<f32>),
-    /// The device in use went away.
+    /// The device in use went away. The stream was reopened on the new default, but playback must
+    /// stay paused until the player asks for it. The reason is for the player to show.
+    ReopenedPaused(OutputFormat, Producer<f32>, String),
+    /// The device in use went away and no stream could be opened on the new default.
     Lost(String),
+}
+
+/// The route decision for one poll. Kept separate from the host so the case that matters here —
+/// a device being removed rather than added — can be tested without an audio device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OutputDecision {
+    Keep,
+    SwitchAndKeepPlaying,
+    SwitchAndPause,
+    Lost,
+}
+
+/// `default_changed` is true when the default device or its format differs from the one in use.
+/// `rerouted` is cpal's DeviceChanged signal: the stream's own device is gone, whether or not the
+/// default has moved. `failed` is any other stream error. `previous_id_present` says whether the
+/// device we were using is still listed by the host; a new default with the old device still there
+/// is a device being plugged in, not one being unplugged.
+fn decide_change(
+    default_changed: bool,
+    rerouted: bool,
+    failed: bool,
+    previous_id_present: bool,
+) -> OutputDecision {
+    if rerouted {
+        return OutputDecision::SwitchAndPause;
+    }
+    if failed {
+        return OutputDecision::Lost;
+    }
+    if !default_changed {
+        return OutputDecision::Keep;
+    }
+    if previous_id_present {
+        OutputDecision::SwitchAndKeepPlaying
+    } else {
+        OutputDecision::SwitchAndPause
+    }
+}
+
+/// The buffer sizes to try, in order. The host rejects a fixed size more often than it rejects
+/// its own default, so every host gets a fallback. ALSA's short periods tend to xrun, so Linux
+/// starts with the host's choice and only then tries a larger fixed size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BufferSizeChoice {
+    Fixed(u32),
+    Default,
+}
+
+fn buffer_choices(range: Option<(u32, u32)>) -> Vec<BufferSizeChoice> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut choices = vec![BufferSizeChoice::Default];
+        let allows_1024 = match range {
+            Some((min, max)) => (min..=max).contains(&1_024),
+            None => true,
+        };
+        if allows_1024 {
+            choices.push(BufferSizeChoice::Fixed(1_024));
+        }
+        choices
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let fixed = match range {
+            Some((min, max)) => 256_u32.clamp(min, max),
+            None => 256,
+        };
+        vec![BufferSizeChoice::Fixed(fixed), BufferSizeChoice::Default]
+    }
 }
 
 /// Space for about 0.7 s of stereo audio at 48 kHz. The mixer keeps roughly half that decoded.
 const RING_CAPACITY: usize = 65_536;
+
+const DEVICE_DISCONNECTED: &str = "the output device was disconnected";
 
 /// An output stream and the state needed to notice changes to the system's default device.
 pub struct Output {
@@ -96,13 +171,7 @@ impl Output {
     /// Checks whether the system default has moved or the current device has gone.
     pub fn poll(&mut self) -> OutputChange {
         let rerouted = self.changed.swap(false, Ordering::AcqRel);
-        if !rerouted && self.failed.swap(false, Ordering::AcqRel) {
-            if !self.lost {
-                self.lost = true;
-                return OutputChange::Lost("the output stream reported a device error".to_owned());
-            }
-            return OutputChange::None;
-        }
+        let failed = self.failed.swap(false, Ordering::AcqRel);
         let current = match self.host.default_output_device() {
             Some(device) => device,
             None => return self.lost_once("no default output device"),
@@ -116,27 +185,46 @@ impl Output {
             sample_rate: config.sample_rate(),
             channels: usize::from(config.channels()),
         };
-        if rerouted || id != self.device || format != self.format {
-            self.stream.take();
-            match build(&current) {
-                Ok((stream, new_format, producer, device_id, failed, changed)) => {
-                    self.stream = Some(stream);
-                    self.format = new_format;
-                    self.device = device_id;
-                    self.failed = failed;
-                    self.changed = changed;
-                    self.lost = false;
-                    // The callback now owns a fresh ring; the old producer was dropped with the
-                    // stream. Playback resumes from the mixer's current position.
-                    OutputChange::Reopened(new_format, producer)
-                }
-                Err(err) => {
-                    self.device = id;
-                    self.lost_once(&err.to_string())
+        let default_changed = id != self.device || format != self.format;
+        let previous_id_present = self.device.as_ref().is_none_or(|previous| {
+            self.host.output_devices().is_ok_and(|mut devices| {
+                devices.any(|device| device.id().ok().as_ref() == Some(previous))
+            })
+        });
+        let decision = decide_change(default_changed, rerouted, failed, previous_id_present);
+        match decision {
+            OutputDecision::Keep => OutputChange::None,
+            OutputDecision::Lost => self.lost_once("the output stream reported a device error"),
+            OutputDecision::SwitchAndKeepPlaying | OutputDecision::SwitchAndPause => {
+                let pause = decision == OutputDecision::SwitchAndPause;
+                self.stream.take();
+                match build(&current) {
+                    Ok((stream, new_format, producer, device_id, failed, changed)) => {
+                        self.stream = Some(stream);
+                        self.format = new_format;
+                        self.device = device_id;
+                        self.failed = failed;
+                        self.changed = changed;
+                        self.lost = false;
+                        // The callback now owns a fresh ring; the old producer was dropped with the
+                        // stream. A removed device leaves the mixer paused at its current position;
+                        // a newly plugged-in one carries on playing.
+                        if pause {
+                            OutputChange::ReopenedPaused(
+                                new_format,
+                                producer,
+                                DEVICE_DISCONNECTED.to_owned(),
+                            )
+                        } else {
+                            OutputChange::Reopened(new_format, producer)
+                        }
+                    }
+                    Err(err) => {
+                        self.device = id;
+                        self.lost_once(&err.to_string())
+                    }
                 }
             }
-        } else {
-            OutputChange::None
         }
     }
 
@@ -163,16 +251,35 @@ fn build(device: &cpal::Device) -> Result<BuiltStream, OutputError> {
     let config = device
         .default_output_config()
         .map_err(|e| OutputError::Config(e.to_string()))?;
+    let range = match config.buffer_size() {
+        cpal::SupportedBufferSize::Range { min, max } => Some((*min, *max)),
+        cpal::SupportedBufferSize::Unknown => None,
+    };
+    let mut last_error = None;
+    for choice in buffer_choices(range) {
+        match try_build(device, &config, choice) {
+            Ok(built) => return Ok(built),
+            Err(err) => last_error = Some(err),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| OutputError::Stream("no usable buffer size".to_owned())))
+}
+
+fn try_build(
+    device: &cpal::Device,
+    config: &cpal::SupportedStreamConfig,
+    choice: BufferSizeChoice,
+) -> Result<BuiltStream, OutputError> {
+    let buffer_size = match choice {
+        BufferSizeChoice::Fixed(frames) => cpal::BufferSize::Fixed(frames),
+        BufferSizeChoice::Default => cpal::BufferSize::Default,
+    };
     let sample_format = config.sample_format();
-    let mut stream_config = StreamConfig {
+    let stream_config = StreamConfig {
         channels: config.channels(),
         sample_rate: config.sample_rate(),
-        buffer_size: cpal::BufferSize::Default,
+        buffer_size,
     };
-    if let cpal::SupportedBufferSize::Range { min, max } = config.buffer_size() {
-        let preferred = 256;
-        stream_config.buffer_size = cpal::BufferSize::Fixed(preferred.clamp(*min, *max));
-    }
     let id = device.id().ok();
     let (producer, mut consumer) = RingBuffer::<f32>::new(RING_CAPACITY);
     let failed = Arc::new(AtomicBool::new(false));
@@ -241,5 +348,86 @@ fn fill_typed<T: SizedSample + FromSample<f32>>(
         for sample in samples {
             *sample = T::from_sample(consumer.pop().unwrap_or(0.0));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BufferSizeChoice, OutputDecision, buffer_choices, decide_change};
+
+    #[test]
+    fn a_removed_device_pauses_but_a_new_one_keeps_playing() {
+        assert_eq!(
+            decide_change(false, false, false, true),
+            OutputDecision::Keep
+        );
+        assert_eq!(
+            decide_change(true, false, false, true),
+            OutputDecision::SwitchAndKeepPlaying
+        );
+        assert_eq!(
+            decide_change(true, false, false, false),
+            OutputDecision::SwitchAndPause
+        );
+        // cpal's DeviceChanged signal means the stream's device is gone even if the old id is
+        // still listed, or if the default has not moved yet.
+        assert_eq!(
+            decide_change(true, true, false, true),
+            OutputDecision::SwitchAndPause
+        );
+        assert_eq!(
+            decide_change(false, true, false, true),
+            OutputDecision::SwitchAndPause
+        );
+        // Any other stream error stops playback; it does not silently move to another device.
+        assert_eq!(decide_change(true, false, true, true), OutputDecision::Lost);
+        assert_eq!(
+            decide_change(false, false, true, false),
+            OutputDecision::Lost
+        );
+        // cpal's device-change signal wins over an accompanying stream error.
+        assert_eq!(
+            decide_change(true, true, true, false),
+            OutputDecision::SwitchAndPause
+        );
+    }
+
+    #[test]
+    fn buffer_choices_follow_the_host() {
+        let choices = buffer_choices(Some((128, 2_048)));
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            choices,
+            vec![BufferSizeChoice::Default, BufferSizeChoice::Fixed(1_024)]
+        );
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(
+            choices,
+            vec![BufferSizeChoice::Fixed(256), BufferSizeChoice::Default]
+        );
+    }
+
+    #[test]
+    fn buffer_choices_fit_a_narrow_range_and_always_offer_a_fallback() {
+        let narrow = buffer_choices(Some((512, 512)));
+        #[cfg(target_os = "linux")]
+        assert_eq!(narrow, vec![BufferSizeChoice::Default]);
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(
+            narrow,
+            vec![BufferSizeChoice::Fixed(512), BufferSizeChoice::Default]
+        );
+
+        let unknown = buffer_choices(None);
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            unknown,
+            vec![BufferSizeChoice::Default, BufferSizeChoice::Fixed(1_024)]
+        );
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(
+            unknown,
+            vec![BufferSizeChoice::Fixed(256), BufferSizeChoice::Default]
+        );
     }
 }
