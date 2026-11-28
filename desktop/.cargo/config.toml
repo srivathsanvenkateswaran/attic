@@ -1,5 +1,0 @@
-# TEMPORARY, remove before the PR: every build on this Mac, from any worktree, shares one target
-# folder so parallel agents can't fill the disk with per-worktree target/ folders.
-# ATTIC_TARGET / CARGO_TARGET_DIR still override it.
-[build]
-target-dir = "/Users/srivathsanv/.cache/attic-target-app"

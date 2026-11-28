@@ -66,12 +66,6 @@ the import is absent, ship nothing extra. Switching to a CPU-only build is the a
 needs an ORT source that this workspace does not download, and there is no Windows machine here to
 verify a locally built library.
 
-## Before release
-
-- Remove `desktop/.cargo/config.toml`. It pins a target folder on the build Mac so parallel agents
-  share one directory; it holds a machine path and must not ship in a release. Set `ATTIC_TARGET`
-  on that machine if a different folder is still needed.
-
 ## Needs a real machine
 
 Listening tests (gapless joins, crossfades, the equaliser), media keys and the system media panel,
