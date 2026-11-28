@@ -49,6 +49,8 @@ pub struct PopoverAnchor(pub Rect);
 struct OverlayState {
     id: Id,
     highlight: usize,
+    /// The frame the overlay was opened on, so the opening click cannot dismiss it.
+    opened_frame: u64,
 }
 
 impl Default for OverlayState {
@@ -56,6 +58,7 @@ impl Default for OverlayState {
         Self {
             id: Id::NULL,
             highlight: 0,
+            opened_frame: 0,
         }
     }
 }
@@ -74,8 +77,16 @@ fn current_overlay(ctx: &Context) -> Option<OverlayState> {
 
 /// Open `id` as the one current menu, anchored under an element.
 pub fn open_menu(ctx: &Context, id: Id, _anchor: MenuAnchor) {
+    let opened_frame = ctx.cumulative_frame_nr();
     ctx.data_mut(|data| {
-        data.insert_temp(overlay_id(), OverlayState { id, highlight: 0 });
+        data.insert_temp(
+            overlay_id(),
+            OverlayState {
+                id,
+                highlight: 0,
+                opened_frame,
+            },
+        );
     });
     ctx.request_repaint();
 }
@@ -98,8 +109,16 @@ pub fn is_menu_open(ctx: &Context, id: Id) -> bool {
 
 /// Open `id` as the one current pop-over.
 pub fn open_popover(ctx: &Context, id: Id, _anchor: Rect) {
+    let opened_frame = ctx.cumulative_frame_nr();
     ctx.data_mut(|data| {
-        data.insert_temp(popover_id(), OverlayState { id, highlight: 0 });
+        data.insert_temp(
+            popover_id(),
+            OverlayState {
+                id,
+                highlight: 0,
+                opened_frame,
+            },
+        );
     });
     ctx.request_repaint();
 }
@@ -591,6 +610,7 @@ pub fn menu(
             }
         });
     if let Some(pointer) = click
+        && state.opened_frame != ui.ctx().cumulative_frame_nr()
         && !rect.contains(pointer)
     {
         clicked_outside = true;
@@ -897,6 +917,71 @@ mod tests {
         assert!(is_menu_open(&ctx, Id::NULL.with("b")));
         close_menu(&ctx);
         assert!(!is_menu_open(&ctx, Id::NULL.with("b")));
+    }
+
+    #[test]
+    fn a_menu_opened_by_a_click_is_not_dismissed_by_that_click() {
+        let ctx = kit_ctx();
+        let button = Id::NULL.with("menu_button");
+        let menu_id = Id::NULL.with("menu_opened_on_click");
+        let anchor = Rect::from_min_size(pos2(100.0, 80.0), Vec2::new(80.0, 32.0));
+        let at = anchor.center();
+        let frame = |input: egui::RawInput| {
+            ctx.run_ui(input, |ui| {
+                let response = ui.interact(anchor, button, Sense::click());
+                if response.clicked() {
+                    open_menu(ui.ctx(), menu_id, MenuAnchor::Under(anchor, Align::Min));
+                }
+                let _ = menu(
+                    ui,
+                    menu_id,
+                    MenuAnchor::Under(anchor, Align::Min),
+                    |items| {
+                        items.item(MenuItem::new("First"));
+                        items.item(MenuItem::new("Second"));
+                    },
+                );
+            })
+            .drop_without_applying_deltas();
+        };
+        let pointer = |pos: Pos2, pressed: bool| egui::RawInput {
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+
+        frame(egui::RawInput::default());
+        frame(egui::RawInput {
+            events: vec![egui::Event::PointerMoved(at)],
+            ..Default::default()
+        });
+        frame(pointer(at, true));
+        frame(pointer(at, false));
+        assert!(
+            is_menu_open(&ctx, menu_id),
+            "the opening click dismissed the menu"
+        );
+
+        frame(egui::RawInput::default());
+        assert!(
+            is_menu_open(&ctx, menu_id),
+            "the menu closed on the next frame"
+        );
+
+        let outside = pos2(500.0, 500.0);
+        frame(pointer(outside, true));
+        frame(pointer(outside, false));
+        assert!(
+            !is_menu_open(&ctx, menu_id),
+            "a later outside click should close"
+        );
     }
 
     fn kit_ctx() -> Context {
