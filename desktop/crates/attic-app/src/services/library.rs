@@ -56,6 +56,8 @@ pub struct FolderState {
     /// The id the scan uses in place of Android's MediaStore volume name. Empty while missing.
     pub volume: String,
     pub missing: bool,
+    /// The folder exists, but the system refused to list it on the last scan.
+    pub denied: bool,
     /// Songs from this folder in the published library.
     pub songs: usize,
 }
@@ -346,6 +348,7 @@ impl LibraryService {
             path: added.path.clone(),
             volume: added.volume.clone(),
             missing: false,
+            denied: false,
             songs: 0,
         });
         self.0
@@ -536,6 +539,7 @@ fn load_folders(store: &Store) -> Result<Folders, LibraryError> {
                 path: root.path.clone(),
                 volume: root.volume.clone(),
                 missing: false,
+                denied: false,
                 songs: 0,
             }),
             Err(error) => {
@@ -544,6 +548,7 @@ fn load_folders(store: &Store) -> Result<Folders, LibraryError> {
                     path: absolute(&path),
                     volume: String::new(),
                     missing: true,
+                    denied: false,
                     songs: 0,
                 });
             }
@@ -627,6 +632,7 @@ fn sync_roots(ctx: &ScanContext) -> (Roots, usize, usize) {
         let _ = folders.roots.remove(&path);
         if let Some(entry) = folders.list.iter_mut().find(|entry| entry.path == path) {
             entry.missing = true;
+            entry.denied = false;
             entry.volume.clear();
             entry.songs = 0;
             reachable -= 1;
@@ -706,8 +712,14 @@ fn run_scan(ctx: &ScanContext) {
         .filter(|key| !new_keys.contains(key.as_str()))
         .count();
 
+    let refused: HashSet<&Path> = result
+        .denied
+        .iter()
+        .map(|folder| folder.path.as_path())
+        .collect();
     let mut folders = ctx.folders.lock();
     for entry in folders.list.iter_mut() {
+        entry.denied = refused.contains(entry.path.as_path());
         entry.songs = library
             .tracks
             .iter()
@@ -1002,6 +1014,34 @@ mod tests {
             Some(-6.48)
         );
         assert!(service.scan_status().done);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_folder_refused_by_the_system_is_marked_denied() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = TestDir::new();
+        let service = test_service(&root);
+        let events = service.subscribe();
+        let denied = root.path().join("Denied");
+        fs::create_dir(&denied).expect("the folder");
+        fs::set_permissions(&denied, fs::Permissions::from_mode(0o000)).expect("no access");
+        assert!(
+            fs::read_dir(&denied).is_err(),
+            "the folder must be unreadable"
+        );
+
+        service.add_folder(&denied).expect("add the folder");
+        wait_until(&events, || {
+            service
+                .folders()
+                .first()
+                .is_some_and(|folder| folder.denied)
+        });
+        assert!(service.folders()[0].denied);
+        assert!(!service.folders()[0].missing);
+        fs::set_permissions(&denied, fs::Permissions::from_mode(0o755)).expect("restore access");
     }
 
     #[test]

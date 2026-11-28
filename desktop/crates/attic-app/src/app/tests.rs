@@ -581,6 +581,35 @@ fn save_tamil_lyrics(app: &AtticApp, key: &str) {
 }
 
 #[test]
+fn the_privacy_settings_action_opens_the_system_pane_on_macos() {
+    use crate::screens::first_run::EmptyIntent;
+
+    let url = "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders";
+    let mut app = test_app();
+    super::intents::apply(
+        &mut app,
+        vec![
+            super::intents::UiEvent::Empty(vec![EmptyIntent::OpenPrivacySettings]),
+            super::intents::UiEvent::Home(vec![crate::screens::home::Intent::OpenPrivacySettings]),
+        ],
+    );
+    if cfg!(target_os = "macos") {
+        assert_eq!(
+            app.actions
+                .iter()
+                .filter_map(|action| match action {
+                    AppAction::OpenUrl(link) => Some(link.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            vec![url, url]
+        );
+    } else {
+        assert!(app.actions.is_empty());
+    }
+}
+
+#[test]
 fn choosing_a_sleep_timer_posts_its_message() {
     use crate::screens::dialogs::SleepTimerIntent;
     use attic_core::sleep_timer::SleepChoice;

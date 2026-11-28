@@ -1298,6 +1298,7 @@ mod tests {
             path: PathBuf::from(format!("/Users/me/Music/{name}")),
             volume: String::new(),
             missing,
+            denied: false,
             songs: 12,
         }
     }

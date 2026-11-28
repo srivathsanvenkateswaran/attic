@@ -27,7 +27,7 @@ use crate::screens::song_menu::SongMenuIntent;
 use crate::services::player::RadioSeed;
 
 use super::AtticApp;
-use super::actions::{AppAction, PRIVACY_URL};
+use super::actions::{AppAction, PRIVACY_SETTINGS_URL};
 use super::state::SongMenuContext;
 
 /// What a frame asked for. Each variant holds one screen's intents, so the mapping stays beside the
@@ -360,7 +360,12 @@ fn home(app: &mut AtticApp, events: Vec<crate::screens::home::Intent>) {
                 app.views.settings.scroll_to = None;
                 act(app, AppAction::Navigate(Route::Settings));
             }
-            Intent::OpenPrivacySettings => act(app, AppAction::OpenUrl(PRIVACY_URL.to_owned())),
+            Intent::OpenPrivacySettings => {
+                // The pane only exists on macOS; other systems get the generic explanation and no link.
+                if cfg!(target_os = "macos") {
+                    act(app, AppAction::OpenUrl(PRIVACY_SETTINGS_URL.to_owned()));
+                }
+            }
             Intent::DismissFolderProblem { key } => {
                 app.ctx.data_mut(|data| {
                     data.insert_temp(egui::Id::NULL.with("home/dismissed_folder_problem"), key);
@@ -1080,7 +1085,9 @@ fn empty(app: &mut AtticApp, events: Vec<EmptyIntent>) {
             }
             EmptyIntent::LibrarySettings => act(app, AppAction::Navigate(Route::Settings)),
             EmptyIntent::OpenPrivacySettings => {
-                act(app, AppAction::OpenUrl(PRIVACY_URL.to_owned()))
+                if cfg!(target_os = "macos") {
+                    act(app, AppAction::OpenUrl(PRIVACY_SETTINGS_URL.to_owned()));
+                }
             }
         }
     }

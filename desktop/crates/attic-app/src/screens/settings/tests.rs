@@ -122,12 +122,14 @@ fn settings_model() -> settings_model::SettingsState {
             path: PathBuf::from("/Users/me/Music"),
             volume: String::new(),
             missing: false,
+            denied: false,
             songs: 1204,
         },
         FolderState {
             path: PathBuf::from("/Volumes/Gone/Late Night"),
             volume: String::new(),
             missing: true,
+            denied: false,
             songs: 0,
         },
     ];

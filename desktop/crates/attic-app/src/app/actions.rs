@@ -20,6 +20,9 @@ use super::AtticApp;
 pub(crate) const HELP_URL: &str = "https://github.com/srivathsanvenkateswaran/attic/wiki";
 pub(crate) const PRIVACY_URL: &str =
     "https://github.com/srivathsanvenkateswaran/attic/blob/main/PRIVACY.md";
+/// macOS's Files and Folders privacy pane, where folder access is granted.
+pub(crate) const PRIVACY_SETTINGS_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders";
 pub(crate) const ISSUES_URL: &str = "https://github.com/srivathsanvenkateswaran/attic/issues";
 
 /// One intent from a screen, a keyboard shortcut, a menu or a tray click.

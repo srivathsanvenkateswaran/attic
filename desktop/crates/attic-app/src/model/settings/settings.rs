@@ -689,12 +689,14 @@ mod tests {
                 path: PathBuf::from("/Users/me/Music/Hindi"),
                 volume: String::new(),
                 missing: false,
+                denied: false,
                 songs: 1_204,
             },
             FolderState {
                 path: PathBuf::from("/Volumes/Gone/Music"),
                 volume: String::new(),
                 missing: true,
+                denied: false,
                 songs: 0,
             },
         ];

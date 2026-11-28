@@ -1036,6 +1036,7 @@ mod tests {
             path: PathBuf::from("/music/Hindi"),
             volume: String::new(),
             missing: true,
+            denied: false,
             songs: 0,
         });
         let model = fixture.build();
