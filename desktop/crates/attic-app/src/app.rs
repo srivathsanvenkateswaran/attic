@@ -157,13 +157,8 @@ impl AtticApp {
                 None
             }
         };
-        let tray = match Tray::new() {
-            Ok(tray) => Some(tray),
-            Err(error) => {
-                log::warn!("cannot build the menu-bar item: {error}");
-                None
-            }
-        };
+        attic_platform::dialogs::set_parent(cc);
+        let tray = attic_platform::tray::new_without_crash();
         let media = match MediaControls::new("Attic", window_hwnd(cc)) {
             Ok(media) => Some(media),
             Err(error) => {

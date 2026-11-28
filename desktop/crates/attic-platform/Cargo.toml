@@ -20,6 +20,7 @@ thiserror.workspace = true
 log.workspace = true
 image.workspace = true
 raw-window-handle = "0.6"
+dunce = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -36,14 +37,18 @@ windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_Power",
     "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_System_Com",
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # MPRIS over zbus: pure Rust, so no libdbus headers are needed to build the media controls.
 souvlaki = { workspace = true, features = ["use_zbus"] }
 zbus = "5"
-# The AppIndicator backend drives GTK on Linux. The tray needs an event loop alongside winit's.
-gtk = "0.19"
+# KSNI runs its D-Bus service on a worker thread; GTK and libappindicator are not needed.
+tray-icon = { workspace = true, features = ["ksni"] }
+arboard = { version = "3.7", features = ["wayland-data-control"] }
 
 [dev-dependencies]
 eframe.workspace = true

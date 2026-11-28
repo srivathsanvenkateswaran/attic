@@ -72,17 +72,35 @@ fn power_status_on_ac(ac_line_status: u8, battery_flag: u8) -> Option<bool> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SupplyKind {
     Mains,
+    Usb,
     Battery,
     Other,
 }
 
-/// Reads a sysfs `type` file. AC adapters and mains supplies count as mains.
+/// Reads a sysfs `type` file. AC adapters, mains supplies and USB chargers count as mains.
 #[cfg(any(test, target_os = "linux"))]
 fn supply_kind(text: &str) -> SupplyKind {
     match text.trim() {
         "AC" | "Mains" => SupplyKind::Mains,
+        "USB" | "USB_PD" => SupplyKind::Usb,
         "Battery" => SupplyKind::Battery,
         _ => SupplyKind::Other,
+    }
+}
+
+/// Peripheral batteries have `scope=Device`; they say nothing about the machine's own power.
+#[cfg(any(test, target_os = "linux"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SupplyScope {
+    System,
+    Device,
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn supply_scope(text: &str) -> SupplyScope {
+    match text.trim() {
+        "Device" => SupplyScope::Device,
+        _ => SupplyScope::System,
     }
 }
 
@@ -96,50 +114,59 @@ fn supply_online(text: &str) -> Option<bool> {
     }
 }
 
-/// Mains online wins; an offline mains line or a battery means the machine is on battery. Supplies
-/// that say nothing give no answer.
+/// Mains or USB power online wins; an offline mains line or a system battery means the machine is
+/// on battery. Device-scoped supplies and supplies that say nothing give no answer.
 #[cfg(any(test, target_os = "linux"))]
-fn supplies_on_ac(supplies: &[(SupplyKind, Option<bool>)]) -> Option<bool> {
-    if supplies
+fn supplies_on_ac(supplies: &[(SupplyKind, SupplyScope, Option<bool>)]) -> Option<bool> {
+    let system: Vec<_> = supplies
         .iter()
-        .any(|(kind, online)| *kind == SupplyKind::Mains && *online == Some(true))
-    {
+        .filter(|(_, scope, _)| *scope == SupplyScope::System)
+        .collect();
+    if system.iter().any(|(kind, _, online)| {
+        (*kind == SupplyKind::Mains || *kind == SupplyKind::Usb) && *online == Some(true)
+    }) {
         return Some(true);
     }
-    if supplies
+    if system
         .iter()
-        .any(|(kind, online)| *kind == SupplyKind::Mains && online.is_some())
-        || supplies
+        .any(|(kind, _, online)| *kind == SupplyKind::Mains && online.is_some())
+        || system
             .iter()
-            .any(|(kind, _)| *kind == SupplyKind::Battery)
+            .any(|(kind, _, _)| *kind == SupplyKind::Battery)
     {
         return Some(false);
     }
     None
 }
 
-#[cfg(target_os = "linux")]
-fn linux_on_ac_power() -> Option<bool> {
+#[cfg(any(test, target_os = "linux"))]
+fn supplies_from_dir(
+    root: &std::path::Path,
+) -> Option<Vec<(SupplyKind, SupplyScope, Option<bool>)>> {
     use std::fs;
-    use std::path::Path;
 
     let mut supplies = Vec::new();
-    for entry in fs::read_dir(Path::new("/sys/class/power_supply"))
-        .ok()?
-        .flatten()
-    {
+    for entry in fs::read_dir(root).ok()?.flatten() {
         let path = entry.path();
         let kind = supply_kind(&fs::read_to_string(path.join("type")).unwrap_or_default());
+        let scope = supply_scope(&fs::read_to_string(path.join("scope")).unwrap_or_default());
         let online = supply_online(&fs::read_to_string(path.join("online")).unwrap_or_default());
-        supplies.push((kind, online));
+        supplies.push((kind, scope, online));
     }
+    Some(supplies)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_on_ac_power() -> Option<bool> {
+    let supplies = supplies_from_dir(std::path::Path::new("/sys/class/power_supply"))?;
     supplies_on_ac(&supplies)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        SupplyKind, pmset_on_ac, power_status_on_ac, supplies_on_ac, supply_kind, supply_online,
+        SupplyKind, pmset_on_ac, power_status_on_ac, supplies_from_dir, supplies_on_ac,
+        supply_kind, supply_online,
     };
 
     #[test]
@@ -162,7 +189,7 @@ mod tests {
         assert_eq!(supply_kind("AC\n"), SupplyKind::Mains);
         assert_eq!(supply_kind("Mains\n"), SupplyKind::Mains);
         assert_eq!(supply_kind("Battery\n"), SupplyKind::Battery);
-        assert_eq!(supply_kind("USB\n"), SupplyKind::Other);
+        assert_eq!(supply_kind("USB\n"), SupplyKind::Usb);
         assert_eq!(supply_online("1\n"), Some(true));
         assert_eq!(supply_online("0\n"), Some(false));
         assert_eq!(supply_online(""), None);
@@ -170,18 +197,96 @@ mod tests {
 
     #[test]
     fn mains_online_wins_over_a_battery() {
+        use super::SupplyScope::System;
         use SupplyKind::{Battery, Mains, Other};
         assert_eq!(
-            supplies_on_ac(&[(Battery, Some(false)), (Mains, Some(true))]),
+            supplies_on_ac(&[(Battery, System, Some(false)), (Mains, System, Some(true))]),
             Some(true)
         );
         assert_eq!(
-            supplies_on_ac(&[(Battery, Some(true)), (Mains, Some(false))]),
+            supplies_on_ac(&[(Battery, System, Some(true)), (Mains, System, Some(false))]),
             Some(false)
         );
-        assert_eq!(supplies_on_ac(&[(Battery, Some(true))]), Some(false));
-        assert_eq!(supplies_on_ac(&[(Mains, Some(false))]), Some(false));
-        assert_eq!(supplies_on_ac(&[(Mains, None), (Other, None)]), None);
+        assert_eq!(
+            supplies_on_ac(&[(Battery, System, Some(true))]),
+            Some(false)
+        );
+        assert_eq!(supplies_on_ac(&[(Mains, System, Some(false))]), Some(false));
+        assert_eq!(
+            supplies_on_ac(&[(Mains, System, None), (Other, System, None)]),
+            None
+        );
         assert_eq!(supplies_on_ac(&[]), None);
+    }
+
+    #[test]
+    fn device_scoped_batteries_are_not_the_desktop_battery() {
+        use super::SupplyScope::{Device, System};
+        use SupplyKind::{Battery, Mains};
+        // A Bluetooth mouse or a controller must not stop analysis on a plugged-in desktop.
+        assert_eq!(
+            supplies_on_ac(&[(Battery, Device, Some(true)), (Mains, System, Some(true))]),
+            Some(true)
+        );
+        assert_eq!(supplies_on_ac(&[(Battery, Device, Some(true))]), None);
+    }
+
+    #[test]
+    fn online_usb_supplies_count_as_mains() {
+        use super::SupplyScope::System;
+        use SupplyKind::Usb;
+        assert_eq!(supply_kind("USB\n"), Usb);
+        assert_eq!(supply_kind("USB_PD\n"), Usb);
+        assert_eq!(supplies_on_ac(&[(Usb, System, Some(true))]), Some(true));
+        assert_eq!(supplies_on_ac(&[(Usb, System, Some(false))]), None);
+    }
+
+    #[test]
+    fn fake_sysfs_trees_report_mains_and_battery() {
+        use std::fs;
+
+        fn supply(root: &std::path::Path, name: &str, files: &[(&str, &str)]) {
+            let dir = root.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            for (file, text) in files {
+                fs::write(dir.join(file), text).unwrap();
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        supply(
+            root.path(),
+            "mouse",
+            &[("type", "Battery\n"), ("scope", "Device\n")],
+        );
+        supply(
+            root.path(),
+            "AC",
+            &[
+                ("type", "Mains\n"),
+                ("scope", "System\n"),
+                ("online", "1\n"),
+            ],
+        );
+        let supplies = supplies_from_dir(root.path()).unwrap();
+        assert_eq!(supplies_on_ac(&supplies), Some(true));
+
+        let root = tempfile::tempdir().unwrap();
+        supply(
+            root.path(),
+            "BAT0",
+            &[("type", "Battery\n"), ("scope", "System\n")],
+        );
+        supply(
+            root.path(),
+            "AC",
+            &[
+                ("type", "Mains\n"),
+                ("scope", "System\n"),
+                ("online", "0\n"),
+            ],
+        );
+        let supplies = supplies_from_dir(root.path()).unwrap();
+        assert_eq!(supplies_on_ac(&supplies), Some(false));
     }
 }

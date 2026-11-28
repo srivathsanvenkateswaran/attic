@@ -125,17 +125,17 @@ struct TrayItems {
 ///
 /// Build this on the main thread, after the winit event loop has started: with eframe, build it in
 /// the app creator passed to `run_native`, which runs from the first `StartCause::Init`. Windows
-/// needs a message loop on that thread; Linux needs the same and, for tray-icon's default
-/// AppIndicator backend, GTK 3 and libappindicator installed (enable the `ksni` feature to use
-/// D-Bus instead). AppKit status items and muda menus are main-thread only on macOS; don't move
-/// this type to a worker.
+/// needs a message loop on that thread. Linux uses tray-icon's KSNI backend, whose D-Bus service
+/// runs on a worker thread and needs neither GTK 3 nor libappindicator; the fallback menu is drawn
+/// by the app. AppKit status items and muda menus are main-thread only on macOS; don't move this
+/// type to a worker.
 ///
 /// The app installs one global [`MenuEvent`] handler and one
 /// [`TrayIconEvent::set_event_handler`] handler. Both wake the event loop; the app forwards each
 /// event here (and menu events to [`crate::menus::AppMenu`]) from `update` on the main thread and
 /// reads actions from [`Tray::actions`]. A left click emits [`TrayAction::TogglePopover`]; a right
-/// click opens the fallback menu, which the OS handles. On the Linux AppIndicator backend no click
-/// event is delivered, so a click opens that menu instead, as the spec requires.
+/// click opens the fallback menu, which the OS handles. KSNI sends a left click on activate, so the
+/// mini player toggles there as it does on macOS.
 pub struct Tray {
     // Kept alive: dropping the last handle removes the status item or tray icon.
     icon: TrayIcon,
@@ -152,11 +152,33 @@ enum Change {
     Enabled(bool),
 }
 
+/// Builds the tray, turning an error or a panic into "no tray" and a log line. A missing system
+/// library on Linux or a failed AppKit call on macOS must not take the app down in eframe's
+/// creation callback.
+pub fn new_without_crash() -> Option<Tray> {
+    no_tray_on_panic("menu-bar item", Tray::new)
+}
+
+fn no_tray_on_panic<T, E: std::fmt::Display>(
+    name: &str,
+    build: impl FnOnce() -> std::result::Result<T, E>,
+) -> Option<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(build)) {
+        Ok(Ok(tray)) => Some(tray),
+        Ok(Err(error)) => {
+            log::warn!("cannot build the {name}: {error}");
+            None
+        }
+        Err(_) => {
+            log::warn!("building the {name} panicked; continuing without it");
+            None
+        }
+    }
+}
+
 impl Tray {
     /// Creates the status item and its fallback menu. See the type docs for thread requirements.
     pub fn new() -> Result<Self> {
-        #[cfg(target_os = "linux")]
-        crate::linux_tray::ensure_gtk_loop();
         let items = TrayItems {
             play_pause: MenuItem::with_id(ID_PLAY_PAUSE, strings::PLAY, false, None),
             next: MenuItem::with_id(ID_NEXT, strings::NEXT, false, None),
@@ -344,6 +366,26 @@ mod tests {
             liked: false,
             recent_albums: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_failed_or_panicking_builder_leaves_no_tray() {
+        assert_eq!(
+            no_tray_on_panic("test item", || -> std::result::Result<u8, &str> {
+                Err("not available")
+            }),
+            None
+        );
+        assert_eq!(
+            no_tray_on_panic("test item", || -> std::result::Result<u8, &str> {
+                panic!("missing library")
+            }),
+            None
+        );
+        assert_eq!(
+            no_tray_on_panic("test item", || -> std::result::Result<u8, &str> { Ok(7) }),
+            Some(7)
+        );
     }
 
     #[test]

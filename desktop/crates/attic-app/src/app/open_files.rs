@@ -35,6 +35,12 @@ pub fn start(app_id: &str) -> bool {
 
 /// Wakes egui once the context exists and turns each request into actions.
 pub fn pump(app: &mut AtticApp) {
+    while let Some(error) = attic_platform::reveal::try_take_error() {
+        log::warn!("file manager reported: {error}");
+        app.router
+            .snackbar(strings::DESKTOP_SHOW_IN_FILE_MANAGER_FAILED);
+    }
+
     let mut guard = INSTANCE.lock();
     let Some(files) = guard.as_mut() else {
         return;
@@ -49,6 +55,13 @@ pub fn pump(app: &mut AtticApp) {
 
     while let Some(request) = files.try_recv() {
         log::info!("received {} opened path(s)", request.paths.len());
+        if request.show {
+            app.ctx
+                .send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            app.ctx
+                .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            app.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
         for path in request.paths {
             log::info!("opened path: {}", path.display());
             if path.is_dir() {
