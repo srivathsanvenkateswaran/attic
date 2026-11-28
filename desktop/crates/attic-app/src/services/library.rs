@@ -89,6 +89,8 @@ pub struct ScanStatus {
     pub running: bool,
     /// True after a scan has finished, until the next one starts.
     pub done: bool,
+    /// When the last successful scan finished, as milliseconds since the Unix epoch.
+    pub last_scan_at: Option<i64>,
 }
 
 /// Where a cover request gets its image.
@@ -723,6 +725,7 @@ fn run_scan(ctx: &ScanContext) {
     status.songs_removed = removed;
     status.running = false;
     status.done = true;
+    status.last_scan_at = Some(jiff::Timestamp::now().as_millisecond());
     publish_status(ctx, status);
     emit(
         &ctx.subscribers,

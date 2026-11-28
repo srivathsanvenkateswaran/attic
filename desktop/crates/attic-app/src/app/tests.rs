@@ -10,8 +10,9 @@ use attic_store::Store;
 use attic_store::settings::ThemeMode;
 use egui::{Event, Key, Modifiers, Pos2, Vec2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 
-use crate::route::{Overlay, Route, Tab};
+use crate::route::{Dialog, Overlay, PopupMenu, Route, Tab};
 use crate::services::Services;
 use crate::services::player::PlayerCommand;
 
@@ -20,7 +21,7 @@ use super::{AtticApp, PlatformHandles, WindowState};
 
 static HOME: Once = Once::new();
 
-fn test_app() -> AtticApp {
+fn assembled_app() -> AtticApp {
     HOME.call_once(|| {
         let root = tempfile::tempdir().expect("a temporary home");
         unsafe { std::env::set_var("ATTIC_HOME", root.keep()) };
@@ -29,16 +30,6 @@ fn test_app() -> AtticApp {
     let store = Store::open(Path::new(":memory:")).expect("an in-memory store");
     let services = Services::with_store_and_cache(store, root.path().join("cache"))
         .expect("services with the fixture cache");
-    let folder =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../attic-library/tests/fixtures/Music");
-    services
-        .library
-        .add_folder(&folder)
-        .expect("add the fixture folder");
-    let until = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < until && services.library.library().tracks.is_empty() {
-        thread::sleep(Duration::from_millis(20));
-    }
     AtticApp::assemble(
         services,
         egui::Context::default(),
@@ -59,13 +50,42 @@ fn test_app() -> AtticApp {
     )
 }
 
+fn fixture_folder() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../attic-library/tests/fixtures/Music")
+}
+
+fn wait_for_scan(app: &mut AtticApp) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < until && app.services.library.library().tracks.is_empty() {
+        thread::sleep(Duration::from_millis(20));
+    }
+    super::wiring::pump(app);
+}
+
+fn test_app() -> AtticApp {
+    let mut app = assembled_app();
+    app.services
+        .library
+        .add_folder(&fixture_folder())
+        .expect("add the fixture folder");
+    wait_for_scan(&mut app);
+    app
+}
+
 fn harness(app: AtticApp) -> Harness<'static, AtticApp> {
+    harness_sized(app, 1280.0, 800.0)
+}
+
+fn harness_sized(app: AtticApp, width: f32, height: f32) -> Harness<'static, AtticApp> {
     Harness::builder()
-        .with_size(Vec2::new(1280.0, 800.0))
+        .with_size(Vec2::new(width, height))
         .with_accessibility_check(false)
         .with_context_setup(attic_kit::theme::install)
         .build_ui_state(
             |ui, app: &mut AtticApp| {
+                // The real app receives the same context in `ui` and in `app.ctx`. Keep that true
+                // here too, so kit state opened from actions is visible to the harness.
+                app.ctx = ui.ctx().clone();
                 super::draw::ui(app, ui);
                 super::wiring::drain_actions(app);
             },
@@ -157,6 +177,91 @@ fn an_album_opens_a_detail_page_and_a_song_plays() {
 }
 
 #[test]
+fn debug_collection_screens_pick_the_first_items_after_the_scan() {
+    use super::debug_launch::screen;
+
+    let expected = {
+        let app = test_app();
+        let library = app.services.library.library();
+        vec![
+            (
+                Route::Album(library.albums[0].key.clone()),
+                library.albums[0].tracks.len(),
+            ),
+            (
+                Route::Artist(library.artists[0].key.clone()),
+                library.artists[0].tracks.len(),
+            ),
+            (
+                Route::Folder(library.folders[0].name.clone()),
+                library.folders[0].tracks.len(),
+            ),
+        ]
+    };
+    for (name, (route, songs)) in ["album", "artist", "folder"].into_iter().zip(expected) {
+        let mut app = assembled_app();
+        app.debug.screen = screen(name);
+        super::wiring::apply_debug_launch(&mut app);
+        app.services
+            .library
+            .add_folder(&fixture_folder())
+            .expect("add the fixture folder");
+        wait_for_scan(&mut app);
+        assert_eq!(app.router.current(), &route, "{name}");
+        assert_eq!(
+            super::draw::test_page_song_count(&app),
+            Some(songs),
+            "{name} page songs"
+        );
+    }
+}
+
+#[test]
+fn clicking_fixture_collection_rows_opens_pages_with_songs() {
+    use crate::model::library::LibraryFilter;
+
+    let expected = {
+        let app = test_app();
+        let library = app.services.library.library();
+        vec![
+            (
+                Route::Album(library.albums[0].key.clone()),
+                library.albums[0].tracks.len(),
+            ),
+            (
+                Route::Artist(library.artists[0].key.clone()),
+                library.artists[0].tracks.len(),
+            ),
+            (
+                Route::Folder(library.folders[0].name.clone()),
+                library.folders[0].tracks.len(),
+            ),
+        ]
+    };
+    for ((filter, at), (route, songs)) in [
+        (Some(LibraryFilter::Albums), Pos2::new(220.0, 184.0)),
+        (Some(LibraryFilter::Artists), Pos2::new(220.0, 184.0)),
+        (Some(LibraryFilter::Playlists), Pos2::new(700.0, 184.0)),
+    ]
+    .into_iter()
+    .zip(expected)
+    {
+        let mut app = test_app();
+        app.router.select_tab(Tab::Library);
+        app.views.library_view.filter = filter;
+        let mut h = harness_sized(app, 960.0, 640.0);
+        settle(&mut h);
+        click(&mut h, at);
+        assert_eq!(h.state().router.current(), &route, "{filter:?}");
+        assert_eq!(
+            super::draw::test_page_song_count(h.state()),
+            Some(songs),
+            "{filter:?} page songs"
+        );
+    }
+}
+
+#[test]
 fn overlays_open_and_escape_closes_the_topmost_one() {
     let mut h = harness(test_app());
     settle(&mut h);
@@ -188,6 +293,121 @@ fn overlays_open_and_escape_closes_the_topmost_one() {
         press_key(&mut h, Key::Escape);
         assert!(!h.state().router.has_overlay(overlay));
     }
+}
+
+#[test]
+fn settings_shows_when_the_library_was_last_scanned() {
+    let app = test_app();
+    let summary = super::draw::test_rescan_summary(&app);
+    assert!(summary.starts_with("Last scanned "), "{summary}");
+    assert!(
+        app.services.library.scan_status().last_scan_at.is_some(),
+        "the scan service publishes its finish time"
+    );
+}
+
+#[test]
+fn debug_play_shows_the_song_in_now_playing_and_queues_the_rest() {
+    let mut app = test_app();
+    let title = app.services.library.library().tracks[0].title.clone();
+    app.debug.play = Some(0);
+    app.router.open_overlay(Overlay::NowPlaying);
+    let mut h = harness(app);
+    settle(&mut h);
+    let (shown, up_next) = super::draw::test_overlay_snapshot(h.state());
+    assert_eq!(shown.as_deref(), Some(title.as_str()));
+    assert_eq!(up_next, 5);
+}
+
+#[test]
+fn debug_play_waits_for_the_scan_before_sending_the_queue() {
+    let mut app = assembled_app();
+    app.debug.play = Some(0);
+    super::wiring::apply_debug_launch(&mut app);
+    app.services
+        .library
+        .add_folder(&fixture_folder())
+        .expect("add the fixture folder");
+    wait_for_scan(&mut app);
+    assert!(
+        app.actions.iter().any(|action| matches!(
+            action,
+            AppAction::Play { keys, start_index: 0, .. } if keys.len() == 6
+        )),
+        "the whole fixture library is queued after the scan"
+    );
+}
+
+#[test]
+fn debug_song_menu_and_share_resolve_their_keys_after_the_scan() {
+    use super::debug_launch::screen;
+
+    for (name, expected) in [("songmenu", (true, false)), ("share", (false, true))] {
+        let mut app = assembled_app();
+        app.debug.screen = screen(name);
+        super::wiring::apply_debug_launch(&mut app);
+        app.services
+            .library
+            .add_folder(&fixture_folder())
+            .expect("add the fixture folder");
+        wait_for_scan(&mut app);
+        let key = app.services.library.library().tracks[0].key.clone();
+        match name {
+            "songmenu" => assert_eq!(app.router.menu, Some(PopupMenu::Track { key })),
+            "share" => assert_eq!(app.router.dialog, Some(Dialog::Share { key })),
+            _ => unreachable!(),
+        }
+        let mut h = harness(app);
+        settle(&mut h);
+        assert_eq!(
+            super::draw::test_popup_models(h.state()),
+            expected,
+            "{name}"
+        );
+        assert_eq!(
+            attic_kit::foundation::menu::is_menu_open(
+                &h.state().ctx,
+                crate::screens::song_menu::menu_id()
+            ),
+            expected.0,
+            "{name} kit menu"
+        );
+    }
+}
+
+#[test]
+fn a_song_row_menu_opens_the_share_dialog() {
+    use crate::model::library::LibraryFilter;
+
+    let mut app = test_app();
+    let title = app.services.library.library().tracks[0].title.clone();
+    app.router.select_tab(Tab::Library);
+    app.views.library_view.filter = Some(LibraryFilter::Songs);
+    let mut h = harness(app);
+    settle(&mut h);
+
+    let more = h
+        .get_all_by_label(&format!("More options for {title}"))
+        .last()
+        .expect("the row's more button")
+        .rect()
+        .center();
+    click(&mut h, more);
+    assert!(h.state().router.menu.is_some());
+    assert!(super::draw::test_popup_models(h.state()).0);
+
+    let share = h
+        .get_all_by_label(attic_core::strings::MENU_SHARE)
+        .last()
+        .expect("the menu's Share item")
+        .rect()
+        .center();
+    click(&mut h, share);
+    assert!(matches!(
+        h.state().router.dialog,
+        Some(Dialog::Share { .. })
+    ));
+    assert!(super::draw::test_popup_models(h.state()).1);
 }
 
 #[test]

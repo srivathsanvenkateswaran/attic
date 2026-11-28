@@ -76,18 +76,25 @@ impl Snapshots {
         let library = app.services.library.library();
         let mut player = app.services.player.state();
         // A screenshot run can ask for a song even where this machine has no audio device, so the
-        // overlays have something to draw. Real playback still comes from the player service.
-        if player.current_key.is_none()
-            && let Some(index) = app.debug.play
+        // overlays have the whole queue to draw. Real playback still comes from the player service;
+        // filling the snapshot also covers a stale player state after a song has finished.
+        if let Some(index) = app.debug.play
             && let Some(track) = library
                 .tracks
                 .get(index.min(library.tracks.len().saturating_sub(1)))
         {
-            player.keys = vec![track.key.clone()];
+            let start = index.min(library.tracks.len() - 1);
+            let same = player.current_key.as_deref() == Some(track.key.as_str());
+            player.keys = library.tracks[start..]
+                .iter()
+                .map(|track| track.key.clone())
+                .collect();
             player.current_index = Some(0);
             player.current_key = Some(track.key.clone());
             player.duration_ms = track.duration_ms;
-            player.position_ms = 0;
+            if !same {
+                player.position_ms = 0;
+            }
         }
         Self {
             library,
@@ -341,7 +348,7 @@ fn build_settings(snaps: &Snapshots, _views: &UiState) -> SettingsState {
         equaliser: &eq_row,
         interests: &snaps.interests,
         backup: &BackupStatus::Idle,
-        last_scan_at: None,
+        last_scan_at: snaps.scan.last_scan_at,
         home: snaps.home.as_deref(),
     })
 }
@@ -584,6 +591,18 @@ fn build_track_menu(app: &AtticApp, snaps: &Snapshots, key: &str) -> Option<Trac
 pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
     app.covers.pump();
     let ctx = ui.ctx().clone();
+    if std::mem::take(&mut app.views.pending_debug_menu)
+        && matches!(
+            app.router.menu,
+            Some(PopupMenu::Track { .. })
+                | Some(PopupMenu::NowPlaying)
+                | Some(PopupMenu::QueueRow { .. })
+        )
+    {
+        let anchor = attic_kit::MenuAnchor::AtPointer(ctx.viewport_rect().center());
+        app.views.song_menu.anchor = anchor;
+        attic_kit::open_menu(&ctx, crate::screens::song_menu::menu_id(), anchor);
+    }
     let snaps = Snapshots::new(app);
     let viewport = ctx.viewport_rect();
 
@@ -996,6 +1015,63 @@ fn draw_collection(
             events_ref.borrow_mut().push(UiEvent::Genre(intents));
         }
     }
+}
+
+/// Test-only view of the models a frame builds, so headless walks can assert what is on screen.
+#[cfg(test)]
+pub(crate) fn test_page_song_count(app: &AtticApp) -> Option<usize> {
+    let snaps = Snapshots::new(app);
+    match build_page(app.router.current(), app.router.tab, &snaps, &app.views) {
+        Page::Album(model) => Some(model.songs.len()),
+        Page::Artist(model) => Some(model.songs.len()),
+        Page::Folder(model) => Some(model.songs.len()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn test_overlay_snapshot(app: &AtticApp) -> (Option<String>, usize) {
+    let snaps = Snapshots::new(app);
+    let overlays = build_overlays(
+        &app.router,
+        &snaps,
+        &app.views,
+        app.ctx.viewport_rect().size(),
+    );
+    let title = overlays
+        .now
+        .and_then(|model| model.track)
+        .map(|track| track.title);
+    let up_next = overlays.queue.map_or(0, |model| model.up_next.len());
+    (title, up_next)
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn test_popup_models(app: &AtticApp) -> (bool, bool) {
+    let snaps = Snapshots::new(app);
+    let key = match &app.router.menu {
+        Some(PopupMenu::Track { key }) => Some(key.clone()),
+        Some(PopupMenu::NowPlaying) => snaps.player.current_key.clone(),
+        Some(PopupMenu::QueueRow { index }) => snaps.player.keys.get(*index).cloned(),
+        _ => None,
+    };
+    let menu = key
+        .as_deref()
+        .is_some_and(|key| build_track_menu(app, &snaps, key).is_some());
+    let dialog =
+        app.router.dialog.as_ref().is_some_and(|dialog| {
+            build_dialog(dialog, &snaps, &app.views, app.elapsed_ms()).is_some()
+        });
+    (menu, dialog)
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn test_rescan_summary(app: &AtticApp) -> String {
+    let snaps = Snapshots::new(app);
+    build_settings(&snaps, &app.views).rescan.summary
 }
 
 fn draw_dialog(

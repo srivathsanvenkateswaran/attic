@@ -11,7 +11,7 @@ use attic_core::open_with::ExternalTrack;
 use attic_platform::dialogs::DialogOutcome;
 use attic_store::settings::WindowSize;
 
-use crate::route::Dialog;
+use crate::route::{Dialog, PopupMenu, Route};
 use crate::services::library::LibraryEvent;
 use crate::services::lyrics::{DownloadResult, LyricsEvent};
 use crate::services::player::{PlayerCommand, PlayerEvent};
@@ -120,8 +120,57 @@ pub fn pump(app: &mut AtticApp) {
     handle_dropped_files(app);
 }
 
+fn fill_key(key: &mut String, value: Option<&String>) {
+    if key.is_empty()
+        && let Some(value) = value
+    {
+        *key = value.clone();
+    }
+}
+
+/// A debug screen can be requested before the first scan has found anything. Fill its empty key
+/// from the scan result, so the route, menu and dialog all look up a real item.
+fn resolve_debug_targets(app: &mut AtticApp, library: &Library) {
+    let track = library.tracks.first().map(|track| &track.key);
+    let album = library.albums.first().map(|album| &album.key);
+    let artist = library.artists.first().map(|artist| &artist.key);
+    let folder = library.folders.first().map(|folder| &folder.name);
+
+    let route = match app.router.current().clone() {
+        Route::Album(mut key) => {
+            fill_key(&mut key, album);
+            Some(Route::Album(key))
+        }
+        Route::Artist(mut key) => {
+            fill_key(&mut key, artist);
+            Some(Route::Artist(key))
+        }
+        Route::Folder(mut key) => {
+            fill_key(&mut key, folder);
+            Some(Route::Folder(key))
+        }
+        _ => None,
+    };
+    if let Some(route) = route {
+        app.router.replace_current(route);
+    }
+    if let Some(PopupMenu::Track { key }) = &mut app.router.menu {
+        fill_key(key, track);
+    }
+    match &mut app.router.dialog {
+        Some(Dialog::Share { key }) | Some(Dialog::Language { key, .. }) => fill_key(key, track),
+        Some(Dialog::PlaylistPicker { keys } | Dialog::AddToPlaylist { keys }) => {
+            if let Some(key) = keys.first_mut() {
+                fill_key(key, track);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Sends one new library snapshot to every service that keeps a copy.
 fn apply_library(app: &mut AtticApp, library: &Library) {
+    resolve_debug_targets(app, library);
     app.services
         .player
         .send(PlayerCommand::SetLibrary(Arc::new(library.clone())));
@@ -299,7 +348,10 @@ pub fn apply_debug_launch(app: &mut AtticApp) {
             super::debug_launch::LaunchScreen::Overlay(overlay) => app.router.open_overlay(overlay),
             super::debug_launch::LaunchScreen::Dialog(Dialog::About) => app.about_window = true,
             super::debug_launch::LaunchScreen::Dialog(dialog) => app.router.open_dialog(dialog),
-            super::debug_launch::LaunchScreen::Menu(menu) => app.router.open_menu(menu),
+            super::debug_launch::LaunchScreen::Menu(menu) => {
+                app.router.open_menu(menu);
+                app.views.pending_debug_menu = true;
+            }
             super::debug_launch::LaunchScreen::Window(window) => {
                 if window == super::debug_launch::WindowDebug::Drop {
                     app.views.drop = Some(crate::screens::first_run::DropOverlay {
