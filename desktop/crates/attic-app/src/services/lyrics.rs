@@ -243,6 +243,7 @@ impl LyricsService {
     }
 
     /// True while a library-wide download is active.
+    #[cfg(test)]
     pub fn is_bulk_running(&self) -> bool {
         self.inner.bulk_running.load(Ordering::SeqCst)
     }

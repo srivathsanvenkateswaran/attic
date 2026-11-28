@@ -10,7 +10,9 @@ use std::{collections::HashMap, sync::Arc, thread};
 
 use attic_analysis::styles::{StyleCodec, StyleLabels};
 use attic_core::genres::Genre;
-use attic_core::{Library, Track, genres as core_genres, library_search, title_cleaner};
+use attic_core::{Library, genres as core_genres};
+#[cfg(test)]
+use attic_core::{Track, library_search, title_cleaner};
 use attic_store::{Change, Result as StoreResult, Store};
 use crossbeam_channel::{Receiver, Sender, select};
 use parking_lot::{Mutex, RwLock};
@@ -42,13 +44,17 @@ impl attic_core::genres::StyleLabels for Labels<'_> {
 /// to call from any thread.
 #[derive(Clone)]
 pub struct Genres {
+    #[cfg(test)]
     store: Store,
+    #[cfg(test)]
     labels: Arc<StyleLabels>,
+    #[cfg(test)]
     model_version: i32,
     snapshot: Arc<RwLock<Option<Arc<Vec<Genre>>>>>,
     pending: Arc<Mutex<Option<Library>>>,
     wake: Sender<()>,
-    shutdown: Sender<()>,
+    // Dropping the last clone closes this channel and stops the worker thread.
+    _shutdown: Sender<()>,
 }
 
 impl Genres {
@@ -71,17 +77,21 @@ impl Genres {
             log::warn!("cannot start genre worker: {error}");
         }
         Self {
+            #[cfg(test)]
             store,
+            #[cfg(test)]
             labels,
+            #[cfg(test)]
             model_version,
             snapshot,
             pending,
             wake,
-            shutdown,
+            _shutdown: shutdown,
         }
     }
 
     /// The model version whose styles are read.
+    #[cfg(test)]
     pub fn model_version(&self) -> i32 {
         self.model_version
     }
@@ -92,6 +102,7 @@ impl Genres {
     }
 
     /// One genre by its normalized key.
+    #[cfg(test)]
     pub fn genre(&self, key: &str) -> Option<Genre> {
         self.genres()?
             .iter()
@@ -100,6 +111,7 @@ impl Genres {
     }
 
     /// A genre's songs, in library order.
+    #[cfg(test)]
     pub fn tracks(&self, key: &str) -> Vec<Track> {
         self.genre(key)
             .map(|genre| genre.tracks)
@@ -108,6 +120,7 @@ impl Genres {
 
     /// Genres whose name matches a Search query. Prefix matches come first, then names that
     /// contain the query, as in `LibrarySearch.matching`.
+    #[cfg(test)]
     pub fn matching(&self, query: &str) -> Vec<Genre> {
         let Some(genres) = self.genres() else {
             return Vec::new();
@@ -126,28 +139,15 @@ impl Genres {
         let _ = self.wake.send(());
     }
 
-    /// The library the last [`Genres::request_rebuild`] handed over, used when analysis writes new
-    /// styles and the screen doesn't need to send the library again.
-    pub fn library(&self) -> Option<Library> {
-        self.pending.lock().clone()
-    }
-
     /// Builds and publishes the index for a library on the calling thread. Use this when the caller
     /// already is on a worker thread, or when a build must finish before reading the snapshot.
+    #[cfg(test)]
     pub fn rebuild(&self, library: &Library) -> StoreResult<()> {
         let built = build_from(&self.store, library, &self.labels, self.model_version)?;
         *self.snapshot.write() = Some(Arc::new(built));
         Ok(())
     }
 
-    /// Rebuilds from the last library handed to [`Genres::request_rebuild`], if there was one.
-    /// Analysis writes send `Change::Analysis`; the worker calls this so new styles show up.
-    pub fn refresh(&self) -> StoreResult<()> {
-        match self.library() {
-            Some(library) => self.rebuild(&library),
-            None => Ok(()),
-        }
-    }
 }
 
 /// Builds the list from tags in the library and styles in the store. The codec scores are converted

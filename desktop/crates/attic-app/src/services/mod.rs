@@ -95,12 +95,6 @@ impl Services {
         Ok(services)
     }
 
-    /// Opens the services against an existing store, using the platform cache folder.
-    pub fn with_store(store: Store) -> Result<Self, ServicesError> {
-        let cache = attic_platform::paths::cache_dir()?;
-        Self::with_store_and_cache(store, cache)
-    }
-
     /// Opens the services with an explicit cache folder, for tests and screenshot runs.
     pub fn with_store_and_cache(
         store: Store,

@@ -195,11 +195,9 @@ enum Command {
 /// progress subscribers; no method waits for a song to finish.
 #[derive(Clone)]
 pub struct AnalysisService {
-    store: Store,
     shared: Arc<Mutex<Shared>>,
     subscribers: Arc<Mutex<Vec<Sender<AnalysisSnapshot>>>>,
     commands: Sender<Command>,
-    power: Arc<dyn PowerSource>,
 }
 
 impl AnalysisService {
@@ -214,6 +212,7 @@ impl AnalysisService {
     }
 
     /// Starts a service with an injected power source, so scheduling can be tested.
+    #[cfg(test)]
     pub fn with_power_source(store: Store, library: Library, power: Arc<dyn PowerSource>) -> Self {
         Self::with_power_source_and_priority(store, library, power, Priority::Background)
     }
@@ -255,11 +254,9 @@ impl AnalysisService {
             log::error!("Could not start the song analysis thread: {error}");
         }
         Self {
-            store,
             shared,
             subscribers,
             commands,
-            power,
         }
     }
 

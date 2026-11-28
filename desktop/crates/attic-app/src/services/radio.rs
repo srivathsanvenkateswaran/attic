@@ -121,6 +121,7 @@ enum Command {
         started: Sender<()>,
         gate: Receiver<()>,
     },
+    #[cfg(test)]
     IsActive {
         context: Option<String>,
         reply: Reply<bool>,
@@ -609,6 +610,7 @@ impl Worker {
         self.publish_seed();
     }
 
+    #[cfg(test)]
     fn is_active(&mut self, context: Option<String>) -> bool {
         if context != self.stopped_context {
             self.stopped_context = None;
@@ -934,6 +936,7 @@ impl Worker {
                 let _ = started.send(());
                 let _ = gate.recv();
             }
+            #[cfg(test)]
             Command::IsActive { context, reply } => {
                 let _ = reply.send(self.is_active(context));
             }
@@ -1158,6 +1161,7 @@ impl RadioController {
     }
 
     /// True while the player is playing this session's context.
+    #[cfg(test)]
     pub fn is_active(&self, context: Option<String>) -> bool {
         self.ask(|reply| Command::IsActive { context, reply }, false)
     }

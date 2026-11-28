@@ -31,7 +31,7 @@ pub fn pump(app: &mut AtticApp) {
     let events: Vec<LibraryEvent> = app.library_rx.try_iter().collect();
     for event in events {
         match event {
-            LibraryEvent::ScanFinished { .. } => {
+            LibraryEvent::ScanFinished => {
                 let library = app.services.library.library();
                 apply_library(app, &library);
                 screenshot::note_change(app);
@@ -42,9 +42,9 @@ pub fn pump(app: &mut AtticApp) {
                 ctx.request_repaint();
             }
             LibraryEvent::ScanStarted
-            | LibraryEvent::ScanProgress(_)
-            | LibraryEvent::ScanFailed(_)
-            | LibraryEvent::FoldersChanged(_) => ctx.request_repaint(),
+            | LibraryEvent::ScanProgress
+            | LibraryEvent::ScanFailed
+            | LibraryEvent::FoldersChanged => ctx.request_repaint(),
         }
     }
 

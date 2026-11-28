@@ -81,10 +81,6 @@ impl Queue {
         self.keys().len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.keys().is_empty()
-    }
-
     pub fn current_index(&self) -> Option<usize> {
         self.shuffle
             .current_key()

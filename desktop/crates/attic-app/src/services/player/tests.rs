@@ -32,7 +32,6 @@ use super::{
 struct FakePort {
     commands: Mutex<Vec<EngineCommand>>,
     events: (Sender<EngineEvent>, Receiver<EngineEvent>),
-    state: Mutex<EngineState>,
 }
 
 impl FakePort {
@@ -41,7 +40,6 @@ impl FakePort {
         Self {
             commands: Mutex::new(Vec::new()),
             events: (tx, rx),
-            state: Mutex::new(EngineState::default()),
         }
     }
 
@@ -63,15 +61,10 @@ impl EnginePort for FakePort {
         self.commands.lock().push(command);
     }
 
-    fn set_fade_curve(&self, _: attic_audio::engine::FadeCurve) {}
-
     fn events(&self) -> &Receiver<EngineEvent> {
         &self.events.1
     }
 
-    fn state(&self) -> EngineState {
-        self.state.lock().clone()
-    }
 }
 
 #[test]

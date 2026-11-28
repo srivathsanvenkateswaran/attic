@@ -12,14 +12,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use attic_analysis::analyzer::LOUDNESS_VERSION;
 use attic_analysis::transition_meter::TRANSITIONS_VERSION;
 use attic_audio::eq::{
-    EqCurve, EqPreset as BuiltInPreset, EqScope, EqTarget, EqualiserState, presets,
+    EqCurve, EqScope, EqTarget, EqualiserState,
 };
+#[cfg(test)]
+use attic_audio::eq::{EqPreset as BuiltInPreset, presets};
 use attic_audio::levelling::{self, LevelTrack, MeasuredLevel, TagGain};
 use attic_core::models::{Library, Track};
 use attic_core::records::{
     EQ_SCOPE_ALBUM, EQ_SCOPE_SONG, EqPreset as PresetRow, EqSetting as SettingRow, SongLoudness,
-    SongTransitions,
 };
+use attic_core::records::SongTransitions;
 use attic_library::tags::ReplayGainTags;
 use attic_store::Store;
 use attic_store::settings::TransitionSetting;
@@ -55,6 +57,7 @@ pub struct UserPreset {
 
 /// A song or album with a curve of its own, as the Settings page lists it.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg(test)]
 pub struct OwnSetting {
     pub target: EqTarget,
     pub title: String,
@@ -365,11 +368,6 @@ impl Equaliser {
         self.bus.subscribe()
     }
 
-    /// Moves when any cached setting moves, as Android's `EqSource.version` does.
-    pub fn version(&self) -> u64 {
-        self.cache.lock().version
-    }
-
     /// The library the app is currently showing. Needed to build album levels and the Settings lists.
     /// Call again after each scan.
     pub fn replace_library(&self, library: Library) {
@@ -451,11 +449,6 @@ impl Equaliser {
             EqScope::Album => EqPill::Album,
             EqScope::Default => EqPill::Default,
         }
-    }
-
-    /// Whether the equaliser applies anything at all.
-    pub fn is_on(&self) -> bool {
-        self.cache.lock().eq.on
     }
 
     /// Turns the equaliser on or off.
@@ -569,6 +562,7 @@ impl Equaliser {
     }
 
     /// The built-in presets, in the order they appear in the editor.
+    #[cfg(test)]
     pub fn built_in_presets(&self) -> &'static [BuiltInPreset] {
         presets()
     }
@@ -600,6 +594,7 @@ impl Equaliser {
     }
 
     /// Albums with their own curve, sorted by name. Albums outside the library are left out.
+    #[cfg(test)]
     pub fn own_album_settings(&self) -> Vec<OwnSetting> {
         let held = self.cache.lock();
         let mut rows: Vec<OwnSetting> = held
@@ -620,6 +615,7 @@ impl Equaliser {
     }
 
     /// Songs with their own curve, sorted by title. Songs outside the library are left out.
+    #[cfg(test)]
     pub fn own_song_settings(&self) -> Vec<OwnSetting> {
         let held = self.cache.lock();
         let mut rows: Vec<OwnSetting> = held
@@ -680,11 +676,6 @@ impl Equaliser {
         .unwrap_or(0.0)
     }
 
-    /// Whether songs are played at a matched loudness.
-    pub fn levelling_on(&self) -> bool {
-        self.cache.lock().levelling
-    }
-
     /// Turns volume levelling on or off.
     pub fn set_levelling(&self, on: bool) -> Result<()> {
         let _gate = self.gate.lock();
@@ -702,11 +693,13 @@ impl Equaliser {
     }
 
     /// What happens between songs, with the chosen crossfade length.
+    #[cfg(test)]
     pub fn transition_setting(&self) -> TransitionSetting {
         self.cache.lock().transition
     }
 
     /// Saves the transition mode and crossfade length.
+    #[cfg(test)]
     pub fn set_transition_setting(&self, setting: TransitionSetting) -> Result<()> {
         let _gate = self.gate.lock();
         if self.cache.lock().transition == setting {
@@ -724,11 +717,13 @@ impl Equaliser {
     }
 
     /// The analysis for `key` at the current version, if the song could be measured.
+    #[cfg(test)]
     pub fn transitions_for(&self, key: &str) -> Option<SongTransitions> {
         self.cache.lock().transitions.get(key).cloned()
     }
 
     /// Reads the store again after a change. Writes through this service already update the cache.
+    #[cfg(test)]
     pub fn refresh(&self) {
         refresh(&self.store, &self.cache, &self.bus, &self.gate);
     }
