@@ -65,6 +65,10 @@ pub enum Dialog {
     PlaylistPicker {
         keys: Vec<String>,
     },
+    /// Add songs to a playlist.
+    AddSongs {
+        id: i64,
+    },
     SleepTimer,
     Equaliser,
     About,

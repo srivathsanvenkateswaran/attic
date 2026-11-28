@@ -5,15 +5,18 @@
 
 mod actions;
 mod debug_launch;
+mod draw;
+mod intents;
 mod keys;
 mod platform;
 mod repaint;
 mod screenshot;
+mod state;
 mod wiring;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use attic_kit::color::Scheme;
 use attic_platform::media_controls::{MediaControls, window_hwnd};
@@ -27,6 +30,7 @@ use parking_lot::Mutex;
 
 use self::screenshot::Screenshot;
 
+use crate::covers::CoverTextures;
 use crate::route::Router;
 use crate::services::Services;
 use crate::services::ServicesError;
@@ -93,6 +97,15 @@ pub struct AtticApp {
     pub lyrics_rx: Receiver<LyricsEvent>,
     pub user_rx: Receiver<()>,
     pub last_progress_repaint: Instant,
+    pub views: state::UiState,
+    pub covers: CoverTextures,
+    /// The action attached to the snackbar's button, if it has one.
+    pub pending_snackbar_action: Option<AppAction>,
+    /// The mark's rect on Windows and Linux, opened on the next frame with the native menu.
+    pub app_menu_rect: Option<egui::Vec2>,
+    /// When the drop overlay goes away.
+    pub drop_until: Option<Instant>,
+    pub clock_started: Instant,
 }
 
 impl AtticApp {
@@ -185,6 +198,7 @@ impl AtticApp {
         let analysis_rx = services.analysis.subscribe();
         let lyrics_rx = services.lyrics.subscribe();
         let user_rx = services.user_data.subscribe_snapshots();
+        let covers = CoverTextures::new(ctx.clone(), services.library.clone());
         Self {
             services,
             router: Router::default(),
@@ -213,6 +227,12 @@ impl AtticApp {
             screenshot: None,
             pending_drops: Arc::new(Mutex::new(Vec::new())),
             last_progress_repaint: Instant::now(),
+            views: state::UiState::default(),
+            covers,
+            pending_snackbar_action: None,
+            app_menu_rect: None,
+            drop_until: None,
+            clock_started: Instant::now(),
         }
     }
 
@@ -266,31 +286,22 @@ impl eframe::App for AtticApp {
             self.services.player.pump_media_controls(media);
         }
         wiring::pump(self);
+        if self.drop_until.is_some_and(|at| Instant::now() >= at) {
+            self.views.drop = None;
+            self.drop_until = None;
+        }
         platform::pump_events(self);
         screenshot::collect(self, ctx);
         repaint::tick(self, ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        let ctx = ui.ctx();
         platform::sync_state(self, self.recap_available);
         track_window(self, frame);
-
-        // A screen flags its own text fields; egui reports a focus id for buttons too.
-        let text_focus = self.text_field_focused;
-        let current_key = self.services.player.state().current_key;
-        let focus_index = self.router.focused_row;
-        keys::handle_input(
-            ctx,
-            &mut self.actions,
-            &self.menu_seen,
-            text_focus,
-            current_key.as_deref(),
-            focus_index,
-        );
-
-        let songs = self.services.library.library().tracks.len();
-        crate::shell::show(ui, &mut self.router, &mut self.actions, songs);
+        if let Some(position) = self.app_menu_rect.take() {
+            platform::show_app_menu(self, frame, position);
+        }
+        draw::ui(self, ui);
         wiring::drain_actions(self);
         screenshot::tick(self);
     }
@@ -300,9 +311,36 @@ impl eframe::App for AtticApp {
             return;
         }
         let mut pending = self.pending_drops.lock();
+        let mut paths = Vec::new();
         for file in raw_input.dropped_files.drain(..) {
-            pending.push(file.path().to_path_buf());
+            let path = file.path().to_path_buf();
+            paths.push(path.clone());
+            pending.push(path);
         }
+        drop(pending);
+        use crate::screens::first_run::{DropKind, DropOverlay};
+        let folders = paths.iter().filter(|path| path.is_dir()).count();
+        let audio = paths.len() - folders;
+        let kind = match (folders > 0, audio > 0) {
+            (true, true) => DropKind::Mixed,
+            (true, false) => DropKind::Folders,
+            (false, true) => DropKind::Audio,
+            (false, false) => DropKind::Unsupported,
+        };
+        let name = if paths.len() == 1 {
+            paths[0]
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| paths[0].to_string_lossy().into_owned())
+        } else {
+            String::new()
+        };
+        self.views.drop = Some(DropOverlay {
+            kind,
+            name,
+            count: paths.len(),
+        });
+        self.drop_until = Some(Instant::now() + Duration::from_secs(2));
         self.ctx.request_repaint();
     }
 

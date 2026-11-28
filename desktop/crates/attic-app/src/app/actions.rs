@@ -10,7 +10,7 @@ use attic_core::backup::Interests;
 use attic_core::open_with::ExternalTrack;
 use attic_core::sleep_timer::SleepChoice;
 use attic_platform::dialogs::PendingDialog;
-use attic_store::settings::ThemeMode;
+use attic_store::settings::{ThemeMode, TransitionMode};
 
 use crate::route::{Dialog, Overlay, PopupMenu, Route, Tab};
 use crate::services::player::{PlayerCommand, RadioSeed, RepeatMode};
@@ -31,6 +31,11 @@ pub enum AppAction {
         start_index: usize,
         context: Option<String>,
     },
+    /// Play a collection shuffled, keeping its first song in place.
+    PlayShuffled {
+        keys: Vec<String>,
+        context: Option<String>,
+    },
     /// Audio files opened from another app or dropped on the window.
     PlayExternal {
         paths: Vec<PathBuf>,
@@ -48,6 +53,10 @@ pub enum AppAction {
         index: usize,
     },
     RemoveAt {
+        index: usize,
+    },
+    /// Put a queue entry directly after the song playing.
+    MoveToPlayNext {
         index: usize,
     },
     Move {
@@ -85,6 +94,11 @@ pub enum AppAction {
     },
     CreatePlaylist {
         name: String,
+    },
+    /// Create a playlist and put the picked songs in it in one step.
+    CreatePlaylistWithSongs {
+        name: String,
+        keys: Vec<String>,
     },
     RenamePlaylist {
         id: i64,
@@ -166,7 +180,12 @@ pub enum AppAction {
         id: i64,
     },
     SetLevelling(bool),
+    SetTransitions(TransitionMode),
+    SetCrossfadeSeconds(i32),
+    SetAutoplay(bool),
     SetTheme(ThemeMode),
+    /// Finish the first run and open the app.
+    FinishOnboarding,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -206,6 +225,13 @@ pub enum AppAction {
     CloseWindow,
     Quit,
     OpenUrl(String),
+
+    // File and image actions the platform layer takes over. Until then they say so.
+    ShowInFolder(PathBuf),
+    CopyFile(PathBuf),
+    SaveFileCopy(PathBuf),
+    CopyRecapImage,
+    SaveRecapImage,
 }
 
 impl AtticApp {
@@ -224,6 +250,17 @@ impl AtticApp {
                         context_name: context,
                         position_ms: 0,
                         shuffle: None,
+                    });
+                }
+            }
+            AppAction::PlayShuffled { keys, context } => {
+                if !keys.is_empty() {
+                    self.services.player.send(PlayerCommand::Play {
+                        keys,
+                        start_index: 0,
+                        context_name: context,
+                        position_ms: 0,
+                        shuffle: Some(true),
                     });
                 }
             }
@@ -252,6 +289,15 @@ impl AtticApp {
             }
             AppAction::RemoveAt { index } => {
                 self.services.player.send(PlayerCommand::RemoveAt { index })
+            }
+            AppAction::MoveToPlayNext { index } => {
+                let keys = self.services.player.state().keys;
+                if let Some(key) = keys.get(index).cloned() {
+                    self.services.player.send(PlayerCommand::RemoveAt { index });
+                    self.services
+                        .player
+                        .send(PlayerCommand::PlayNext { keys: vec![key] });
+                }
             }
             AppAction::Move { from, to } => {
                 self.services.player.send(PlayerCommand::Move { from, to })
@@ -313,6 +359,17 @@ impl AtticApp {
             AppAction::CreatePlaylist { name } => {
                 match self.services.user_data.create_playlist(&name) {
                     Ok(id) => self.router.go(Route::Playlist(id)),
+                    Err(error) => log::warn!("cannot create a playlist: {error}"),
+                }
+            }
+            AppAction::CreatePlaylistWithSongs { name, keys } => {
+                match self.services.user_data.create_playlist(&name) {
+                    Ok(id) => {
+                        if let Err(error) = self.services.user_data.add_to_playlist(id, &keys) {
+                            log::warn!("cannot add songs to the new playlist: {error}");
+                        }
+                        self.router.go(Route::Playlist(id));
+                    }
                     Err(error) => log::warn!("cannot create a playlist: {error}"),
                 }
             }
@@ -445,6 +502,24 @@ impl AtticApp {
                     log::warn!("cannot switch volume levelling: {error}");
                 }
             }
+            AppAction::SetTransitions(mode) => {
+                if let Err(error) = self.services.store.set_transition_mode(mode) {
+                    log::warn!("cannot save the transition mode: {error}");
+                }
+                self.services.player.send(PlayerCommand::SettingsChanged);
+            }
+            AppAction::SetCrossfadeSeconds(seconds) => {
+                if let Err(error) = self.services.store.set_crossfade_seconds(seconds) {
+                    log::warn!("cannot save the crossfade length: {error}");
+                }
+                self.services.player.send(PlayerCommand::SettingsChanged);
+            }
+            AppAction::SetAutoplay(on) => {
+                if let Err(error) = self.services.store.set_autoplay(on) {
+                    log::warn!("cannot save autoplay: {error}");
+                }
+                self.services.player.send(PlayerCommand::SettingsChanged);
+            }
             AppAction::SetTheme(mode) => {
                 if let Err(error) = self.services.store.set_theme_mode(mode) {
                     log::warn!("cannot save the theme: {error}");
@@ -466,6 +541,12 @@ impl AtticApp {
                 self.search_focus = true;
             }
             AppAction::TextFieldFocus(focused) => self.text_field_focused = focused,
+            AppAction::FinishOnboarding => {
+                if let Err(error) = self.services.store.set_onboarding_done(true) {
+                    log::warn!("cannot save the first-run decision: {error}");
+                }
+                self.router.pop_to_root();
+            }
 
             AppAction::AddMusicFolder => {
                 self.pending.folders = Some(attic_platform::dialogs::pick_music_folders());
@@ -529,6 +610,23 @@ impl AtticApp {
             }
             AppAction::Quit => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             AppAction::OpenUrl(url) => open_url(&url),
+            AppAction::ShowInFolder(path)
+            | AppAction::CopyFile(path)
+            | AppAction::SaveFileCopy(path) => self.router.snackbar(attic_core::strings::fmt(
+                attic_core::strings::DESKTOP_PLATFORM_PENDING,
+                &[&path.file_name().map_or_else(
+                    || path.to_string_lossy().into_owned(),
+                    |name| name.to_string_lossy().into_owned(),
+                )],
+            )),
+            AppAction::CopyRecapImage => self.router.snackbar(attic_core::strings::fmt(
+                attic_core::strings::DESKTOP_PLATFORM_PENDING,
+                &[&attic_core::strings::DESKTOP_SHARE_COPY_IMAGE as &dyn std::fmt::Display],
+            )),
+            AppAction::SaveRecapImage => self.router.snackbar(attic_core::strings::fmt(
+                attic_core::strings::DESKTOP_PLATFORM_PENDING,
+                &[&attic_core::strings::DESKTOP_SHARE_SAVE_IMAGE as &dyn std::fmt::Display],
+            )),
         }
     }
 
