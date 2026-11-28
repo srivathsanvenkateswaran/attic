@@ -235,30 +235,21 @@ fn run(
 
         if last_poll.elapsed() >= DEVICE_POLL_INTERVAL {
             last_poll = Instant::now();
-            match output.as_mut() {
-                Some(out) => {
-                    let change = out.poll();
-                    pending_state |= apply_output_change(
-                        &mut sink,
-                        change,
-                        &mut producer,
-                        &mut block,
-                        &mut raised,
-                    );
+            if let Some(change) = output.as_mut().map(Output::poll) {
+                let reaction =
+                    apply_output_change(&mut sink, change, &mut producer, &mut block, &mut raised);
+                pending_state |= reaction.state_due;
+                if reaction.close_output {
+                    // Keep polling so the stream can be reopened. Leaving it in place would leave
+                    // the producer pointing at a ring no callback reads any more.
+                    output = None;
                 }
-                None => {
-                    if let Ok((out, new_format, ring)) = Output::open() {
-                        sink.set_output_format(
-                            new_format.sample_rate,
-                            new_format.channels,
-                            &mut raised,
-                        );
-                        producer = Some(ring);
-                        output = Some(out);
-                        block.resize(BLOCK_FRAMES * new_format.channels, 0.0);
-                        pending_state = true;
-                    }
-                }
+            } else if let Ok((out, new_format, ring)) = Output::open() {
+                sink.set_output_format(new_format.sample_rate, new_format.channels, &mut raised);
+                producer = Some(ring);
+                output = Some(out);
+                block.resize(BLOCK_FRAMES * new_format.channels, 0.0);
+                pending_state = true;
             }
         }
 
@@ -290,34 +281,56 @@ fn run(
     }
 }
 
+/// What the engine does with the output after one host poll. Kept as data so the reaction to a lost
+/// stream can be checked without opening a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OutputReaction {
+    /// A state snapshot is due.
+    state_due: bool,
+    /// The stream was lost and must be dropped so the next poll reopens it.
+    close_output: bool,
+}
+
 /// Applies one host-route change. Shared with the tests so the engine's reaction to a lost device
-/// can be checked without opening an output stream. Returns true when a state snapshot is due.
+/// can be checked without opening an output stream.
 fn apply_output_change(
     sink: &mut mixer::Mixer,
     change: OutputChange,
     producer: &mut Option<Producer<f32>>,
     block: &mut Vec<f32>,
     raised: &mut Vec<EngineEvent>,
-) -> bool {
+) -> OutputReaction {
     match change {
-        OutputChange::None => false,
+        OutputChange::None => OutputReaction {
+            state_due: false,
+            close_output: false,
+        },
         OutputChange::Reopened(format, ring) => {
             sink.set_output_format(format.sample_rate, format.channels, raised);
             *producer = Some(ring);
             block.resize(BLOCK_FRAMES * format.channels, 0.0);
-            true
+            OutputReaction {
+                state_due: true,
+                close_output: false,
+            }
         }
         OutputChange::ReopenedPaused(format, ring, reason) => {
             sink.set_output_format(format.sample_rate, format.channels, raised);
             sink.output_lost(&reason, raised);
             *producer = Some(ring);
             block.resize(BLOCK_FRAMES * format.channels, 0.0);
-            true
+            OutputReaction {
+                state_due: true,
+                close_output: false,
+            }
         }
         OutputChange::Lost(reason) => {
             sink.output_lost(&reason, raised);
             *producer = None;
-            true
+            OutputReaction {
+                state_due: true,
+                close_output: true,
+            }
         }
     }
 }

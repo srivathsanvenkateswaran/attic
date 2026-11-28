@@ -5,9 +5,12 @@
 //! is polled from the engine thread for a new default device, because cpal has no portable
 //! device-change notification that works across all hosts.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::Instant,
 };
 
 use cpal::{
@@ -93,6 +96,77 @@ fn decide_change(
         OutputDecision::SwitchAndKeepPlaying
     } else {
         OutputDecision::SwitchAndPause
+    }
+}
+
+/// How the stream callback treats one cpal error before it reaches the engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ErrorEffect {
+    /// The host reports the error and recovers on its own; playback carries on.
+    Ignore,
+    /// The output route changed; poll the host and decide from `previous_id_present`.
+    Reroute,
+    /// The stream is no longer usable.
+    Fail,
+}
+
+fn classify_error(kind: cpal::ErrorKind) -> ErrorEffect {
+    match kind {
+        cpal::ErrorKind::DeviceChanged => ErrorEffect::Reroute,
+        // ALSA sends every xrun to the callback and then calls prepare() itself. A denied
+        // real-time promotion only costs latency. Neither means the stream was lost.
+        cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied => ErrorEffect::Ignore,
+        _ => ErrorEffect::Fail,
+    }
+}
+
+/// Log the first transient error and then at most one every two seconds. A device that keeps
+/// underrunning can call the callback hundreds of times a second.
+const TRANSIENT_LOG_INTERVAL_MS: u64 = 2_000;
+
+fn transient_due(last_ms: u64, now_ms: u64) -> bool {
+    last_ms == 0 || now_ms.wrapping_sub(last_ms) >= TRANSIENT_LOG_INTERVAL_MS
+}
+
+#[derive(Clone)]
+struct TransientLogs {
+    started: Instant,
+    xrun_ms: Arc<AtomicU64>,
+    realtime_ms: Arc<AtomicU64>,
+}
+
+impl TransientLogs {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            xrun_ms: Arc::new(AtomicU64::new(0)),
+            realtime_ms: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    /// Called from the audio callback. Zero means nothing has been logged; stored times are offset
+    /// by one so the first event cannot collide with that sentinel.
+    fn report(&self, kind: cpal::ErrorKind) {
+        let (slot, message) = match kind {
+            cpal::ErrorKind::Xrun => (
+                &self.xrun_ms,
+                "audio output had a buffer underrun; the device recovered",
+            ),
+            cpal::ErrorKind::RealtimeDenied => (
+                &self.realtime_ms,
+                "audio output could not get real-time scheduling; glitches are more likely",
+            ),
+            _ => return,
+        };
+        let now = self.started.elapsed().as_millis().min(u64::MAX as u128 - 1) as u64 + 1;
+        let last = slot.load(Ordering::Relaxed);
+        if transient_due(last, now)
+            && slot
+                .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        {
+            log::warn!("{message}");
+        }
     }
 }
 
@@ -293,18 +367,17 @@ fn try_build(
     let changed = Arc::new(AtomicBool::new(false));
     let callback_failed = Arc::clone(&failed);
     let callback_changed = Arc::clone(&changed);
+    let callback_transient = TransientLogs::new();
     let channels = usize::from(stream_config.channels);
     let stream = device
         .build_output_stream_raw(
             stream_config,
             sample_format,
             move |data: &mut Data, _info| fill_output(data, &mut consumer, channels, sample_format),
-            move |error| {
-                if error.kind() == cpal::ErrorKind::DeviceChanged {
-                    callback_changed.store(true, Ordering::Relaxed);
-                } else {
-                    callback_failed.store(true, Ordering::Relaxed);
-                }
+            move |error| match classify_error(error.kind()) {
+                ErrorEffect::Ignore => callback_transient.report(error.kind()),
+                ErrorEffect::Reroute => callback_changed.store(true, Ordering::Relaxed),
+                ErrorEffect::Fail => callback_failed.store(true, Ordering::Relaxed),
             },
             None,
         )
@@ -360,7 +433,10 @@ fn fill_typed<T: SizedSample + FromSample<f32>>(
 
 #[cfg(test)]
 mod tests {
-    use super::{BufferSizeChoice, OutputDecision, buffer_choices, decide_change};
+    use super::{
+        BufferSizeChoice, ErrorEffect, OutputDecision, TRANSIENT_LOG_INTERVAL_MS, buffer_choices,
+        classify_error, decide_change, transient_due,
+    };
 
     #[test]
     fn a_removed_device_pauses_but_a_new_one_keeps_playing() {
@@ -401,6 +477,44 @@ mod tests {
             decide_change(true, true, true, false),
             OutputDecision::SwitchAndPause
         );
+    }
+
+    #[test]
+    fn stream_errors_are_classified_before_they_reach_the_engine() {
+        assert_eq!(
+            classify_error(cpal::ErrorKind::DeviceChanged),
+            ErrorEffect::Reroute
+        );
+        // ALSA reports every xrun to the callback before it prepares the device itself, and a
+        // denied real-time promotion leaves the stream usable. Neither may stop playback.
+        assert_eq!(classify_error(cpal::ErrorKind::Xrun), ErrorEffect::Ignore);
+        assert_eq!(
+            classify_error(cpal::ErrorKind::RealtimeDenied),
+            ErrorEffect::Ignore
+        );
+        assert_eq!(
+            classify_error(cpal::ErrorKind::BackendError),
+            ErrorEffect::Fail
+        );
+        assert_eq!(
+            classify_error(cpal::ErrorKind::DeviceNotAvailable),
+            ErrorEffect::Fail
+        );
+        assert_eq!(
+            classify_error(cpal::ErrorKind::StreamInvalidated),
+            ErrorEffect::Fail
+        );
+    }
+
+    #[test]
+    fn transient_output_errors_are_logged_at_most_every_two_seconds() {
+        assert!(transient_due(0, 0));
+        assert!(!transient_due(1, TRANSIENT_LOG_INTERVAL_MS));
+        assert!(transient_due(1, TRANSIENT_LOG_INTERVAL_MS + 1));
+        assert!(!transient_due(
+            TRANSIENT_LOG_INTERVAL_MS,
+            TRANSIENT_LOG_INTERVAL_MS + 1
+        ));
     }
 
     #[test]
