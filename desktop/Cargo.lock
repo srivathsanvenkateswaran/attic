@@ -556,14 +556,18 @@ dependencies = [
  "egui_kittest",
  "embed-resource",
  "env_logger",
+ "image",
  "jiff",
  "log",
+ "muda",
  "parking_lot 0.13.0",
  "rand 0.10.4",
+ "rfd",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tray-icon",
 ]
 
 [[package]]

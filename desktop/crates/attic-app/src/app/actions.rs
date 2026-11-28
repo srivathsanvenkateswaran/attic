@@ -1,0 +1,785 @@
+//! Every user intent a screen can send, and the one dispatcher that applies it to the services.
+//!
+//! A screen never calls a service. It pushes an `AppAction` into the per-frame queue it is given;
+//! the shell drains the queue after drawing and this module calls the real service methods.
+
+use std::path::PathBuf;
+
+use attic_audio::eq::{EqCurve, EqTarget};
+use attic_core::backup::Interests;
+use attic_core::open_with::ExternalTrack;
+use attic_core::sleep_timer::SleepChoice;
+use attic_platform::dialogs::PendingDialog;
+use attic_store::settings::ThemeMode;
+
+use crate::route::{Dialog, Overlay, PopupMenu, Route, Tab};
+use crate::services::player::{PlayerCommand, RadioSeed, RepeatMode};
+
+use super::AtticApp;
+
+pub(crate) const HELP_URL: &str = "https://github.com/srivathsanvenkateswaran/attic/wiki";
+pub(crate) const PRIVACY_URL: &str =
+    "https://github.com/srivathsanvenkateswaran/attic/blob/main/PRIVACY.md";
+pub(crate) const ISSUES_URL: &str = "https://github.com/srivathsanvenkateswaran/attic/issues";
+
+/// One intent from a screen, a keyboard shortcut, a menu or a tray click.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AppAction {
+    // Playing a collection.
+    Play {
+        keys: Vec<String>,
+        start_index: usize,
+        context: Option<String>,
+    },
+    /// Audio files opened from another app or dropped on the window.
+    PlayExternal {
+        paths: Vec<PathBuf>,
+    },
+    PlayNext {
+        keys: Vec<String>,
+    },
+    AddToQueue {
+        keys: Vec<String>,
+    },
+    TogglePlayPause,
+    Next,
+    Previous,
+    JumpTo {
+        index: usize,
+    },
+    RemoveAt {
+        index: usize,
+    },
+    Move {
+        from: usize,
+        to: usize,
+    },
+    ClearUpNext,
+
+    // Transport.
+    SeekTo {
+        position_ms: i64,
+    },
+    SeekBy {
+        delta_ms: i64,
+    },
+    SetVolume {
+        volume: f32,
+    },
+    VolumeUp,
+    VolumeDown,
+    ToggleMute,
+    ToggleShuffle,
+    SetShuffle {
+        on: bool,
+    },
+    CycleRepeat,
+    SetRepeat {
+        mode: RepeatMode,
+    },
+    SetSleepTimer(SleepChoice),
+
+    // The user's library data.
+    ToggleLike {
+        key: String,
+    },
+    CreatePlaylist {
+        name: String,
+    },
+    RenamePlaylist {
+        id: i64,
+        name: String,
+    },
+    DeletePlaylist {
+        id: i64,
+    },
+    AddToPlaylist {
+        id: i64,
+        keys: Vec<String>,
+    },
+    RemoveFromPlaylist {
+        id: i64,
+        key: String,
+    },
+    ReorderPlaylist {
+        id: i64,
+        keys: Vec<String>,
+    },
+    /// The mood, genre and language picks from the interests screen.
+    SaveInterests(Interests),
+    /// A song's language corrected in the language picker.
+    SetTrackLanguage {
+        key: String,
+        language: String,
+    },
+
+    // Radio and mixes.
+    StartRadio {
+        seed: RadioSeed,
+        first_keys: Vec<String>,
+    },
+    StopRadio,
+    SmartShuffle {
+        base_keys: Vec<String>,
+        pick_keys: Vec<String>,
+        context_name: String,
+        keep_current: bool,
+    },
+    StopSmartShuffle,
+
+    // Navigation and layers.
+    Navigate(Route),
+    SelectTab(Tab),
+    Back,
+    OpenOverlay(Overlay),
+    CloseOverlay(Overlay),
+    ToggleOverlay(Overlay),
+    CloseTopmost,
+    OpenDialog(Dialog),
+    CloseDialog,
+    OpenMenu(PopupMenu),
+    CloseMenu,
+    /// The restore dialog's confirm button.
+    ConfirmRestore {
+        apply_settings: bool,
+    },
+    Snackbar(String),
+
+    // Equaliser and settings.
+    SetEqualiserOn(bool),
+    SetEqualiserCurve {
+        target: EqTarget,
+        curve: EqCurve,
+    },
+    ClearEqualiser {
+        target: EqTarget,
+    },
+    SaveEqualiserPreset {
+        name: String,
+        curve: EqCurve,
+    },
+    RenameEqualiserPreset {
+        id: i64,
+        name: String,
+    },
+    DeleteEqualiserPreset {
+        id: i64,
+    },
+    SetLevelling(bool),
+    SetTheme(ThemeMode),
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    ToggleFullScreen,
+    SearchFocus,
+    /// Screens whose text field has focus set this, so Space and Escape stay in the field.
+    TextFieldFocus(bool),
+
+    // Library folders and backups.
+    AddMusicFolder,
+    RemoveMusicFolder {
+        path: PathBuf,
+    },
+    RescanLibrary,
+    BackUp,
+    Restore,
+
+    // Lyrics and analysis.
+    DownloadLyrics,
+    DownloadAllLyrics,
+    CancelDownloadAll,
+    AnalysisPause,
+    AnalysisResume,
+    AnalysisNowOnBattery,
+
+    // System.
+    ToggleMiniPopover,
+    ShowPopover,
+    ShowWindow,
+    HideApp,
+    HideOthers,
+    ShowAll,
+    OpenServices,
+    MinimizeWindow,
+    ZoomWindow,
+    BringAllToFront,
+    CloseWindow,
+    Quit,
+    OpenUrl(String),
+}
+
+impl AtticApp {
+    /// Applies one action. Called from the per-frame drain in `ui`, on the main thread.
+    pub(crate) fn dispatch(&mut self, action: AppAction) {
+        match action {
+            AppAction::Play {
+                keys,
+                start_index,
+                context,
+            } => {
+                if !keys.is_empty() {
+                    self.services.player.send(PlayerCommand::Play {
+                        keys,
+                        start_index,
+                        context_name: context,
+                        position_ms: 0,
+                        shuffle: None,
+                    });
+                }
+            }
+            AppAction::PlayExternal { paths } => {
+                for path in paths {
+                    self.services.player.send(PlayerCommand::PlayExternal {
+                        key: ExternalTrack::new(&path).key,
+                    });
+                }
+            }
+            AppAction::PlayNext { keys } => {
+                self.services.player.send(PlayerCommand::PlayNext { keys })
+            }
+            AppAction::AddToQueue { keys } => {
+                self.services
+                    .player
+                    .send(PlayerCommand::AddToQueue { keys });
+                self.router
+                    .snackbar(attic_core::strings::MESSAGE_ADDED_TO_QUEUE);
+            }
+            AppAction::TogglePlayPause => self.services.player.send(PlayerCommand::PlayPause),
+            AppAction::Next => self.services.player.send(PlayerCommand::Next),
+            AppAction::Previous => self.services.player.send(PlayerCommand::Previous),
+            AppAction::JumpTo { index } => {
+                self.services.player.send(PlayerCommand::JumpTo { index })
+            }
+            AppAction::RemoveAt { index } => {
+                self.services.player.send(PlayerCommand::RemoveAt { index })
+            }
+            AppAction::Move { from, to } => {
+                self.services.player.send(PlayerCommand::Move { from, to })
+            }
+            AppAction::ClearUpNext => self.services.player.send(PlayerCommand::ClearUpNext),
+            AppAction::SeekTo { position_ms } => self
+                .services
+                .player
+                .send(PlayerCommand::SeekTo { position_ms }),
+            AppAction::SeekBy { delta_ms } => self
+                .services
+                .player
+                .send(PlayerCommand::SeekBy { delta_ms }),
+            AppAction::SetVolume { volume } => {
+                let volume = if volume.is_finite() {
+                    volume.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                self.services.player.send(PlayerCommand::SetVolume(volume));
+            }
+            AppAction::VolumeUp => {
+                let next = (self.services.player.state().volume + 0.05).clamp(0.0, 1.0);
+                self.services.player.send(PlayerCommand::SetVolume(next));
+            }
+            AppAction::VolumeDown => {
+                let next = (self.services.player.state().volume - 0.05).clamp(0.0, 1.0);
+                self.services.player.send(PlayerCommand::SetVolume(next));
+            }
+            AppAction::ToggleMute => {
+                let current = self.services.player.state().volume;
+                if current > 0.0 {
+                    self.volume_before_mute = Some(current);
+                    self.services.player.send(PlayerCommand::SetVolume(0.0));
+                } else {
+                    let restore = self.volume_before_mute.unwrap_or(1.0);
+                    self.volume_before_mute = None;
+                    self.services.player.send(PlayerCommand::SetVolume(restore));
+                }
+            }
+            AppAction::ToggleShuffle => self.services.player.send(PlayerCommand::ToggleShuffle),
+            AppAction::SetShuffle { on } => {
+                self.services.player.send(PlayerCommand::SetShuffle(on))
+            }
+            AppAction::CycleRepeat => self.services.player.send(PlayerCommand::CycleRepeat),
+            AppAction::SetRepeat { mode } => {
+                self.services.player.send(PlayerCommand::SetRepeat(mode))
+            }
+            AppAction::SetSleepTimer(choice) => self
+                .services
+                .player
+                .send(PlayerCommand::SetSleepTimer(choice)),
+
+            AppAction::ToggleLike { key } => {
+                if let Err(error) = self.services.user_data.toggle_like(&key) {
+                    log::warn!("cannot change a like: {error}");
+                }
+            }
+            AppAction::CreatePlaylist { name } => {
+                match self.services.user_data.create_playlist(&name) {
+                    Ok(id) => self.router.go(Route::Playlist(id)),
+                    Err(error) => log::warn!("cannot create a playlist: {error}"),
+                }
+            }
+            AppAction::RenamePlaylist { id, name } => {
+                if let Err(error) = self.services.user_data.rename_playlist(id, &name) {
+                    log::warn!("cannot rename a playlist: {error}");
+                }
+            }
+            AppAction::DeletePlaylist { id } => {
+                if let Err(error) = self.services.user_data.delete_playlist(id) {
+                    log::warn!("cannot delete a playlist: {error}");
+                }
+                self.router.close_dialog();
+            }
+            AppAction::AddToPlaylist { id, keys } => {
+                match self.services.user_data.add_to_playlist(id, &keys) {
+                    Ok(added) => {
+                        let name = self
+                            .services
+                            .user_data
+                            .snapshot()
+                            .playlist(id)
+                            .map_or_else(|| String::from("playlist"), |item| item.name.clone());
+                        let _ = added;
+                        self.router.snackbar(
+                            attic_core::strings::MESSAGE_ADDED_TO_PLAYLIST.replace("%1$s", &name),
+                        );
+                    }
+                    Err(error) => log::warn!("cannot add songs to a playlist: {error}"),
+                }
+                self.router.close_dialog();
+            }
+            AppAction::RemoveFromPlaylist { id, key } => {
+                if let Err(error) = self.services.user_data.remove_from_playlist(id, &key) {
+                    log::warn!("cannot remove a song from a playlist: {error}");
+                }
+            }
+            AppAction::ReorderPlaylist { id, keys } => {
+                if let Err(error) = self.services.user_data.reorder_playlist(id, &keys) {
+                    log::warn!("cannot reorder a playlist: {error}");
+                }
+            }
+            AppAction::SaveInterests(mut interests) => {
+                if interests.updated_at == 0 {
+                    interests.updated_at = jiff::Timestamp::now().as_millisecond();
+                }
+                if let Err(error) = self.services.store.set_interests(&interests) {
+                    log::warn!("cannot save the interests: {error}");
+                }
+            }
+            AppAction::SetTrackLanguage { key, language } => {
+                if let Err(error) = self.services.user_data.set_language(&key, &language) {
+                    log::warn!("cannot save a song's language: {error}");
+                }
+            }
+
+            AppAction::StartRadio { seed, first_keys } => {
+                self.services
+                    .player
+                    .send(PlayerCommand::StartRadio { seed, first_keys });
+            }
+            AppAction::StopRadio => self.services.player.send(PlayerCommand::StopRadio),
+            AppAction::SmartShuffle {
+                base_keys,
+                pick_keys,
+                context_name,
+                keep_current,
+            } => self.services.player.send(PlayerCommand::StartSmartShuffle {
+                base_keys,
+                pick_keys,
+                context_name,
+                keep_current,
+            }),
+            AppAction::StopSmartShuffle => {
+                self.services.player.send(PlayerCommand::StopSmartShuffle)
+            }
+
+            AppAction::Navigate(route) => self.router.go(route),
+            AppAction::SelectTab(tab) => self.router.select_tab(tab),
+            AppAction::Back => {
+                self.router.back();
+            }
+            AppAction::OpenOverlay(overlay) => self.router.open_overlay(overlay),
+            AppAction::CloseOverlay(overlay) => self.router.close_overlay(overlay),
+            AppAction::ToggleOverlay(overlay) => self.router.toggle_overlay(overlay),
+            AppAction::CloseTopmost => {
+                self.router.close_topmost();
+            }
+            AppAction::OpenDialog(dialog) => self.router.open_dialog(dialog),
+            AppAction::CloseDialog => self.router.close_dialog(),
+            AppAction::OpenMenu(menu) => self.router.open_menu(menu),
+            AppAction::CloseMenu => self.router.close_menu(),
+            AppAction::ConfirmRestore { apply_settings } => {
+                self.confirm_restore(apply_settings);
+            }
+            AppAction::Snackbar(message) => self.router.snackbar(message),
+
+            AppAction::SetEqualiserOn(on) => {
+                if let Err(error) = self.services.equaliser.set_on(on) {
+                    log::warn!("cannot switch the equaliser: {error}");
+                }
+            }
+            AppAction::SetEqualiserCurve { target, curve } => {
+                if let Err(error) = self.services.equaliser.set(target, curve) {
+                    log::warn!("cannot save an equaliser curve: {error}");
+                }
+            }
+            AppAction::ClearEqualiser { target } => {
+                if let Err(error) = self.services.equaliser.clear(target) {
+                    log::warn!("cannot clear an equaliser curve: {error}");
+                }
+            }
+            AppAction::SaveEqualiserPreset { name, curve } => {
+                if let Err(error) = self.services.equaliser.save_preset(&name, curve) {
+                    log::warn!("cannot save an equaliser preset: {error}");
+                }
+            }
+            AppAction::RenameEqualiserPreset { id, name } => {
+                if let Err(error) = self.services.equaliser.rename_preset(id, &name) {
+                    log::warn!("cannot rename an equaliser preset: {error}");
+                }
+            }
+            AppAction::DeleteEqualiserPreset { id } => {
+                if let Err(error) = self.services.equaliser.delete_preset(id) {
+                    log::warn!("cannot delete an equaliser preset: {error}");
+                }
+            }
+            AppAction::SetLevelling(on) => {
+                if let Err(error) = self.services.equaliser.set_levelling(on) {
+                    log::warn!("cannot switch volume levelling: {error}");
+                }
+            }
+            AppAction::SetTheme(mode) => {
+                if let Err(error) = self.services.store.set_theme_mode(mode) {
+                    log::warn!("cannot save the theme: {error}");
+                } else {
+                    self.set_theme(mode);
+                }
+            }
+            AppAction::ZoomIn => self.zoom_by(0.1),
+            AppAction::ZoomOut => self.zoom_by(-0.1),
+            AppAction::ZoomReset => self.ctx.set_zoom_factor(1.0),
+            AppAction::ToggleFullScreen => {
+                let full_screen = self.window.fullscreen;
+                self.ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full_screen));
+                self.window.fullscreen = !full_screen;
+            }
+            AppAction::SearchFocus => {
+                self.router.select_tab(Tab::Search);
+                self.search_focus = true;
+            }
+            AppAction::TextFieldFocus(focused) => self.text_field_focused = focused,
+
+            AppAction::AddMusicFolder => {
+                self.pending.folders = Some(attic_platform::dialogs::pick_music_folders());
+            }
+            AppAction::RemoveMusicFolder { path } => {
+                if let Err(error) = self.services.library.remove_folder(&path) {
+                    log::warn!("cannot remove a music folder: {error}");
+                }
+                self.router.close_dialog();
+            }
+            AppAction::RescanLibrary => self.services.library.rescan(),
+            AppAction::BackUp => {
+                self.pending.backup = Some(attic_platform::dialogs::save_backup(
+                    attic_platform::dialogs::suggested_backup_name(),
+                ));
+            }
+            AppAction::Restore => {
+                self.pending.restore = Some(attic_platform::dialogs::open_backup());
+            }
+
+            AppAction::DownloadLyrics => self.services.lyrics.download(),
+            AppAction::DownloadAllLyrics => {
+                let tracks = self.services.library.library().tracks.clone();
+                self.services.lyrics.download_all(tracks);
+            }
+            AppAction::CancelDownloadAll => self.services.lyrics.cancel_download_all(),
+            AppAction::AnalysisPause => self.services.analysis.pause(),
+            AppAction::AnalysisResume => self.services.analysis.resume(),
+            AppAction::AnalysisNowOnBattery => self.services.analysis.analyse_now_on_battery(),
+
+            AppAction::ToggleMiniPopover => {
+                self.router.mini_popover = !self.router.mini_popover;
+            }
+            AppAction::ShowPopover => self.router.mini_popover = true,
+            AppAction::ShowWindow => {
+                self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                self.router.mini_popover = false;
+            }
+            AppAction::HideApp => self
+                .ctx
+                .send_viewport_cmd(egui::ViewportCommand::Visible(false)),
+            AppAction::HideOthers | AppAction::OpenServices | AppAction::BringAllToFront => {
+                log::debug!("the operating system handles this command");
+            }
+            AppAction::ShowAll => self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
+            AppAction::MinimizeWindow => {
+                self.ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+            AppAction::ZoomWindow => {
+                self.ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Maximized(!self.window.maximized));
+                self.window.maximized = !self.window.maximized;
+            }
+            AppAction::CloseWindow => {
+                #[cfg(target_os = "macos")]
+                self.ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                #[cfg(not(target_os = "macos"))]
+                self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            AppAction::Quit => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            AppAction::OpenUrl(url) => open_url(&url),
+        }
+    }
+
+    fn zoom_by(&self, delta: f32) {
+        let next = (self.ctx.zoom_factor() + delta).clamp(0.8, 2.0);
+        self.ctx.set_zoom_factor(next);
+    }
+
+    fn confirm_restore(&mut self, apply_settings: bool) {
+        let Some(path) = self.restore_path.take() else {
+            self.router.close_dialog();
+            return;
+        };
+        let library = self.services.library.library();
+        match self.services.backup.restore_from(
+            &path,
+            &library.track_by_key.keys().cloned().collect(),
+            apply_settings,
+        ) {
+            Ok(report) => self.router.snackbar(
+                if report.likes_added > 0
+                    || report.playlists_added > 0
+                    || report.listens_added > 0
+                    || report.lyrics_added > 0
+                {
+                    attic_core::strings::RESTORE_DONE_TITLE
+                } else {
+                    attic_core::strings::DESKTOP_RESTORE_DONE_NOTHING
+                },
+            ),
+            Err(error) => {
+                log::warn!("cannot restore a backup: {error}");
+                self.router
+                    .open_dialog(Dialog::RestoreProblem(error.to_string()));
+            }
+        }
+    }
+}
+
+fn open_url(url: &str) {
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    if let Err(error) = std::process::Command::new(program).arg(url).spawn() {
+        log::warn!("cannot open {url}: {error}");
+    }
+}
+
+/// Helper for the stateful dialogs opened from the native file pickers.
+#[derive(Default)]
+pub(crate) struct PendingFiles {
+    pub folders: Option<PendingDialog<Vec<PathBuf>>>,
+    pub backup: Option<PendingDialog<PathBuf>>,
+    pub restore: Option<PendingDialog<PathBuf>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Once;
+    use std::time::{Duration, Instant};
+
+    use attic_store::Store;
+    use attic_store::settings::ThemeMode;
+
+    use super::*;
+    use crate::app::{DebugLaunch, PlatformHandles, WindowState};
+    use crate::route::{Overlay, PopupMenu, Route, Tab};
+    use crate::services::Services;
+
+    static HOME: Once = Once::new();
+
+    fn test_app() -> (AtticApp, tempfile::TempDir) {
+        HOME.call_once(|| {
+            let root = tempfile::tempdir().expect("a temporary home");
+            unsafe { std::env::set_var("ATTIC_HOME", root.keep()) };
+        });
+        let root = tempfile::tempdir().expect("a temporary cache");
+        let store = Store::open(Path::new(":memory:")).expect("an in-memory store");
+        let services =
+            Services::with_store_and_cache(store, root.path().join("cache")).expect("services");
+        let app = AtticApp::assemble(
+            services,
+            egui::Context::default(),
+            DebugLaunch::default(),
+            WindowState {
+                width: 1280,
+                height: 800,
+                position: None,
+                fullscreen: false,
+                maximized: false,
+            },
+            ThemeMode::Dark,
+            PlatformHandles {
+                menu: None,
+                tray: None,
+                media: None,
+            },
+        );
+        (app, root)
+    }
+
+    fn wait_for(mut ready: impl FnMut() -> bool) -> bool {
+        let until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < until {
+            if ready() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        ready()
+    }
+
+    #[test]
+    fn navigation_and_layers_dispatch_to_real_state() {
+        let (mut app, _root) = test_app();
+        app.dispatch(AppAction::Navigate(Route::Album("album".into())));
+        assert_eq!(app.router.current(), &Route::Album("album".into()));
+        app.dispatch(AppAction::SelectTab(Tab::Library));
+        assert_eq!(app.router.tab, Tab::Library);
+        app.dispatch(AppAction::Back);
+        assert_eq!(app.router.current(), &Route::Tab(Tab::Library));
+
+        app.dispatch(AppAction::OpenOverlay(Overlay::NowPlaying));
+        app.dispatch(AppAction::OpenDialog(Dialog::SleepTimer));
+        app.dispatch(AppAction::OpenMenu(PopupMenu::Rail));
+        assert!(app.router.has_overlay(Overlay::NowPlaying));
+        assert_eq!(app.router.dialog, Some(Dialog::SleepTimer));
+        assert_eq!(app.router.menu, Some(PopupMenu::Rail));
+        app.dispatch(AppAction::CloseTopmost);
+        assert!(app.router.menu.is_none());
+        assert_eq!(app.router.dialog, Some(Dialog::SleepTimer));
+        app.dispatch(AppAction::CloseDialog);
+        app.dispatch(AppAction::CloseOverlay(Overlay::NowPlaying));
+        assert!(app.router.overlays.is_empty());
+    }
+
+    #[test]
+    fn user_data_actions_reach_the_store() {
+        let (mut app, _root) = test_app();
+        app.dispatch(AppAction::ToggleLike {
+            key: "Music/One.mp3".into(),
+        });
+        app.services.user_data.refresh().expect("a refresh");
+        assert!(app.services.user_data.snapshot().is_liked("Music/One.mp3"));
+        app.dispatch(AppAction::ToggleLike {
+            key: "Music/One.mp3".into(),
+        });
+        app.services.user_data.refresh().expect("a refresh");
+        assert!(!app.services.user_data.snapshot().is_liked("Music/One.mp3"));
+
+        app.dispatch(AppAction::CreatePlaylist {
+            name: " Road trip ".into(),
+        });
+        app.services.user_data.refresh().expect("a refresh");
+        let playlists = app.services.user_data.snapshot().playlists.clone();
+        let id = playlists[0].id;
+        assert_eq!(playlists[0].name, "Road trip");
+
+        app.dispatch(AppAction::AddToPlaylist {
+            id,
+            keys: vec!["Music/One.mp3".into()],
+        });
+        assert_eq!(
+            app.services
+                .user_data
+                .playlist_keys(id)
+                .expect("playlist keys"),
+            vec!["Music/One.mp3".to_owned()]
+        );
+        app.dispatch(AppAction::RemoveFromPlaylist {
+            id,
+            key: "Music/One.mp3".into(),
+        });
+        assert!(
+            app.services
+                .user_data
+                .playlist_keys(id)
+                .expect("playlist keys")
+                .is_empty()
+        );
+        app.dispatch(AppAction::RenamePlaylist {
+            id,
+            name: "Longer trip".into(),
+        });
+        app.dispatch(AppAction::ReorderPlaylist { id, keys: vec![] });
+        app.dispatch(AppAction::DeletePlaylist { id });
+        assert!(
+            app.services
+                .user_data
+                .playlists()
+                .expect("playlists")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn transport_actions_reach_the_player() {
+        let (mut app, _root) = test_app();
+        app.dispatch(AppAction::SetVolume { volume: 2.0 });
+        assert!(wait_for(|| (app.services.player.state().volume - 1.0)
+            .abs()
+            < 0.001));
+        app.dispatch(AppAction::ToggleMute);
+        assert!(wait_for(|| app.services.player.state().volume == 0.0));
+        app.dispatch(AppAction::ToggleMute);
+        assert!(wait_for(|| (app.services.player.state().volume - 1.0)
+            .abs()
+            < 0.001));
+        app.dispatch(AppAction::SetRepeat {
+            mode: crate::services::player::RepeatMode::All,
+        });
+        assert!(wait_for(
+            || app.services.player.state().repeat == crate::services::player::RepeatMode::All
+        ));
+        app.dispatch(AppAction::TextFieldFocus(true));
+        assert!(app.text_field_focused);
+    }
+
+    #[test]
+    fn theme_and_snackbar_actions_apply_without_a_native_menu() {
+        let (mut app, _root) = test_app();
+        app.dispatch(AppAction::SetTheme(ThemeMode::Light));
+        assert!(!app.dark);
+        app.dispatch(AppAction::Snackbar("Saved".into()));
+        assert_eq!(app.router.snackbars[0].message, "Saved");
+    }
+
+    #[test]
+    fn interests_and_language_actions_reach_the_store() {
+        let (mut app, _root) = test_app();
+        app.dispatch(AppAction::SaveInterests(Interests {
+            moods: vec!["Calm".into()],
+            genres: vec!["Jazz".into()],
+            languages: vec!["en".into()],
+            updated_at: 0,
+        }));
+        let saved = app.services.store.interests().expect("saved interests");
+        assert_eq!(saved.moods, vec!["Calm"]);
+        assert!(saved.updated_at > 0);
+
+        app.dispatch(AppAction::SetTrackLanguage {
+            key: "Music/One.mp3".into(),
+            language: "fr".into(),
+        });
+        app.services.user_data.refresh().expect("a refresh");
+        assert_eq!(
+            app.services.user_data.snapshot().language("Music/One.mp3"),
+            Some("fr")
+        );
+    }
+}

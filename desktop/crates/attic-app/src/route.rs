@@ -1,12 +1,21 @@
-//! Where the app can go: Android's `Tab` and `Destination` (ui/AppRoot.kt, ui/model/UiModel.kt)
-//! plus the routes AppRoot registers, as one enum.
+//! Where the app can go, and the transient UI state over it: one navigation stack per tab, the
+//! open overlays, the one dialog, the one menu and the snackbar queue
+//! (desktop/DESIGN.md, App structure and Navigation).
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Tab {
     #[default]
     Home,
     Search,
     Library,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 3] = [Tab::Home, Tab::Search, Tab::Library];
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -21,52 +30,278 @@ pub enum Route {
     Interests,
     Liked,
     Settings,
+    /// The Recap, called Wrapped in the Android models.
     Wrapped,
     Licences,
     Licence(String),
     Equaliser,
 }
 
-/// A back stack per tab, like the Android app's navigation.
+/// A full-window layer over the shell. Now Playing, the queue and lyrics stack; Recap replaces them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Overlay {
+    NowPlaying,
+    Queue,
+    Lyrics,
+    Recap,
+}
+
+/// The one dialog that may be open. Each variant carries what the dialog needs to draw itself;
+/// confirmations send their result back as an `AppAction`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Dialog {
+    NewPlaylist,
+    RenamePlaylist {
+        id: i64,
+        name: String,
+    },
+    DeletePlaylist {
+        id: i64,
+        name: String,
+    },
+    AddToPlaylist {
+        keys: Vec<String>,
+    },
+    PlaylistPicker {
+        keys: Vec<String>,
+    },
+    SleepTimer,
+    Equaliser,
+    About,
+    RestoreConfirm {
+        file_name: String,
+        likes: i32,
+        playlists: i32,
+        plays: i32,
+    },
+    RestoreProblem(String),
+    RemoveFolder {
+        path: PathBuf,
+    },
+    Language {
+        key: String,
+        current: Option<String>,
+    },
+    Share {
+        key: String,
+    },
+}
+
+/// The one in-app menu or pop-over that may be open. The native menu bar and tray are separate.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum PopupMenu {
+    Track { key: String },
+    QueueRow { index: usize },
+    NowPlaying,
+    Sort,
+    FolderSort,
+    Rail,
+}
+
+/// A message above the shell. An optional action is drawn as a button on the snackbar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snackbar {
+    pub message: String,
+    pub action_label: Option<String>,
+    pub duration: Duration,
+    created_at: Instant,
+}
+
+impl Snackbar {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            action_label: None,
+            duration: Duration::from_secs(4),
+            created_at: Instant::now(),
+        }
+    }
+
+    pub fn with_action(mut self, label: impl Into<String>) -> Self {
+        self.action_label = Some(label.into());
+        self.duration = Duration::from_secs(10);
+        self
+    }
+
+    pub fn expired(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.created_at) >= self.duration
+    }
+}
+
+/// Navigation and transient UI state. A screen reads it; the app changes it when it dispatches an
+/// action. Each tab keeps its own stack and scroll position.
 #[derive(Debug, Clone)]
 pub struct Router {
     pub tab: Tab,
-    stack: Vec<Route>,
+    stacks: HashMap<Tab, Vec<Route>>,
+    scrolls: HashMap<Tab, f32>,
+    pub overlays: Vec<Overlay>,
+    pub dialog: Option<Dialog>,
+    pub menu: Option<PopupMenu>,
+    pub snackbars: Vec<Snackbar>,
+    /// The menu-bar mini player is a separate viewport; the tray toggles this flag.
+    pub mini_popover: bool,
+    /// The row a keyboard command such as Delete or ⇧F10 acts on. Screens keep it current.
+    pub focused_row: Option<usize>,
 }
 
 impl Default for Router {
     fn default() -> Self {
+        let mut stacks = HashMap::new();
+        for tab in Tab::ALL {
+            stacks.insert(tab, vec![Route::Tab(tab)]);
+        }
         Self {
             tab: Tab::Home,
-            stack: vec![Route::Tab(Tab::Home)],
+            stacks,
+            scrolls: HashMap::new(),
+            overlays: Vec::new(),
+            dialog: None,
+            menu: None,
+            snackbars: Vec::new(),
+            mini_popover: false,
+            focused_row: None,
         }
     }
 }
 
 impl Router {
     pub fn current(&self) -> &Route {
-        self.stack.last().expect("the stack always holds its tab")
+        self.stack().last().expect("each tab keeps its root route")
     }
+
+    /// The selected tab's back stack, root first.
+    pub fn stack(&self) -> &[Route] {
+        &self.stacks[&self.tab]
+    }
+
+    pub fn stack_for(&self, tab: Tab) -> &[Route] {
+        &self.stacks[&tab]
+    }
+
+    pub fn scroll(&self, tab: Tab) -> f32 {
+        self.scrolls.get(&tab).copied().unwrap_or(0.0)
+    }
+
+    pub fn set_scroll(&mut self, tab: Tab, offset: f32) {
+        self.scrolls.insert(tab, offset.max(0.0));
+    }
+
     pub fn go(&mut self, route: Route) {
         if self.current() != &route {
-            self.stack.push(route);
+            self.stacks
+                .entry(self.tab)
+                .or_insert_with(|| vec![Route::Tab(self.tab)])
+                .push(route);
         }
+        self.close_menu();
     }
+
     pub fn select_tab(&mut self, tab: Tab) {
-        self.tab = tab.clone();
-        self.stack = vec![Route::Tab(tab)];
+        if self.tab == tab {
+            self.pop_to_root();
+        } else {
+            self.tab = tab;
+        }
+        self.close_menu();
     }
+
     /// Returns false when already at the tab's root.
     pub fn back(&mut self) -> bool {
-        if self.stack.len() > 1 {
-            self.stack.pop();
+        let stack = self
+            .stacks
+            .entry(self.tab)
+            .or_insert_with(|| vec![Route::Tab(self.tab)]);
+        if stack.len() > 1 {
+            stack.pop();
             true
         } else {
             false
         }
     }
+
     pub fn can_go_back(&self) -> bool {
-        self.stack.len() > 1
+        self.stack().len() > 1
+    }
+
+    /// Clicking the selected destination pops to its root.
+    pub fn pop_to_root(&mut self) {
+        self.stacks.insert(self.tab, vec![Route::Tab(self.tab)]);
+        self.set_scroll(self.tab, 0.0);
+    }
+
+    pub fn open_overlay(&mut self, overlay: Overlay) {
+        if overlay == Overlay::Recap {
+            self.overlays.clear();
+        }
+        if !self.overlays.contains(&overlay) {
+            self.overlays.push(overlay);
+        }
+        self.close_menu();
+    }
+
+    pub fn close_overlay(&mut self, overlay: Overlay) {
+        self.overlays.retain(|open| *open != overlay);
+    }
+
+    pub fn toggle_overlay(&mut self, overlay: Overlay) {
+        if self.overlays.contains(&overlay) {
+            self.close_overlay(overlay);
+        } else {
+            self.open_overlay(overlay);
+        }
+    }
+
+    pub fn has_overlay(&self, overlay: Overlay) -> bool {
+        self.overlays.contains(&overlay)
+    }
+
+    /// One dialog at a time: a new one replaces the old one.
+    pub fn open_dialog(&mut self, dialog: Dialog) {
+        self.dialog = Some(dialog);
+        self.close_menu();
+    }
+
+    pub fn close_dialog(&mut self) {
+        self.dialog = None;
+    }
+
+    /// One menu at a time.
+    pub fn open_menu(&mut self, menu: PopupMenu) {
+        self.menu = Some(menu);
+    }
+
+    pub fn close_menu(&mut self) {
+        self.menu = None;
+    }
+
+    /// Escape closes the topmost layer: menu, then dialog, then overlay.
+    pub fn close_topmost(&mut self) -> bool {
+        if self.menu.take().is_some() {
+            return true;
+        }
+        if self.dialog.take().is_some() {
+            return true;
+        }
+        self.overlays.pop().is_some()
+    }
+
+    pub fn snackbar(&mut self, message: impl Into<String>) {
+        self.snackbars.push(Snackbar::new(message));
+    }
+
+    pub fn snackbar_with_action(
+        &mut self,
+        message: impl Into<String>,
+        action_label: impl Into<String>,
+    ) {
+        self.snackbars
+            .push(Snackbar::new(message).with_action(action_label));
+    }
+
+    /// Drops messages whose time is up. Screens call this once a frame.
+    pub fn expire_snackbars(&mut self, now: Instant) {
+        self.snackbars.retain(|item| !item.expired(now));
     }
 }
 
@@ -82,5 +317,85 @@ mod tests {
         assert!(r.back());
         assert!(!r.back());
         assert_eq!(r.current(), &Route::Tab(Tab::Home));
+    }
+
+    #[test]
+    fn each_tab_keeps_its_stack_and_scroll() {
+        let mut r = Router::default();
+        r.go(Route::Album("a".into()));
+        r.set_scroll(Tab::Home, 240.0);
+        r.select_tab(Tab::Library);
+        r.go(Route::Playlist(7));
+        assert_eq!(r.current(), &Route::Playlist(7));
+        r.select_tab(Tab::Home);
+        assert_eq!(r.current(), &Route::Album("a".into()));
+        assert_eq!(r.scroll(Tab::Home), 240.0);
+        assert_eq!(r.scroll(Tab::Library), 0.0);
+    }
+
+    #[test]
+    fn clicking_the_selected_tab_returns_to_the_root() {
+        let mut r = Router::default();
+        r.go(Route::Settings);
+        r.select_tab(Tab::Home);
+        assert_eq!(r.current(), &Route::Tab(Tab::Home));
+        assert!(!r.can_go_back());
+        assert_eq!(r.scroll(Tab::Home), 0.0);
+    }
+
+    #[test]
+    fn overlays_stack_and_close_from_the_top() {
+        let mut r = Router::default();
+        r.open_overlay(Overlay::NowPlaying);
+        r.open_overlay(Overlay::Queue);
+        r.open_overlay(Overlay::Queue);
+        assert_eq!(r.overlays, vec![Overlay::NowPlaying, Overlay::Queue]);
+
+        assert!(r.close_topmost());
+        assert_eq!(r.overlays, vec![Overlay::NowPlaying]);
+        r.toggle_overlay(Overlay::NowPlaying);
+        assert!(r.overlays.is_empty());
+        r.open_overlay(Overlay::NowPlaying);
+        r.open_overlay(Overlay::Queue);
+        r.toggle_overlay(Overlay::Queue);
+        assert_eq!(r.overlays, vec![Overlay::NowPlaying]);
+        r.toggle_overlay(Overlay::NowPlaying);
+        assert!(r.overlays.is_empty());
+
+        r.open_overlay(Overlay::NowPlaying);
+        r.open_overlay(Overlay::Recap);
+        assert_eq!(r.overlays, vec![Overlay::Recap]);
+    }
+
+    #[test]
+    fn only_one_dialog_and_one_menu_are_open() {
+        let mut r = Router::default();
+        r.open_dialog(Dialog::NewPlaylist);
+        r.open_dialog(Dialog::SleepTimer);
+        assert_eq!(r.dialog, Some(Dialog::SleepTimer));
+
+        r.open_menu(PopupMenu::NowPlaying);
+        assert!(r.close_topmost());
+        assert!(r.menu.is_none());
+        assert_eq!(r.dialog, Some(Dialog::SleepTimer));
+        assert!(r.close_topmost());
+        assert!(r.dialog.is_none());
+
+        r.open_dialog(Dialog::About);
+        r.open_menu(PopupMenu::Rail);
+        r.go(Route::Settings);
+        assert!(r.menu.is_none());
+        assert_eq!(r.dialog, Some(Dialog::About));
+    }
+
+    #[test]
+    fn snackbars_expire_after_their_duration() {
+        let mut r = Router::default();
+        r.snackbar("Saved");
+        let now = Instant::now();
+        r.expire_snackbars(now);
+        assert_eq!(r.snackbars.len(), 1);
+        r.expire_snackbars(now + Duration::from_secs(5));
+        assert!(r.snackbars.is_empty());
     }
 }
