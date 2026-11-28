@@ -5,8 +5,8 @@
 //! Every picture is a square texture the app has already centre-cropped, so the UV is always 0..1.
 
 use egui::{
-    Color32, Context, CornerRadius, Id, Image, Pos2, Rect, Response, Sense, TextureId, Ui, Vec2,
-    pos2, vec2,
+    Align2, Color32, Context, CornerRadius, Id, Image, Pos2, Rect, Response, Sense, TextureId, Ui,
+    Vec2, pos2, vec2,
 };
 
 use crate::color::Scheme;
@@ -107,8 +107,13 @@ fn paint_glyph(
 ) {
     let size = rect.width().min(rect.height()) * fraction;
     let glyph_rect = Rect::from_center_size(rect.center(), Vec2::splat(size));
-    let label = egui::Label::new(symbol_job(symbol, size, filled, tint)).selectable(false);
-    ui.put(glyph_rect, label);
+    crate::paint_text(
+        ui,
+        glyph_rect,
+        symbol_job(symbol, size, filled, tint),
+        Align2::CENTER_CENTER,
+        None,
+    );
 }
 
 /// The data-map key for the first paint of a texture, shared by every cover on this context.

@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use egui::{
-    Align, Color32, Context, Direction, Id, Layout, Pos2, Rect, Response, Sense, Ui, UiBuilder,
-    Vec2, pos2, vec2,
+    Align, Align2, Color32, Context, Direction, Id, Layout, Pos2, Rect, Response, Sense, Ui,
+    UiBuilder, Vec2, pos2, vec2,
 };
 
 use crate::components::lists::{
@@ -23,7 +23,7 @@ use crate::foundation::scheme_scope::scheme;
 use crate::foundation::state::{
     DISABLED_ALPHA, DISABLED_CONTAINER_ALPHA, LayerShape, layout_box, state_layer,
 };
-use crate::foundation::text::{TextStyle, text_job, text_max_lines};
+use crate::foundation::text::{TextStyle, paint_text, text_job, text_max_lines};
 
 use crate::shapes::{CornerRadii, paint_filled, pill_outline};
 use crate::symbols::Symbol;
@@ -583,9 +583,12 @@ fn glyph_at(
     filled: bool,
     tint: Color32,
 ) {
-    ui.put(
+    paint_text(
+        ui,
         Rect::from_center_size(center, Vec2::splat(size)),
-        egui::Label::new(symbol_job(glyph, size, filled, tint)).selectable(false),
+        symbol_job(glyph, size, filled, tint),
+        Align2::CENTER_CENTER,
+        None,
     );
     // `put` leaves the cursor at the glyph's end; the control's box is wider than that.
     ui.add_space((box_rect.max.x - ui.cursor().min.x).max(0.0));

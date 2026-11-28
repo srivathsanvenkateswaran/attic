@@ -1,12 +1,12 @@
 //! The snackbar host. Ports `Surfaces.kt` (`ExpressiveSnackbar`, `StaticSnackbar`) and the
 //! placement and timing rules in DESIGN.md's Snackbar section.
 
-use egui::{Area, Id, Order, Rect, Response, Sense, Ui, Vec2};
+use egui::{Align2, Area, Id, Order, Rect, Response, Role, Sense, Ui, Vec2};
 
 use crate::foundation::elevation::Elevation;
 use crate::foundation::motion::{DEFAULT_SPATIAL, SNACKBAR_ACTION_MS, SNACKBAR_MS, spring};
 use crate::foundation::scheme_scope::scheme;
-use crate::foundation::text::{TextStyle, measure_text, text_job};
+use crate::foundation::text::{TextStyle, measure_text, paint_text, text_job};
 use crate::shapes::{CornerRadii, SMALL};
 use crate::space::PLAYER_BAR;
 
@@ -191,20 +191,22 @@ pub fn snackbar_at(
                 - action_w
                 - if action_width.is_some() { 8.0 } else { 0.0 })
             .max(0.0);
-            ui.put(
+            paint_text(
+                ui,
                 Rect::from_min_size(
                     egui::pos2(text_x, rect.center().y - 10.0),
                     Vec2::new(text_w, 20.0),
                 ),
-                egui::Label::new(text_job(
+                text_job(
                     TextStyle::BodyMedium,
                     &state.text,
                     with_alpha(colors.inverse_on_surface, alpha),
                     text_w,
                     2,
                     egui::Align::LEFT,
-                ))
-                .selectable(false),
+                ),
+                Align2::LEFT_CENTER,
+                None,
             );
             if let (Some(label), Some(width)) = (state.action.as_deref(), action_width) {
                 let action_rect = Rect::from_min_size(
@@ -212,20 +214,22 @@ pub fn snackbar_at(
                     Vec2::new(width, 40.0),
                 );
                 let response = ui.interact(action_rect, host.with("action"), Sense::CLICK);
-                ui.put(
+                paint_text(
+                    ui,
                     Rect::from_center_size(
                         action_rect.center(),
                         Vec2::new(action_rect.width() - 24.0, 20.0),
                     ),
-                    egui::Label::new(text_job(
+                    text_job(
                         TextStyle::Button,
                         label,
                         with_alpha(colors.inverse_primary, alpha),
                         action_rect.width() - 24.0,
                         1,
                         egui::Align::Center,
-                    ))
-                    .selectable(false),
+                    ),
+                    Align2::CENTER_CENTER,
+                    Some((&response, Role::Button)),
                 );
                 let clicked = response.clicked();
                 let area_response = ui.response();

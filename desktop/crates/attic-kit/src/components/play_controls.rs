@@ -4,8 +4,8 @@
 
 use egui::epaint::{PathShape, PathStroke};
 use egui::{
-    Align, Area, Color32, Id, Order, Pos2, Rect, Response, Sense, TextureId, Ui, UiBuilder, Vec2,
-    WidgetInfo, pos2, vec2,
+    Align, Align2, Area, Color32, Id, Order, Pos2, Rect, Response, Sense, TextureId, Ui, UiBuilder,
+    Vec2, WidgetInfo, pos2, vec2,
 };
 
 use crate::foundation::focus::{focus_ring_if_focused, keyboard_focus};
@@ -15,7 +15,7 @@ use crate::foundation::motion::{
 };
 use crate::foundation::scheme_scope::scheme;
 use crate::foundation::state::{LayerShape, state_layer};
-use crate::foundation::text::{TextStyle, text_job, text_width};
+use crate::foundation::text::{TextStyle, paint_text, text_job, text_width};
 use crate::foundation::tooltip::{command_shortcut, shortcut, tooltip};
 use crate::shapes::{
     self, CornerRadii, NOW_AMPLITUDE, NOW_STROKE, NOW_WAVELENGTH, SEEK_AMPLITUDE, SEEK_WAVELENGTH,
@@ -656,9 +656,12 @@ fn seek_tooltip(ui: &Ui, id: Id, rect: Rect, fraction: f32, duration_ms: i64) {
                 egui::CornerRadius::same(4),
                 colors.inverse_surface,
             );
-            ui.put(
+            paint_text(
+                ui,
                 Rect::from_min_size(at + vec2(8.0, 4.0), galley.rect.size()),
-                egui::Label::new(job).selectable(false),
+                job,
+                Align2::LEFT_CENTER,
+                None,
             );
         });
 }

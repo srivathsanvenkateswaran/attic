@@ -10,15 +10,17 @@ use std::ops::Deref;
 use egui::epaint::{RectShape, Shape, StrokeKind};
 use egui::layers::ShapeIdx;
 use egui::{
-    Align, Color32, CursorIcon, Direction, Id, Key, Layout, Pos2, Rect, Response, Sense, TextureId,
-    Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+    Align, Align2, Color32, CursorIcon, Direction, Id, Key, Layout, Pos2, Rect, Response, Sense,
+    TextureId, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 
 use crate::Symbol;
 use crate::color::Scheme;
 use crate::foundation::motion::{DEFAULT_EFFECTS, FAST_EFFECTS, FAST_SPATIAL, WAVE_PERIOD_MS};
 use crate::foundation::state::LayoutBox;
-use crate::foundation::text::{TextStyle, measure_text, text_colored, text_job, text_width};
+use crate::foundation::text::{
+    TextStyle, measure_text, paint_text, text_colored, text_job, text_width,
+};
 use crate::foundation::{
     Elevation, ScrollOpts, ScrollOutput, elevation_shadows, focus_ring_if_focused, scheme,
     scroll_area, state_layer, tooltip,
@@ -383,11 +385,11 @@ fn standard_icon(
     );
     focus_ring_if_focused(ui, &response, visual, corners, false);
     let glyph_rect = Rect::from_center_size(visual.center(), Vec2::splat(size));
-    put_in_box(
+    paint_in_box(
         ui,
         boxed.outer,
         glyph_rect,
-        egui::Label::new(symbol_job(glyph, size, filled, tint)).selectable(false),
+        symbol_job(glyph, size, filled, tint),
     );
     tooltip(&response, description, shortcut);
     response
@@ -432,17 +434,16 @@ fn cover_picture(ui: &mut Ui, art: Option<TextureId>, size: f32, cookie: bool) -
                 Color32::WHITE,
             );
         } else {
-            put_in_box(
+            paint_in_box(
                 ui,
                 rect,
                 Rect::from_center_size(rect.center(), Vec2::splat(size * 0.5)),
-                egui::Label::new(symbol_job(
+                symbol_job(
                     Symbol::MusicNote,
                     size * 0.5,
                     false,
                     colors.on_surface_variant,
-                ))
-                .selectable(false),
+                ),
             );
         }
     }
@@ -871,13 +872,13 @@ fn paint_row_background(ui: &Ui, rect: Rect, corners: CornerRadii, fill: Color32
     }
 }
 
-/// Place a glyph inside an already allocated box without rewinding the row's cursor.
+/// Paint a glyph inside an already allocated box without rewinding the row's cursor.
 ///
-/// `Ui::put` advances the parent cursor to the placed rect's end. A row control's hit box is wider
-/// than its glyph, so advance the rest of the box after placing the glyph. Without this the next
-/// control overlaps the one before it.
-fn put_in_box(ui: &mut Ui, box_rect: Rect, glyph_rect: Rect, widget: impl egui::Widget) {
-    ui.put(glyph_rect, widget);
+/// Painting the job leaves the cursor where it was. A row control's hit box is wider than its
+/// glyph, so advance the rest of the box after painting. Without this the next control overlaps
+/// the one before it.
+fn paint_in_box(ui: &mut Ui, box_rect: Rect, glyph_rect: Rect, job: egui::text::LayoutJob) {
+    paint_text(ui, glyph_rect, job, Align2::CENTER_CENTER, None);
     ui.add_space((box_rect.max.x - ui.cursor().min.x).max(0.0));
 }
 
@@ -1122,19 +1123,18 @@ fn draw_song_lead(ui: &mut Ui, lead: RowLead, opts: SongRowOpts, colors: Scheme)
                     colors.on_secondary_container,
                 );
             } else {
-                put_in_box(
+                paint_in_box(
                     ui,
                     rect,
                     rect,
-                    egui::Label::new(text_job(
+                    text_job(
                         TextStyle::RowNumber,
                         number.to_string(),
                         colors.on_surface_variant,
                         28.0,
                         1,
                         Align::Center,
-                    ))
-                    .selectable(false),
+                    ),
                 );
             }
         }
@@ -1168,17 +1168,19 @@ fn draw_song_lead(ui: &mut Ui, lead: RowLead, opts: SongRowOpts, colors: Scheme)
 
 fn draw_rank(ui: &mut Ui, rank: u32, colors: Scheme) {
     let (rect, _) = ui.allocate_exact_size(vec2(18.0, 48.0), Sense::hover());
-    ui.put(
+    paint_text(
+        ui,
         rect,
-        egui::Label::new(text_job(
+        text_job(
             TextStyle::RowRank,
             rank.to_string(),
             colors.on_surface_variant,
             18.0,
             1,
             Align::Center,
-        ))
-        .selectable(false),
+        ),
+        Align2::CENTER_CENTER,
+        None,
     );
 }
 
@@ -1282,11 +1284,11 @@ pub fn row_add_toggle(ui: &mut Ui, title: &str, added: bool) -> Response {
         },
     );
     focus_ring_if_focused(ui, &response, visual, corners, false);
-    put_in_box(
+    paint_in_box(
         ui,
         boxed.outer,
         Rect::from_center_size(visual.center(), Vec2::splat(24.0)),
-        egui::Label::new(symbol_job(
+        symbol_job(
             if added { Symbol::Check } else { Symbol::Add },
             24.0,
             added,
@@ -1295,8 +1297,7 @@ pub fn row_add_toggle(ui: &mut Ui, title: &str, added: bool) -> Response {
             } else {
                 colors.on_surface_variant
             },
-        ))
-        .selectable(false),
+        ),
     );
     tooltip(&response, &description, None);
     response
@@ -1371,11 +1372,11 @@ fn standard_icon_at(
         tint,
     );
     focus_ring_if_focused(ui, &response, visual, corners, false);
-    put_in_box(
+    paint_in_box(
         ui,
         boxed.outer,
         Rect::from_center_size(visual.center(), Vec2::splat(size)),
-        egui::Label::new(symbol_job(glyph, size, filled, tint)).selectable(false),
+        symbol_job(glyph, size, filled, tint),
     );
     tooltip(&response, description, shortcut);
     let _ = sense;
