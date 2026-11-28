@@ -340,6 +340,14 @@ pub fn hero_arrangement(
     } else {
         best
     };
+    let slots = best.large_count + best.medium_count + best.small_count;
+    if slots > count {
+        // Fewer items than slots leave empty space at the end. Keep each item at the preferred
+        // size instead of stretching the last slot across the whole carousel.
+        let count = count.max(1);
+        let fit = (width - (count - 1) as f32 * 8.0) / count as f32;
+        return (target_l.min(fit).max(1.0), count, 0.0, 0, 0.0, 0);
+    }
     (
         best.large,
         best.large_count,
@@ -1148,10 +1156,16 @@ fn hero_state_id(id: Id) -> Id {
     id.with("attic_hero_state")
 }
 
+/// The no-art note is sized from the slot it sits in, never from the larger picture square.
+fn hero_placeholder_glyph(mask: Rect) -> f32 {
+    mask.width().min(mask.height()).max(1.0) * 0.46
+}
+
 fn paint_hero_picture(ui: &mut Ui, art: HeroArt, mask: HeroMask, height: f32, large: f32) {
     let scheme = foundation::scheme(ui);
+    let painter = ui.painter().with_clip_rect(mask.rect);
     let outline = shapes::rounded_rect_outline(mask.rect, CornerRadii::same(mask.radius));
-    shapes::paint_filled(ui.painter(), &outline, scheme.surface_container_highest);
+    shapes::paint_filled(&painter, &outline, scheme.surface_container_highest);
     let side = large.max(height).max(1.0);
     let picture = Rect::from_center_size(mask.rect.center(), vec2(side, side));
     let uv_for = |rect: Rect| {
@@ -1166,17 +1180,19 @@ fn paint_hero_picture(ui: &mut Ui, art: HeroArt, mask: HeroMask, height: f32, la
             ),
         )
     };
-    let paint = |ui: &mut Ui, texture: TextureId, rect: Rect, radii: CornerRadii| {
+    let paint = |texture: TextureId, rect: Rect, radii: CornerRadii| {
         let shape = shapes::rounded_rect_outline(rect, radii);
         let mut mesh = shapes::textured_mesh(&shape, picture, uv_for(rect), Color32::WHITE);
         mesh.texture_id = texture;
-        ui.painter().add(mesh);
+        painter.add(mesh);
     };
     match art {
         HeroArt::Cover(None) => {
-            let glyph = side * 0.46;
-            let _ = ui.place(
-                Rect::from_center_size(picture.center(), vec2(glyph, glyph)),
+            let glyph = hero_placeholder_glyph(mask.rect);
+            let mut art_ui = ui.new_child(UiBuilder::new().max_rect(mask.rect));
+            art_ui.set_clip_rect(mask.rect);
+            let _ = art_ui.place(
+                Rect::from_center_size(mask.rect.center(), vec2(glyph, glyph)),
                 |ui: &mut Ui| {
                     foundation::symbol(
                         ui,
@@ -1189,9 +1205,7 @@ fn paint_hero_picture(ui: &mut Ui, art: HeroArt, mask: HeroMask, height: f32, la
                 },
             );
         }
-        HeroArt::Cover(Some(texture)) => {
-            paint(ui, texture, mask.rect, CornerRadii::same(mask.radius))
-        }
+        HeroArt::Cover(Some(texture)) => paint(texture, mask.rect, CornerRadii::same(mask.radius)),
         HeroArt::Mosaic(textures) => {
             let mid = picture.center();
             let quarters = [
@@ -1239,7 +1253,7 @@ fn paint_hero_picture(ui: &mut Ui, art: HeroArt, mask: HeroMask, height: f32, la
                             0.0
                         },
                     };
-                    paint(ui, texture, rect, radii);
+                    paint(texture, rect, radii);
                 }
             }
         }
@@ -2120,6 +2134,64 @@ mod tests {
         check(960.0, 260.0, 5, (252.8, 3, 129.6, 1, 40.0, 1));
         check(1248.0, 360.0, 5, (336.457_14, 3, 166.628_57, 1, 40.0, 1));
         check(528.0, 360.0, 5, (318.4, 1, 153.6, 1, 40.0, 1));
+    }
+
+    #[test]
+    fn hero_slots_keep_their_size_with_one_two_or_five_items() {
+        for (width, preferred) in [(768.0, 260.0), (1088.0, 260.0), (1408.0, 360.0)] {
+            for count in [1, 2] {
+                let (large, large_count, medium, medium_count, small, small_count) =
+                    hero_arrangement(width, preferred, count);
+                assert_eq!(large_count, count, "{width}, {count} items");
+                assert_eq!(medium_count, 0, "{width}, {count} items");
+                assert_eq!(small_count, 0, "{width}, {count} items");
+                assert!(
+                    (large - preferred).abs() < 0.01,
+                    "{width}, {count} items: {large}"
+                );
+                let masks = hero_masks(
+                    width,
+                    if preferred == 260.0 { 200.0 } else { 280.0 },
+                    count,
+                    0.0,
+                    (large, large_count, medium, medium_count, small, small_count),
+                );
+                assert_eq!(masks.len(), count, "{width}, {count} items");
+                assert!(
+                    masks
+                        .iter()
+                        .all(|mask| mask.rect.width() <= preferred + 0.01),
+                    "{width}, {count} items: {:?}",
+                    masks
+                );
+                assert!(
+                    masks.iter().all(|mask| {
+                        let glyph = hero_placeholder_glyph(mask.rect);
+                        glyph > 0.0 && glyph <= mask.rect.width() && glyph <= mask.rect.height()
+                    }),
+                    "{width}, {count} items: the placeholder must fit its slot"
+                );
+            }
+            let arrangement = hero_arrangement(width, preferred, 5);
+            assert!(
+                arrangement.0 <= preferred + 3.0,
+                "{width}, five items: {arrangement:?}"
+            );
+            let height = if preferred == 260.0 { 200.0 } else { 280.0 };
+            let masks = hero_masks(width, height, 5, 0.0, arrangement);
+            assert_eq!(
+                masks.len(),
+                arrangement.1 + arrangement.3 + arrangement.5,
+                "{width}, five items"
+            );
+            assert!(
+                masks.iter().all(|mask| {
+                    let glyph = hero_placeholder_glyph(mask.rect);
+                    glyph > 0.0 && glyph <= mask.rect.width() && glyph <= mask.rect.height()
+                }),
+                "{width}, five items: the placeholder must fit its slot"
+            );
+        }
     }
 
     #[test]
