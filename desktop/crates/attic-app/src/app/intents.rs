@@ -337,6 +337,7 @@ fn home(app: &mut AtticApp, events: Vec<crate::screens::home::Intent>) {
                 index,
                 context,
             } => {
+                start_mood_mix(app, &keys, &context);
                 play(app, keys, index, Some(context));
             }
             Intent::OpenAlbum { key } => act(app, AppAction::Navigate(Route::Album(key))),
@@ -995,13 +996,24 @@ fn mood(app: &mut AtticApp, events: Vec<MoodIntent>) {
                         RadioSeed::Mood {
                             key: route_key(app, "mood"),
                             name,
+                            keys,
                         },
-                        keys,
                     );
-                } else if matches!(intent, MoodIntent::Shuffle) {
-                    play_shuffled(app, keys, Some(model.mix_context_name.clone()));
                 } else {
-                    toggle_collection(app, keys, model.mix_context_name.clone());
+                    if let Some(mood) = model.mood
+                        && !keys.is_empty()
+                    {
+                        app.services.radio.playing_mood_mix(
+                            model.mix_context_name.clone(),
+                            mood,
+                            keys.clone(),
+                        );
+                    }
+                    if matches!(intent, MoodIntent::Shuffle) {
+                        play_shuffled(app, keys, Some(model.mix_context_name.clone()));
+                    } else {
+                        toggle_collection(app, keys, model.mix_context_name.clone());
+                    }
                 }
             }
             MoodIntent::PlaySong {

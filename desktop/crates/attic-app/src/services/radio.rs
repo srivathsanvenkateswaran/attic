@@ -97,6 +97,11 @@ enum Command {
         mood: Mood,
         keys: Vec<String>,
     },
+    #[cfg(test)]
+    MoodMixContext {
+        context: String,
+        reply: Reply<Option<(Mood, Vec<String>)>>,
+    },
     Continue {
         seed: String,
         from: Option<String>,
@@ -896,20 +901,14 @@ impl Worker {
                     let mut session = Session::new(seed, context, None, None, HashSet::new());
                     session.seen = true;
                     self.session = Some(session);
+                    self.publish_seed();
                 }
             }
             Command::Stop { context } => self.stop(context),
-            Command::SeedFor { context, reply } => {
-                let _ = reply.send(
-                    self.session
-                        .as_ref()
-                        .filter(|session| {
-                            context
-                                .as_deref()
-                                .is_some_and(|name| name == session.context_name)
-                        })
-                        .map(|session| session.seed_key.clone()),
-                );
+            #[cfg(test)]
+            Command::HoldForTest { started, gate } => {
+                let _ = started.send(());
+                let _ = gate.recv();
             }
             Command::IsActive { context, reply } => {
                 let _ = reply.send(self.is_active(context));
@@ -1122,9 +1121,10 @@ impl RadioController {
         let _ = self.commands.send(Command::Stop { context });
     }
 
-    /// The seed of the running session, when its context matches.
-    pub fn seed_for(&self, context: Option<String>) -> Option<String> {
-        self.ask(|reply| Command::SeedFor { context, reply }, None)
+    /// Holds the worker on a gate, for tests that a frame never waits for it.
+    #[cfg(test)]
+    pub fn hold_worker_for_test(&self, started: Sender<()>, gate: Receiver<()>) {
+        let _ = self.commands.send(Command::HoldForTest { started, gate });
     }
 
     /// True while the player is playing this session's context.

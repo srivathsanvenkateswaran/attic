@@ -62,6 +62,24 @@ fn wait_for_scan(app: &mut AtticApp) {
     super::wiring::pump(app);
 }
 
+fn wait_for_mood_mix(
+    app: &AtticApp,
+    context: &str,
+) -> (attic_radio::mood_mixes::Mood, Vec<String>) {
+    let until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < until {
+        if let Some(found) = app
+            .services
+            .radio
+            .mood_mix_context_for_test(context.to_owned())
+        {
+            return found;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("radio never saw the mood mix");
+}
+
 fn test_app() -> AtticApp {
     let mut app = assembled_app();
     app.services
