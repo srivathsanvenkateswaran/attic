@@ -1,9 +1,13 @@
 //! Put files on the clipboard.
 //!
-//! macOS pastes a file URL, so the receiving app gets the file itself. On Windows and Linux the
-//! path goes on the clipboard as text; those pasteboards have no widely supported file flavour.
+//! macOS pastes a file URL, so the receiving app gets the file itself. Windows and Linux use
+//! arboard's file list: Explorer and the common file managers paste the file, and Linux also offers
+//! it as `text/uri-list`. One clipboard object is kept for the process on X11, where dropping the
+//! selection owner would make the pasted file disappear.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "macos"))]
+use std::sync::Mutex;
 
 use thiserror::Error;
 
@@ -18,25 +22,43 @@ pub enum ClipboardError {
 
 /// Copies `path` as a file. A relative path is made absolute before it is written.
 pub fn copy_file(path: &Path) -> Result<(), ClipboardError> {
-    let path = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map_err(|error| ClipboardError::Clipboard(error.to_string()))?
-            .join(path)
-    };
+    let path = absolute_path(path)?;
     #[cfg(target_os = "macos")]
     {
         macos::write_file_url(&path)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let mut clipboard = arboard::Clipboard::new()
-            .map_err(|error| ClipboardError::Clipboard(error.to_string()))?;
-        clipboard
-            .set_text(path.to_string_lossy())
+        with_clipboard(|clipboard| clipboard.set().file_list(std::slice::from_ref(&path)))
+    }
+}
+
+fn absolute_path(path: &Path) -> Result<PathBuf, ClipboardError> {
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        std::env::current_dir()
+            .map(|dir| dir.join(path))
             .map_err(|error| ClipboardError::Clipboard(error.to_string()))
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn with_clipboard<R>(
+    write: impl FnOnce(&mut arboard::Clipboard) -> Result<R, arboard::Error>,
+) -> Result<R, ClipboardError> {
+    static CLIPBOARD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
+    let mut guard = CLIPBOARD
+        .lock()
+        .map_err(|_| ClipboardError::Clipboard("clipboard lock poisoned".to_owned()))?;
+    if guard.is_none() {
+        *guard = Some(
+            arboard::Clipboard::new()
+                .map_err(|error| ClipboardError::Clipboard(error.to_string()))?,
+        );
+    }
+    let clipboard = guard.as_mut().expect("clipboard was just created");
+    write(clipboard).map_err(|error| ClipboardError::Clipboard(error.to_string()))
 }
 
 #[cfg(target_os = "macos")]
@@ -66,5 +88,25 @@ mod macos {
         } else {
             Err(ClipboardError::Write)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::absolute_path;
+
+    #[test]
+    fn relative_paths_resolve_against_the_working_directory() {
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(
+            absolute_path(Path::new("Cargo.toml")).unwrap(),
+            cwd.join("Cargo.toml")
+        );
+        assert_eq!(
+            absolute_path(Path::new("/music/song.flac")).unwrap(),
+            Path::new("/music/song.flac")
+        );
     }
 }
