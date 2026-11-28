@@ -7,7 +7,7 @@ use attic_kit::{
     AppBarSurface, BarResponse, ButtonOpts, ButtonSize, ButtonVariant, CoverShape, IconButtonOpts,
     IconButtonVariant, IconButtonWidth, TextStyle, ToggleOpts,
 };
-use egui::{Align, Layout, Pos2, Rect, Response, Sense, Ui, UiBuilder, Vec2};
+use egui::{Pos2, Rect, Response, Sense, Ui, UiBuilder, Vec2};
 
 use crate::{
     model::collections::{CollectionArt, CollectionHeader, PlayControls, RadioInfo},
@@ -507,34 +507,27 @@ fn draw_card(
                 .ctx()
                 .set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        let mut line = card_ui.new_child(
-            UiBuilder::new()
-                .max_rect(*rect)
-                .layout(Layout::left_to_right(Align::Center)),
-        );
-        line.spacing_mut().item_spacing = Vec2::ZERO;
-        let art = byline
-            .cover
-            .as_ref()
-            .and_then(|key| covers.texture(key, 28.0));
-        attic_kit::artist_cover(&mut line, art, Some(28.0));
-        line.add_space(8.0);
-        let mut name = line.new_child(
-            UiBuilder::new()
-                .max_rect(*rect)
-                .layout(Layout::left_to_right(Align::Center)),
-        );
-        name.set_width((rect.width() - 36.0).max(0.0));
-        attic_kit::text_colored(
-            &mut name,
-            TextStyle::SheetHeaderTitle,
-            &byline.name,
-            if link {
-                colors.primary
-            } else {
-                colors.on_surface
-            },
-        );
+        place(&mut card_ui, *rect, |ui| {
+            let art = byline
+                .cover
+                .as_ref()
+                .and_then(|key| covers.texture(key, 28.0));
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                attic_kit::artist_cover(ui, art, Some(28.0));
+                ui.add_space(8.0);
+                attic_kit::text_colored(
+                    ui,
+                    TextStyle::SheetHeaderTitle,
+                    &byline.name,
+                    if link {
+                        colors.primary
+                    } else {
+                        colors.on_surface
+                    },
+                );
+            });
+        });
         response
     });
 
