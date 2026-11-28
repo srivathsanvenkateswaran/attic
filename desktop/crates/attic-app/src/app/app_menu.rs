@@ -22,7 +22,7 @@ use super::AtticApp;
 use super::actions::AppAction;
 use super::platform;
 
-fn id() -> Id {
+pub(crate) fn id() -> Id {
     Id::unique("attic.app_menu")
 }
 
@@ -111,10 +111,10 @@ pub fn show_app_menu(ui: &mut Ui, rect: Rect, app: &AtticApp) -> Option<AppActio
     picked.and_then(|action| platform::menu_action(action, current_key.as_deref()))
 }
 
-fn add_rows(
-    menu: &mut Menu<'_>,
+fn add_rows<'a>(
+    menu: &mut Menu<'a>,
     rows: &[AppMenuRow],
-    labels: &[String],
+    labels: &'a [String],
     offset: usize,
     page_size: usize,
     picked: &mut Option<MenuAction>,

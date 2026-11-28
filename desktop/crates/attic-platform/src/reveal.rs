@@ -187,9 +187,12 @@ mod tests {
             file_uri(Path::new("/music/A song.flac")),
             "file:///music/A%20song.flac"
         );
+        // Reveal is called with a library track or root folder, both absolute, so a file URI
+        // starts with three slashes. The relative path here still checks escaping and the
+        // leading-slash normalisation.
         assert_eq!(
             file_uri(Path::new("relative/ song")),
-            "file://relative/%20song"
+            "file:///relative/%20song"
         );
     }
 }

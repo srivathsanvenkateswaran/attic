@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{RecvTimeoutError, Sender, unbounded};
 use zbus::interface;
 use zbus::object_server::SignalEmitter;
-use zvariant::{ObjectPath, Value};
+use zbus::zvariant::{ObjectPath, Value};
 
 use crate::media_controls::{
     MediaCommand, MediaControlsError, MetadataValue, PlaybackState, SeekDirection,

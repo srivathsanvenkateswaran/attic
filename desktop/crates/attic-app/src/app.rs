@@ -5,7 +5,9 @@
 
 mod about_window;
 mod actions;
-#[cfg(not(target_os = "macos"))]
+// The kit menu works on macOS too; only the app stops using it there because the native menu bar
+// holds these commands. Keeping the module available lets the headless tests draw the menu.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 mod app_menu;
 mod debug_launch;
 mod draw;
@@ -324,6 +326,25 @@ fn apply_scheme(ctx: &egui::Context, dark: bool) {
     ctx.set_theme(if dark { Theme::Dark } else { Theme::Light });
 }
 
+/// Draws the kit app menu for one frame. The mark's rect is kept while the menu is open: the kit
+/// menu is immediate mode and needs the same anchor on every frame it draws.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn show_app_menu_frame(app: &mut AtticApp, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    let Some(rect) = app.app_menu_rect else {
+        return;
+    };
+    if !attic_kit::foundation::menu::is_menu_open(&ctx, app_menu::id()) {
+        app_menu::open(&ctx, rect);
+    }
+    if let Some(action) = app_menu::show_app_menu(ui, rect, app) {
+        app.actions.push(action);
+    }
+    if !attic_kit::foundation::menu::is_menu_open(&ctx, app_menu::id()) {
+        app.app_menu_rect = None;
+    }
+}
+
 impl eframe::App for AtticApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.apply_current_theme();
@@ -348,17 +369,11 @@ impl eframe::App for AtticApp {
         track_window(self, frame);
 
         draw::ui(self, ui);
-        if let Some(rect) = self.app_menu_rect.take() {
-            #[cfg(not(target_os = "macos"))]
-            {
-                let ctx = ui.ctx().clone();
-                app_menu::open(&ctx, rect);
-                if let Some(action) = app_menu::show_app_menu(ui, rect, self) {
-                    self.actions.push(action);
-                }
-            }
-            #[cfg(target_os = "macos")]
-            let _ = rect;
+        #[cfg(not(target_os = "macos"))]
+        show_app_menu_frame(self, ui);
+        #[cfg(target_os = "macos")]
+        {
+            self.app_menu_rect = None;
         }
         mini_player_viewport::show(self);
         about_window::show(self, ui);

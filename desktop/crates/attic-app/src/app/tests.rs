@@ -11,7 +11,7 @@ use attic_core::records::{Liked, Lyrics};
 use attic_store::Store;
 use attic_store::settings::ThemeMode;
 use crossbeam_channel::unbounded;
-use egui::{Event, Id, Key, Modifiers, Pos2, Vec2};
+use egui::{Event, Id, Key, Modifiers, Pos2, Rect, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
@@ -170,6 +170,26 @@ fn press_key(h: &mut Harness<'_, AtticApp>, key: Key) {
 fn dispatch(h: &mut Harness<'_, AtticApp>, action: AppAction) {
     h.state_mut().actions.push(action);
     settle(h);
+}
+
+#[test]
+fn the_app_menu_is_still_drawn_on_the_second_frame() {
+    let rect = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(40.0, 20.0));
+    let mut app = assembled_app();
+    app.app_menu_rect = Some(rect);
+    let mut harness = Harness::builder()
+        .with_size(Vec2::new(1280.0, 800.0))
+        .with_accessibility_check(false)
+        .with_context_setup(attic_kit::theme::install)
+        .build_ui_state(
+            |ui, app: &mut AtticApp| super::show_app_menu_frame(app, ui),
+            app,
+        );
+    harness.run_steps(2);
+    // The menu is immediate mode, so a row must still be there on the frame after it opened, and
+    // the mark's rect must still be held as its anchor.
+    assert_eq!(harness.state().app_menu_rect, Some(rect));
+    harness.get_by_label("About Attic");
 }
 
 #[test]

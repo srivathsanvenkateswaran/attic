@@ -15,6 +15,8 @@ use parking_lot::Mutex;
 
 use crate::model::shell::build_mini_player;
 use crate::route::{Overlay, Route};
+#[cfg(target_os = "windows")]
+use crate::screens::Covers;
 use crate::screens::mini_player::{MiniPlayerIntent, show as show_mini_player};
 
 use super::AtticApp;

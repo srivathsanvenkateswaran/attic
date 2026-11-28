@@ -104,9 +104,7 @@ mod tests {
             absolute_path(Path::new("Cargo.toml")).unwrap(),
             cwd.join("Cargo.toml")
         );
-        assert_eq!(
-            absolute_path(Path::new("/music/song.flac")).unwrap(),
-            Path::new("/music/song.flac")
-        );
+        let absolute = std::env::temp_dir().join("song.flac");
+        assert_eq!(absolute_path(&absolute).unwrap(), absolute);
     }
 }
