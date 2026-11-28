@@ -265,7 +265,9 @@ mod graph {
                 ));
             }
         }
-        out.push(*points.last().expect("checked the length"));
+        if let Some(last) = points.last() {
+            out.push(*last);
+        }
         out
     }
 
