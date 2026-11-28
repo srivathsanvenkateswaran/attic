@@ -554,6 +554,43 @@ fn listening_events_record_skipped_finished_and_removed() {
 }
 
 #[test]
+fn a_listen_past_the_play_threshold_is_logged_with_the_library_key() {
+    let key = "albums/artist - tone.mp3";
+    let started_at = 1_763_000_000_000;
+    let mut rig = rig();
+    rig.core.set_test_clocks(0, started_at);
+    rig.set_library(vec![track(key, None, None)]);
+    rig.play(&[key], 0);
+
+    // Drive the tracker's clock instead of waiting thirty seconds.
+    rig.core.set_test_clocks(0, started_at + 40_000);
+    rig.send(PlayerCommand::Pause);
+
+    let events = rig.store.all_events().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].track_key, key);
+    assert_eq!(events[0].started_at, started_at);
+    assert_eq!(events[0].listened_ms, 40_000);
+    assert_eq!(rig.store.listens().unwrap().len(), 1);
+
+    // The Recap counts a skipped listen of forty seconds as a play.
+    let library = Library::new(
+        vec![track(key, None, None)],
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let recap = attic_radio::recap::recap(
+        attic_radio::recap::RecapPeriod::AllTime,
+        &rig.store.listens().unwrap(),
+        &library,
+        &Default::default(),
+        started_at + 40_000,
+    );
+    assert_eq!(1, recap.plays);
+}
+
+#[test]
 fn a_cross_pick_is_marked_in_the_listening_log() {
     let mut feed = FakeFeed::pool(&[]);
     Arc::get_mut(&mut feed).unwrap().cross.push("a".to_owned());
