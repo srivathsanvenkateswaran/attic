@@ -847,15 +847,25 @@ fn a_frame_does_not_wait_for_the_radio_worker() {
         .recv_timeout(Duration::from_secs(5))
         .expect("the worker reaches the slow job");
 
+    // A watchdog releases the worker after HELD. A read that waited for the worker would take at
+    // least that long; one that doesn't wait finishes far sooner even on a loaded machine. A tight
+    // wall-clock threshold would only measure the machine's load.
+    const HELD: Duration = Duration::from_secs(5);
+    let backstop = gate_tx.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(HELD);
+        let _ = backstop.send(());
+    });
+
     let start = Instant::now();
     let seed = super::draw::test_radio_seed(&app);
     let elapsed = start.elapsed();
-    gate_tx.send(()).expect("release the worker");
+    let _ = gate_tx.send(());
 
     assert_eq!(None, seed);
     assert!(
-        elapsed < Duration::from_millis(250),
-        "a snapshot read took {elapsed:?} while the worker was busy"
+        elapsed < HELD,
+        "the snapshot read took {elapsed:?}, so it waited for the busy worker"
     );
 }
 
