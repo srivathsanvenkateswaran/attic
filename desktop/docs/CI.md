@@ -36,7 +36,8 @@ the platform tests build dialog and tray values without opening a panel or regis
 `symphonia-adapter-libopus` builds libopus with CMake. The macOS and Windows images normally have
 CMake; the workflow checks for it and installs it with Homebrew or Chocolatey if it is missing. On
 Ubuntu one `apt-get install` adds ALSA, PipeWire, clang, Wayland headers, GTK 3, pkg-config and
-CMake; `desktop/docs/LINUX.md` is the source of truth for that list. `souvlaki` uses zbus on Linux,
+CMake; `desktop/docs/LINUX.md` is the source of truth for that list. The Vulkan loader and Mesa's
+lavapipe driver give egui_kittest's `.wgpu()` snapshot tests an adapter on the runner. `souvlaki` uses zbus on Linux,
 so there is no libdbus development package. `tray-icon` uses its `ksni` backend there and `muda` has
 no GTK feature, so neither needs GTK or libappindicator; `rfd` keeps its portal and Wayland defaults.
 The GTK 3 package stays in the CI list even though no crate links GTK.
