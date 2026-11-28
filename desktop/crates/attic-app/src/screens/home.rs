@@ -1792,7 +1792,7 @@ mod tests {
                 Vec::new(),
             );
         harness.run_steps(2);
-        harness.get_by_label(label).click_accesskit();
+        harness.get_by_label(label).click();
         harness.run_steps(2);
         harness.state().clone()
     }
@@ -1917,6 +1917,12 @@ mod tests {
                     if key == "paper-lanterns-Mira Okafor" && title == "Paper Lanterns"
             )),
             "expected the song row's menu intent, got {menu:?}"
+        );
+        assert!(
+            !menu
+                .iter()
+                .any(|intent| matches!(intent, Intent::Play { .. })),
+            "the row must not play when its menu button is clicked: {menu:?}"
         );
     }
 
