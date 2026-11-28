@@ -27,6 +27,12 @@ static TRAY_EVENTS: Mutex<Vec<TrayIconEvent>> = Mutex::new(Vec::new());
 static TRAY_RECT: Mutex<Option<[f64; 4]>> = Mutex::new(None);
 static INSTALLED: Once = Once::new();
 
+/// KSNI reports an empty rect for clicks it cannot locate. Keep that out of `TRAY_RECT` so the
+/// mini player falls back to the desktop's panel edge instead of anchoring at (0, 0).
+fn remember_tray_rect(x: f64, y: f64, width: f64, height: f64) {
+    *TRAY_RECT.lock() = (width > 0.0 && height > 0.0).then_some([x, y, width, height]);
+}
+
 /// The status item's rect converted to logical points. `None` until it has been clicked once.
 pub fn tray_rect(pixels_per_point: f32) -> Option<egui::Rect> {
     let [x, y, width, height] = (*TRAY_RECT.lock())?;
@@ -82,12 +88,12 @@ pub fn pump_events(app: &mut AtticApp) {
     let events: Vec<TrayIconEvent> = TRAY_EVENTS.lock().drain(..).collect();
     for event in events {
         if let TrayIconEvent::Click { rect, .. } = &event {
-            *TRAY_RECT.lock() = Some([
+            remember_tray_rect(
                 rect.position.x,
                 rect.position.y,
                 rect.size.width as f64,
                 rect.size.height as f64,
-            ]);
+            );
         }
         if let Some(tray) = &app.tray {
             tray.handle_icon_event(&event);
@@ -278,6 +284,24 @@ pub fn sync_state(app: &mut AtticApp, recap_available: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_tray_rect_is_not_an_anchor() {
+        remember_tray_rect(0.0, 0.0, 0.0, 0.0);
+        assert_eq!(tray_rect(1.0), None);
+
+        remember_tray_rect(20.0, 30.0, 24.0, 24.0);
+        assert_eq!(
+            tray_rect(2.0),
+            Some(egui::Rect::from_min_size(
+                egui::pos2(10.0, 15.0),
+                egui::vec2(12.0, 12.0)
+            ))
+        );
+
+        remember_tray_rect(0.0, 0.0, 0.0, 0.0);
+        assert_eq!(tray_rect(1.0), None);
+    }
 
     #[test]
     fn showing_the_window_unhides_unminimises_then_focuses() {
