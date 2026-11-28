@@ -7,7 +7,7 @@
 //!   store's listening-log API. For screenshots; no song is played.
 //! - `--attic-screen NAME` open a tab, route, overlay, dialog or menu. `story` reaches the Recap
 //!   story, `firstrun`, `scanning`, `empty` and `drop` the window states, and `songmenu:KEY` the
-//!   song menu. `miniproplayer` opens the menu-bar pop-over. Dialog names include `newplaylist`,
+//!   song menu. `miniplayer` opens the menu-bar pop-over. Dialog names include `newplaylist`,
 //!   `addtoplaylist`, `deleteplaylist`, `addsongs:ID`, `language:KEY`, `share:KEY`, `sleeptimer`,
 //!   `equaliserdialog`, `about` and `restore`, `restored`.
 //! - `--attic-theme light|dark|system` override the stored theme for this run.
@@ -101,7 +101,7 @@ impl DebugLaunch {
                 }
                 "--attic-screen" => {
                     if let Some(name) = value(&mut index) {
-                        if name == "miniproplayer" {
+                        if name == "miniplayer" {
                             launch.mini_player = true;
                         } else {
                             launch.screen = screen(&name);
@@ -334,7 +334,7 @@ mod tests {
 
     #[test]
     fn the_mini_player_screen_opens_the_pop_over() {
-        let launch = DebugLaunch::parse(&args(&["--attic-screen", "miniproplayer"]));
+        let launch = DebugLaunch::parse(&args(&["--attic-screen", "miniplayer"]));
         assert!(launch.mini_player);
         assert_eq!(launch.screen, None);
     }
