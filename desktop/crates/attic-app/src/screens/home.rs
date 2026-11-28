@@ -10,7 +10,7 @@ use attic_kit::{
 use egui::{Align, Id, Layout, Pos2, Rect, Response, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 
 use crate::model::home::{
-    CollectionKind, CollectionTile, HomeFilter, HomeModel, HomeTrack, MoodTile, Shortcut, SongShelf,
+    CollectionKind, CollectionTile, HomeFilter, HomeModel, HomeTrack, Shortcut, SongShelf,
 };
 use crate::model::shell::{
     EmptyAction, EmptyActionKind, EmptyLibrary, EmptyPicture, FolderProblem, ScanProgress,
@@ -186,7 +186,13 @@ fn all_sections(
             Some(strings::HOME_MOODS_OVERLINE),
             |ui| {
                 if model.ask_for_moods {
-                    mood_picks_card(ui, intents);
+                    let picks = crate::screens::moods::mood_picks_card(ui);
+                    if picks.choose {
+                        intents.push(Intent::OpenInterests);
+                    }
+                    if picks.dismiss {
+                        intents.push(Intent::DismissMoodPrompt);
+                    }
                     ui.add_space(attic_kit::space::SHELF_GAP);
                 }
                 let mut local = Vec::new();
@@ -196,7 +202,19 @@ fn all_sections(
                     attic_kit::scheme(ui).surface,
                     |ui| {
                         for tile in &model.moods {
-                            let response = mood_tile(ui, tile, covers);
+                            let art: Vec<_> = tile
+                                .mosaic
+                                .iter()
+                                .filter_map(|key| covers.texture(key, 56.0))
+                                .collect();
+                            let response = crate::screens::moods::mood_tile(
+                                ui,
+                                tile.name,
+                                tile.description,
+                                tile.tracks.len(),
+                                &art,
+                                covers.seed(&tile.cover),
+                            );
                             if response.clicked() {
                                 local.push(Intent::OpenMood {
                                     name: tile.name.to_owned(),
@@ -457,20 +475,20 @@ fn carousel(
                 current = current.min(places.len() - 1);
             }
             ui.advance_cursor_after_rect(scroller_rect);
-            ui.add_space(10.0);
-            ui.allocate_ui_with_layout(
-                vec2(preferred, 40.0),
-                Layout::top_down(Align::LEFT),
-                |ui| match &places[current] {
-                    Shortcut::Album(tile) => {
-                        attic_kit::hero_caption(ui, &tile.title, &tile.subtitle);
-                    }
-                    Shortcut::Folder(tile) => {
-                        attic_kit::hero_caption(ui, &tile.title, &tile.subtitle);
-                    }
-                    Shortcut::Liked => {}
-                },
+            // The caption sits under the covers, not after them in the horizontal row.
+            let caption_rect = Rect::from_min_size(
+                pos2(scroller_rect.min.x + 4.0, scroller_rect.max.y + 10.0),
+                vec2(preferred, 38.0),
             );
+            place_widget(ui, caption_rect, |ui| match &places[current] {
+                Shortcut::Album(tile) => {
+                    attic_kit::hero_caption(ui, &tile.title, &tile.subtitle);
+                }
+                Shortcut::Folder(tile) => {
+                    attic_kit::hero_caption(ui, &tile.title, &tile.subtitle);
+                }
+                Shortcut::Liked => {}
+            });
         });
     });
 }
@@ -1066,158 +1084,6 @@ fn mosaic(ui: &mut Ui, keys: &[CoverKey], side: f32, covers: &dyn Covers) {
     attic_kit::mosaic(ui, &textures, Some(side), CoverShape::BySize);
 }
 
-/// A 200 × 108 mood tile, on the scheme of its first song's cover. The kit has no mood tile.
-fn mood_tile(ui: &mut Ui, tile: &MoodTile, covers: &dyn Covers) -> Response {
-    let draw = |ui: &mut Ui| {
-        let scheme = attic_kit::scheme(ui);
-        let response = ui.allocate_response(vec2(200.0, 108.0), Sense::click());
-        let rect = response.rect;
-        let corners = attic_kit::CornerRadii::same(20.0);
-        let outline = attic_kit::shapes::rounded_rect_outline(rect, corners);
-        attic_kit::shapes::paint_filled(ui.painter(), &outline, scheme.secondary_container);
-        attic_kit::state_layer(
-            ui,
-            &response,
-            LayerShape::Outline(outline),
-            scheme.on_secondary_container,
-        );
-        attic_kit::focus_ring_if_focused(ui, &response, rect, corners, false);
-
-        let text_width = (rect.width() - 16.0 - 12.0 - 56.0).max(1.0);
-        let text_left = rect.min.x + 16.0;
-        let top = rect.min.y + 12.0;
-        place_widget(
-            ui,
-            Rect::from_min_size(pos2(text_left, top), vec2(text_width, 24.0)),
-            |ui| {
-                attic_kit::narrowing_text_default(
-                    ui,
-                    tile.name,
-                    TextStyle::BrowseTitleLarge,
-                    scheme.on_secondary_container,
-                    text_width,
-                    1,
-                );
-            },
-        );
-        place_widget(
-            ui,
-            Rect::from_min_size(pos2(text_left, top + 26.0), vec2(text_width, 16.0)),
-            |ui| {
-                attic_kit::text_colored(
-                    ui,
-                    TextStyle::LabelMedium,
-                    tile.song_count.clone(),
-                    scheme.on_secondary_container,
-                );
-            },
-        );
-        place_widget(
-            ui,
-            Rect::from_min_size(
-                pos2(text_left, rect.max.y - 12.0 - 16.0),
-                vec2(text_width, 16.0),
-            ),
-            |ui| {
-                attic_kit::text_colored(
-                    ui,
-                    TextStyle::BodySmall,
-                    tile.description,
-                    scheme.on_secondary_container,
-                );
-            },
-        );
-        let art_rect = Rect::from_min_size(pos2(rect.max.x - 12.0 - 56.0, top), vec2(56.0, 56.0));
-        place_widget(ui, art_rect, |ui| {
-            let textures: Vec<_> = tile
-                .mosaic
-                .iter()
-                .filter_map(|key| covers.texture(key, 56.0))
-                .collect();
-            attic_kit::mosaic(ui, &textures, Some(56.0), CoverShape::BySize);
-        });
-        response
-    };
-    match covers.seed(&tile.cover) {
-        Some(seed) => attic_kit::from_art(ui, seed, draw),
-        None => draw(ui),
-    }
-}
-
-/// The "What do you like to listen to?" card. The kit has no picks card.
-fn mood_picks_card(ui: &mut Ui, intents: &mut Vec<Intent>) {
-    let width = attic_kit::space::READABLE.min(ui.available_width() - 48.0);
-    inset(ui, 8.0, 8.0, |ui| {
-        let title = strings::HOME_MOODS_PROMPT_TITLE;
-        let body = strings::HOME_MOODS_PROMPT_BODY;
-        let title_w = (width - 40.0).max(1.0);
-        let title_h = attic_kit::measure_text(ui, TextStyle::TitleLarge, title, title_w, 1).y;
-        let body_h = attic_kit::measure_text(ui, TextStyle::BodyLarge, body, title_w, usize::MAX).y;
-        let height = 20.0 + title_h + 4.0 + body_h + 16.0 + 40.0 + 16.0;
-        let response = ui.allocate_response(vec2(width, height), Sense::hover());
-        let rect = response.rect;
-        let scheme = attic_kit::scheme(ui);
-        attic_kit::shapes::paint_filled(
-            ui.painter(),
-            &attic_kit::shapes::rounded_rect_outline(rect, attic_kit::CornerRadii::same(28.0)),
-            scheme.surface_container_high,
-        );
-        place_widget(
-            ui,
-            Rect::from_min_size(
-                pos2(rect.min.x + 20.0, rect.min.y + 20.0),
-                vec2(title_w, title_h),
-            ),
-            |ui| {
-                attic_kit::text_colored(ui, TextStyle::TitleLarge, title, scheme.on_surface);
-            },
-        );
-        place_widget(
-            ui,
-            Rect::from_min_size(
-                pos2(rect.min.x + 20.0, rect.min.y + 20.0 + title_h + 4.0),
-                vec2(title_w, body_h),
-            ),
-            |ui| {
-                attic_kit::text_colored(ui, TextStyle::BodyLarge, body, scheme.on_surface_variant);
-            },
-        );
-        place_widget(
-            ui,
-            Rect::from_min_size(
-                pos2(rect.min.x + 20.0, rect.max.y - 16.0 - 40.0),
-                vec2(title_w, 40.0),
-            ),
-            |ui| {
-                ui.horizontal(|ui| {
-                    if attic_kit::button(
-                        ui,
-                        strings::HOME_MOODS_PROMPT_CHOOSE,
-                        ButtonOpts::default(),
-                    )
-                    .clicked()
-                    {
-                        intents.push(Intent::OpenInterests);
-                    }
-                    ui.add_space(attic_kit::space::CHIP_GAP);
-                    if attic_kit::button(
-                        ui,
-                        strings::HOME_MOODS_PROMPT_DISMISS,
-                        ButtonOpts {
-                            variant: ButtonVariant::Text,
-                            ..ButtonOpts::default()
-                        },
-                    )
-                    .clicked()
-                    {
-                        intents.push(Intent::DismissMoodPrompt);
-                    }
-                });
-            },
-        );
-    });
-}
-
 /// The missing-folder card above the carousel. The kit has no card for this.
 fn folder_problem_card(ui: &mut Ui, problem: &FolderProblem, intents: &mut Vec<Intent>) {
     let width = attic_kit::space::READABLE.min(ui.available_width() - 48.0);
@@ -1447,6 +1313,7 @@ fn scan_block(ui: &mut Ui, scan: &ScanProgress) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::home::MoodTile;
     use crate::model::shell::{
         EmptyAction, EmptyActionKind, EmptyPicture, FolderProblem, ScanProgress,
     };
