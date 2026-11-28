@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+attic-core.workspace = true
 egui.workspace = true
 serde.workspace = true
 log.workspace = true
