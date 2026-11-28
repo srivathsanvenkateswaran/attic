@@ -692,6 +692,13 @@ mod tests {
             true,
             QueueLayout::FullWindow,
         );
+        shoot_queue(
+            "queue-overlay-960",
+            960.0,
+            640.0,
+            false,
+            QueueLayout::FullWindow,
+        );
         shoot_queue("queue-pane", 440.0, 708.0, false, QueueLayout::SidePane);
     }
 }

@@ -4,11 +4,15 @@
 //! into the states the lyrics body draws: timed lines, plain paragraphs, the download action and the
 //! library-wide progress row in Settings.
 
-use attic_core::{lrc::LyricLine, strings};
+use attic_core::{lrc::LyricLine, models::Library, strings};
 
-use crate::services::{
-    lyrics::{BulkStatus, LyricsSnapshot},
-    player::PlayerState,
+use crate::{
+    model::now_playing::{format_duration, track_view},
+    services::{
+        library::CoverKey,
+        lyrics::{BulkStatus, LyricsSnapshot},
+        player::PlayerState,
+    },
 };
 
 /// The sentence under Settings › Lyrics that names where words come from.
@@ -63,9 +67,26 @@ pub struct DownloadAction {
     pub downloading: bool,
 }
 
+/// The song the full-window card draws beside the lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LyricsTrack {
+    pub key: String,
+    pub title: String,
+    pub artist: String,
+    pub cover: CoverKey,
+    pub seed: CoverKey,
+    pub position_ms: i64,
+    pub duration_ms: i64,
+    pub elapsed: String,
+    pub total: String,
+    pub playing: bool,
+}
+
 /// Everything the lyrics screen and Now Playing's lyrics card draw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LyricsModel {
+    /// The current song, for the start pane's card. The side pane has no card.
+    pub track: Option<LyricsTrack>,
     pub track_key: Option<String>,
     pub body: LyricsBody,
     pub active_line: i32,
@@ -141,7 +162,7 @@ fn timed_lines(lines: &[LyricLine], active: i32) -> Vec<LyricLineView> {
 ///
 /// A snapshot that still names another song is ignored, so a late read cannot replace the new
 /// song's words. The position comes from the player and is not locked to a frame.
-pub fn build(player: &PlayerState, snapshot: &LyricsSnapshot) -> LyricsModel {
+pub fn build(player: &PlayerState, library: &Library, snapshot: &LyricsSnapshot) -> LyricsModel {
     let current_key = player.current_key.as_deref();
     let belongs_to_current = snapshot
         .track_key
@@ -198,8 +219,24 @@ pub fn build(player: &PlayerState, snapshot: &LyricsSnapshot) -> LyricsModel {
         }
     };
     let instrumental = matches!(body, LyricsBody::Instrumental);
+    let track = current_key.map(|key| {
+        let view = track_view(key, library);
+        LyricsTrack {
+            key: view.key,
+            title: view.title,
+            artist: view.artist,
+            cover: view.cover,
+            seed: view.seed,
+            position_ms: player.position_ms,
+            duration_ms: player.duration_ms,
+            elapsed: format_duration(player.position_ms),
+            total: format_duration(player.duration_ms),
+            playing: player.playing,
+        }
+    });
 
     LyricsModel {
+        track,
         track_key: snapshot.track_key.clone(),
         body,
         active_line,
@@ -238,10 +275,41 @@ pub fn build_bulk(status: &BulkStatus) -> BulkStatusModel {
 
 #[cfg(test)]
 mod tests {
-    use attic_core::{lrc::LyricLine, strings};
+    use std::{path::PathBuf, sync::Arc};
+
+    use attic_core::{
+        lrc::LyricLine,
+        models::{Library, Track},
+        strings,
+    };
 
     use super::*;
     use crate::services::lyrics::LyricsState as ServiceState;
+
+    fn library() -> Arc<Library> {
+        Arc::new(Library::new(
+            vec![Track {
+                key: "k1".to_owned(),
+                media_id: 1,
+                title: "Night Bus".to_owned(),
+                artist: "Harbour Lights".to_owned(),
+                artist_keys: vec!["harbour".to_owned()],
+                album: Some("Paper Lanterns".to_owned()),
+                album_key: Some("lanterns".to_owned()),
+                folder: Some("Indie".to_owned()),
+                track_number: Some(1),
+                duration_ms: 232_000,
+                year: None,
+                date_added_sec: 0,
+                genre: None,
+                composer: None,
+                path: PathBuf::from("Indie/Night Bus.mp3"),
+            }],
+            vec![],
+            vec![],
+            vec![],
+        ))
+    }
 
     fn player(position_ms: i64) -> PlayerState {
         PlayerState {
@@ -249,6 +317,8 @@ mod tests {
             current_index: Some(0),
             current_key: Some("k1".to_owned()),
             position_ms,
+            duration_ms: 232_000,
+            playing: true,
             ..PlayerState::default()
         }
     }
@@ -281,7 +351,11 @@ mod tests {
 
     #[test]
     fn synced_lines_mark_the_sung_and_current_lines() {
-        let model = build(&player(6_000), &snapshot(ServiceState::Synced(lines())));
+        let model = build(
+            &player(6_000),
+            &library(),
+            &snapshot(ServiceState::Synced(lines())),
+        );
         assert_eq!(model.active_line, 1);
         assert!(model.has_lyrics);
         assert!(matches!(&model.body, LyricsBody::Synced { .. }));
@@ -297,8 +371,28 @@ mod tests {
     }
 
     #[test]
+    fn the_card_track_comes_from_the_player_and_library() {
+        let model = build(&player(78_000), &library(), &snapshot(ServiceState::None));
+        let track = model.track.expect("a current song");
+        assert_eq!(track.key, "k1");
+        assert_eq!(track.title, "Night Bus");
+        assert_eq!(track.artist, "Harbour Lights");
+        assert_eq!(track.cover, CoverKey::Track("k1".to_owned()));
+        assert_eq!(track.seed, CoverKey::Track("k1".to_owned()));
+        assert_eq!(track.position_ms, 78_000);
+        assert_eq!(track.duration_ms, 232_000);
+        assert_eq!(track.elapsed, "1:18");
+        assert_eq!(track.total, "3:52");
+        assert!(track.playing);
+    }
+
+    #[test]
     fn no_line_is_current_before_the_first_stamp() {
-        let model = build(&player(0), &snapshot(ServiceState::Synced(lines())));
+        let model = build(
+            &player(0),
+            &library(),
+            &snapshot(ServiceState::Synced(lines())),
+        );
         assert_eq!(model.active_line, -1);
         assert!(matches!(&model.body, LyricsBody::Synced { .. }));
         if let LyricsBody::Synced { lines, .. } = &model.body {
@@ -314,6 +408,7 @@ mod tests {
     fn plain_lyrics_are_split_into_paragraphs() {
         let model = build(
             &player(0),
+            &library(),
             &snapshot(ServiceState::Plain(
                 "First verse\n  \nSecond verse\nnext line".to_owned(),
             )),
@@ -332,7 +427,7 @@ mod tests {
 
     #[test]
     fn empty_states_name_the_reason_and_the_download_action() {
-        let none = build(&player(0), &snapshot(ServiceState::None));
+        let none = build(&player(0), &library(), &snapshot(ServiceState::None));
         assert_eq!(
             none.body,
             LyricsBody::None {
@@ -343,13 +438,17 @@ mod tests {
         assert!(none.download.can_download);
         assert_eq!(none.source_label, strings::SETTINGS_LYRICS_PRIVACY);
 
-        let instrumental = build(&player(0), &snapshot(ServiceState::Instrumental));
+        let instrumental = build(
+            &player(0),
+            &library(),
+            &snapshot(ServiceState::Instrumental),
+        );
         assert_eq!(instrumental.body, LyricsBody::Instrumental);
         assert!(instrumental.download.retry);
 
         let mut unchecked = snapshot(ServiceState::None);
         unchecked.checked = false;
-        let never = build(&player(0), &unchecked);
+        let never = build(&player(0), &library(), &unchecked);
         assert_eq!(
             never.body,
             LyricsBody::None {
@@ -360,6 +459,7 @@ mod tests {
 
         let error = build(
             &player(0),
+            &library(),
             &snapshot(ServiceState::Error("lrclib failed".to_owned())),
         );
         assert_eq!(error.body, LyricsBody::Error("lrclib failed".to_owned()));
@@ -369,7 +469,7 @@ mod tests {
     fn downloading_keeps_the_previous_note_and_stale_snapshots_are_ignored() {
         let mut busy = snapshot(ServiceState::None);
         busy.downloading = true;
-        let model = build(&player(0), &busy);
+        let model = build(&player(0), &library(), &busy);
         assert!(model.download.downloading);
         assert!(model.downloading);
         assert_eq!(
@@ -381,7 +481,7 @@ mod tests {
 
         let mut stale = snapshot(ServiceState::Synced(lines()));
         stale.track_key = Some("old".to_owned());
-        let model = build(&player(6_000), &stale);
+        let model = build(&player(6_000), &library(), &stale);
         assert_eq!(model.active_line, -1);
         assert!(!model.has_lyrics);
         assert!(model.download.can_download);
@@ -389,13 +489,13 @@ mod tests {
 
     #[test]
     fn loading_and_no_song_are_separate_states() {
-        let loading = build(&player(0), &snapshot(ServiceState::Loading));
+        let loading = build(&player(0), &library(), &snapshot(ServiceState::Loading));
         assert_eq!(loading.body, LyricsBody::Loading);
         let empty = PlayerState {
             current_key: None,
             ..PlayerState::default()
         };
-        let no_song = build(&empty, &snapshot(ServiceState::Synced(lines())));
+        let no_song = build(&empty, &library(), &snapshot(ServiceState::Synced(lines())));
         assert_eq!(
             no_song.body,
             LyricsBody::None {
