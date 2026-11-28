@@ -677,12 +677,17 @@ fn scroll_buttons(
                 &shapes::pill_outline(circle),
                 with_alpha(scheme.surface_container_high, alpha_back),
             );
-            foundation::symbol(
-                ui,
-                Symbol::ArrowBack,
-                24.0,
-                false,
-                with_alpha(scheme.on_surface, alpha_back),
+            // The arrow is painted at the button's absolute position. Adding it to the parent
+            // flow would shift everything below the shelf when the button appears on hover.
+            ui.place(
+                circle,
+                egui::Label::new(foundation::symbol_job(
+                    Symbol::ArrowBack,
+                    24.0,
+                    false,
+                    with_alpha(scheme.on_surface, alpha_back),
+                ))
+                .selectable(false),
             );
             foundation::tooltip(&response, "Scroll back", None);
             let _ = foundation::state_layer(
@@ -718,12 +723,16 @@ fn scroll_buttons(
                 &shapes::pill_outline(circle),
                 with_alpha(scheme.surface_container_high, alpha_forward),
             );
-            foundation::symbol(
-                ui,
-                Symbol::ArrowForward,
-                24.0,
-                false,
-                with_alpha(scheme.on_surface, alpha_forward),
+            // Keep the glyph out of the parent flow: the shelf must not grow when it appears.
+            ui.place(
+                circle,
+                egui::Label::new(foundation::symbol_job(
+                    Symbol::ArrowForward,
+                    24.0,
+                    false,
+                    with_alpha(scheme.on_surface, alpha_forward),
+                ))
+                .selectable(false),
             );
             foundation::tooltip(&response, "Scroll forward", None);
             let _ = foundation::state_layer(

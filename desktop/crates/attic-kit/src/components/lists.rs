@@ -1481,6 +1481,57 @@ mod tests {
     use super::*;
     use crate::{install, set_app_scheme};
     use egui::Context;
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    struct ClickLog {
+        row_clicks: usize,
+        control_clicks: usize,
+        control_down: usize,
+        control_rect: Rect,
+    }
+
+    impl Default for ClickLog {
+        fn default() -> Self {
+            Self {
+                row_clicks: 0,
+                control_clicks: 0,
+                control_down: 0,
+                control_rect: Rect::NOTHING,
+            }
+        }
+    }
+
+    /// An overflowing shelf with a forward button that appears when the pointer enters it. Home
+    /// has one above its song rows; the arrow must not shift the rows below it on hover.
+    fn overflowing_shelf(ui: &mut Ui) {
+        crate::shelf_with_tile_width(
+            ui,
+            Id::NULL.with("hover_shelf"),
+            scheme(ui).surface,
+            112.0,
+            |ui| {
+                for _ in 0..8 {
+                    let (rect, _) = ui.allocate_exact_size(vec2(112.0, 156.0), Sense::hover());
+                    ui.painter().rect_filled(rect, 4.0, Color32::LIGHT_BLUE);
+                }
+            },
+        );
+    }
+
+    fn click_rect(harness: &mut Harness<'_, ClickLog>, at: Pos2) {
+        harness.event(egui::Event::PointerMoved(at));
+        harness.step();
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        harness.run_steps(2);
+    }
 
     fn frame(add: impl FnOnce(&mut Ui)) {
         frame_in(600.0, add);
@@ -1967,5 +2018,156 @@ mod tests {
             .drop_without_applying_deltas();
         }
         assert!(clicked);
+    }
+
+    #[test]
+    fn a_pointer_click_on_a_song_rows_more_button_does_not_play_the_row() {
+        let title = "Paper Lanterns";
+        let label = attic_core::strings::fmt(attic_core::strings::MORE_OPTIONS_FOR_CD, &[&title]);
+        let mut harness = Harness::builder()
+            .with_size(vec2(620.0, 600.0))
+            .with_accessibility_check(false)
+            .with_context_setup(|ctx| {
+                install(ctx);
+                set_app_scheme(ctx, &Scheme::app(false));
+            })
+            .build_ui_state(
+                |ui, log: &mut ClickLog| {
+                    overflowing_shelf(ui);
+                    let row = song_row(
+                        ui,
+                        title,
+                        "Mira Okafor",
+                        RowLead::Cover(None),
+                        SongRowOpts::default(),
+                        |ui| {
+                            let more = row_more_button(ui, title);
+                            log.control_rect = more.rect;
+                            if more.clicked() {
+                                log.control_clicks += 1;
+                            }
+                            if more.is_pointer_button_down_on() {
+                                log.control_down += 1;
+                            }
+                        },
+                    );
+                    if row.clicked() {
+                        log.row_clicks += 1;
+                    }
+                },
+                ClickLog::default(),
+            );
+        harness.run_steps(2);
+        harness.get_by_label(&label).click();
+        harness.run_steps(2);
+        assert_eq!(
+            harness.state().control_down,
+            1,
+            "the press missed the button"
+        );
+        assert_eq!(
+            harness.state().control_clicks,
+            1,
+            "the menu button did not click"
+        );
+        assert_eq!(harness.state().row_clicks, 0, "the row played instead");
+    }
+
+    #[test]
+    fn a_pointer_click_on_a_queue_rows_drag_handle_does_not_play_the_row() {
+        let title = "Paper Lanterns";
+        let mut harness = Harness::builder()
+            .with_size(vec2(620.0, 600.0))
+            .with_accessibility_check(false)
+            .with_context_setup(|ctx| {
+                install(ctx);
+                set_app_scheme(ctx, &Scheme::app(false));
+            })
+            .build_ui_state(
+                |ui, log: &mut ClickLog| {
+                    overflowing_shelf(ui);
+                    let row = song_row(
+                        ui,
+                        title,
+                        "Mira Okafor",
+                        RowLead::Cover(None),
+                        SongRowOpts::default(),
+                        |ui| {
+                            let handle = row_drag_handle(ui, title);
+                            log.control_rect = handle.rect;
+                            if handle.is_pointer_button_down_on() {
+                                log.control_down += 1;
+                            }
+                        },
+                    );
+                    if row.clicked() {
+                        log.row_clicks += 1;
+                    }
+                },
+                ClickLog::default(),
+            );
+        harness.run_steps(2);
+        let at = harness.state().control_rect.center();
+        click_rect(&mut harness, at);
+        assert!(
+            harness.state().control_down >= 1,
+            "the press missed the handle"
+        );
+        assert_eq!(harness.state().row_clicks, 0, "the row played instead");
+    }
+
+    #[test]
+    fn a_pointer_click_on_a_collection_rows_more_button_does_not_open_the_collection() {
+        let title = "Paper Lanterns";
+        let label = attic_core::strings::fmt(attic_core::strings::MORE_OPTIONS_FOR_CD, &[&title]);
+        let mut harness = Harness::builder()
+            .with_size(vec2(620.0, 600.0))
+            .with_accessibility_check(false)
+            .with_context_setup(|ctx| {
+                install(ctx);
+                set_app_scheme(ctx, &Scheme::app(false));
+            })
+            .build_ui_state(
+                |ui, log: &mut ClickLog| {
+                    overflowing_shelf(ui);
+                    let row = collection_row(
+                        ui,
+                        title,
+                        "Album · 11 songs",
+                        CollectionRowOpts::default(),
+                        |ui| {
+                            ui.allocate_space(vec2(56.0, 56.0));
+                        },
+                        Some(|ui: &mut Ui| {
+                            let more = row_more_button(ui, title);
+                            log.control_rect = more.rect;
+                            if more.clicked() {
+                                log.control_clicks += 1;
+                            }
+                            if more.is_pointer_button_down_on() {
+                                log.control_down += 1;
+                            }
+                        }),
+                    );
+                    if row.clicked() {
+                        log.row_clicks += 1;
+                    }
+                },
+                ClickLog::default(),
+            );
+        harness.run_steps(2);
+        harness.get_by_label(&label).click();
+        harness.run_steps(2);
+        assert_eq!(
+            harness.state().control_down,
+            1,
+            "the press missed the button"
+        );
+        assert_eq!(
+            harness.state().control_clicks,
+            1,
+            "the menu button did not click"
+        );
+        assert_eq!(harness.state().row_clicks, 0, "the row opened instead");
     }
 }
