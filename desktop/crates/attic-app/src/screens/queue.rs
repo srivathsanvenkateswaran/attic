@@ -539,8 +539,10 @@ mod tests {
             .last()
             .expect("row")
             .rect();
+        // The row starts at about 250 (the frame has 248); its title is the top line of a text
+        // block centred in the 64 point row, so it sits a few points lower than the row.
         assert!(
-            (254.0..=262.0).contains(&first_row.min.y),
+            (258.0..=266.0).contains(&first_row.min.y),
             "first up-next row title at {:?}, expected just under the 48-point heading",
             first_row
         );
