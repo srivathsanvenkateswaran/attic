@@ -2,6 +2,7 @@
 name = "attic-store"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
@@ -12,7 +13,6 @@ serde_json.workspace = true
 thiserror.workspace = true
 parking_lot.workspace = true
 crossbeam-channel.workspace = true
-log.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

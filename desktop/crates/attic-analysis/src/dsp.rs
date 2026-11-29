@@ -316,28 +316,33 @@ pub fn samples(bytes: &[u8], encoding: SampleEncoding) -> Option<Vec<f32>> {
     match encoding {
         SampleEncoding::Pcm16 => Some(
             bytes
-                .chunks_exact(2)
-                .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]) as f32 / 32768.0)
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|chunk| i16::from_le_bytes(*chunk) as f32 / 32768.0)
                 .collect(),
         ),
         SampleEncoding::Pcm32 => Some(
             bytes
-                .chunks_exact(4)
-                .map(|chunk| {
-                    i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as f32
-                        / 2_147_483_648.0
-                })
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|chunk| i32::from_le_bytes(*chunk) as f32 / 2_147_483_648.0)
                 .collect(),
         ),
         SampleEncoding::Float => Some(
             bytes
-                .chunks_exact(4)
-                .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|chunk| f32::from_le_bytes(*chunk))
                 .collect(),
         ),
         SampleEncoding::Pcm24 => Some(
             bytes
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|chunk| {
                     let value = chunk[0] as i32
                         | ((chunk[1] as i32) << 8)

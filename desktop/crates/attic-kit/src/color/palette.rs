@@ -319,7 +319,7 @@ pub(super) fn seed(pixels: &[u8], width: usize, height: usize) -> Option<Color32
         return None;
     }
     // A decoded fully transparent bitmap has no visible colour; Art.kt falls back for it.
-    if pixels.chunks_exact(4).all(|pixel| pixel[3] == 0) {
+    if pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
         return None;
     }
 
@@ -376,7 +376,7 @@ fn resize(pixels: &[u8], width: usize, height: usize) -> (Cow<'_, [u8]>, usize, 
 /// rest into at most 16 swatches.
 fn quantize(pixels: &[u8]) -> Vec<Swatch> {
     let mut histogram = vec![0_i32; 1 << (3 * WORD_WIDTH as usize)];
-    for pixel in pixels.chunks_exact(4) {
+    for pixel in pixels.as_chunks::<4>().0 {
         let color = quantize_rgb(pixel[0], pixel[1], pixel[2]);
         histogram[color as usize] += 1;
     }

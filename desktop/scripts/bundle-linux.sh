@@ -3,7 +3,10 @@
 # Usage: desktop/scripts/bundle-linux.sh [debug|release]   (default: release)
 # ATTIC_TARGET chooses the Cargo target folder; APPIMAGETOOL can name a tool outside PATH.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+desktop_root=$(cd "$script_dir/.." && pwd)
+repo_root=$(cd "$script_dir/../.." && pwd)
+cd "$desktop_root"
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_TARGET_DIR="${ATTIC_TARGET:-$HOME/.cache/attic-desktop-target}"
 export CARGO_TERM_COLOR=never
@@ -16,7 +19,7 @@ esac
 profile_flag=()
 [ "$mode" = release ] && profile_flag=(--release)
 
-version=$(awk '/^\[workspace.package\]/{inside=1; next} /^\[/{inside=0} inside && /^version[[:space:]]*=/{split($0, parts, "\""); print parts[2]; exit}' Cargo.toml)
+version=$(awk '/^\[workspace.package\]/{inside=1; next} /^\[/{inside=0} inside && /^version[[:space:]]*=/{split($0, parts, "\""); print parts[2]; exit}' "$desktop_root/Cargo.toml")
 if [ -z "$version" ]; then
   echo "could not read the workspace version from Cargo.toml" >&2
   exit 1
@@ -36,7 +39,7 @@ if [ -z "$maintainer" ]; then
   echo "no Debian maintainer: set ATTIC_DEB_MAINTAINER or git user.name and git user.email" >&2
   exit 1
 fi
-control=$(<packaging/linux/debian-control)
+control=$(<"$desktop_root/packaging/linux/debian-control")
 mkdir -p dist/debian
 printf '%s\n' "${control//@MAINTAINER@/$maintainer}" > dist/debian/control
 
@@ -60,15 +63,15 @@ mkdir -p "$appdir/usr/bin" \
   "$appdir/usr/share/icons/hicolor"
 
 cp "$binary" "$appdir/usr/bin/attic"
-cp ../app/src/main/assets/discogs-effnet-bsdynamic-1.onnx "$appdir/usr/share/attic/assets/"
-cp ../app/src/main/assets/discogs-effnet-bsdynamic-1.json "$appdir/usr/share/attic/assets/"
-cp -R ../app/src/main/assets/moods "$appdir/usr/share/attic/assets/moods"
-cp -R licences/. "$appdir/usr/share/attic/licences/"
-cp packaging/linux/attic.desktop "$appdir/usr/share/applications/attic.desktop"
-cp packaging/linux/app.attic.desktop.metainfo.xml "$appdir/usr/share/metainfo/"
-cp -R packaging/linux/icons/hicolor/. "$appdir/usr/share/icons/hicolor/"
-cp ../../LICENSE "$appdir/usr/share/doc/attic/LICENSE"
-cp ../../third_party/*.txt "$appdir/usr/share/doc/attic/"
+cp "$repo_root/app/src/main/assets/discogs-effnet-bsdynamic-1.onnx" "$appdir/usr/share/attic/assets/"
+cp "$repo_root/app/src/main/assets/discogs-effnet-bsdynamic-1.json" "$appdir/usr/share/attic/assets/"
+cp -R "$repo_root/app/src/main/assets/moods" "$appdir/usr/share/attic/assets/moods"
+cp -R "$desktop_root/licences/." "$appdir/usr/share/attic/licences/"
+cp "$desktop_root/packaging/linux/attic.desktop" "$appdir/usr/share/applications/attic.desktop"
+cp "$desktop_root/packaging/linux/app.attic.desktop.metainfo.xml" "$appdir/usr/share/metainfo/"
+cp -R "$desktop_root/packaging/linux/icons/hicolor/." "$appdir/usr/share/icons/hicolor/"
+cp "$repo_root/LICENSE" "$appdir/usr/share/doc/attic/LICENSE"
+cp "$repo_root"/third_party/*.txt "$appdir/usr/share/doc/attic/"
 
 # attic-analysis finds the models at <exe>/../share/attic/assets, so AppRun only has to start the
 # bundled binary. The installed .desktop file keeps Exec=attic %F.
@@ -78,8 +81,8 @@ here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 exec "$here/usr/bin/attic" "$@"
 APP_RUN
 chmod +x "$appdir/AppRun"
-sed 's|^Exec=.*|Exec=AppRun %F|' packaging/linux/attic.desktop > "$appdir/attic.desktop"
-cp packaging/linux/icons/hicolor/512x512/apps/attic.png "$appdir/attic.png"
+sed 's|^Exec=.*|Exec=AppRun %F|' "$desktop_root/packaging/linux/attic.desktop" > "$appdir/attic.desktop"
+cp "$desktop_root/packaging/linux/icons/hicolor/512x512/apps/attic.png" "$appdir/attic.png"
 ln -sf usr/share/icons/hicolor/512x512/apps/attic.png "$appdir/.DirIcon"
 
 tool="${APPIMAGETOOL:-appimagetool}"

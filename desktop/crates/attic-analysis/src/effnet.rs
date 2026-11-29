@@ -139,7 +139,7 @@ impl EffnetModel {
                 .ok_or(EffnetError::MissingOutput(EMBEDDINGS))?
                 .try_extract_tensor::<f32>()?
                 .1;
-            for row in embeddings.chunks_exact(EMBEDDING_SIZE) {
+            for row in embeddings.as_chunks::<EMBEDDING_SIZE>().0 {
                 for (sum, value) in sum.iter_mut().zip(row) {
                     *sum += *value;
                 }
@@ -150,7 +150,7 @@ impl EffnetModel {
                     .ok_or(EffnetError::MissingOutput(ACTIVATIONS))?
                     .try_extract_tensor::<f32>()?
                     .1;
-                for row in activations.chunks_exact(STYLE_COUNT) {
+                for row in activations.as_chunks::<STYLE_COUNT>().0 {
                     styles.add(row)?;
                 }
             }
@@ -191,8 +191,10 @@ pub fn to_bytes(vector: &[f32]) -> Vec<u8> {
 /// The inverse of [`to_bytes`], exactly as SongAnalyzer.toFloats reads it.
 pub fn to_floats(bytes: &[u8]) -> Vec<f32> {
     bytes
-        .chunks_exact(4)
-        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| f32::from_le_bytes(*chunk))
         .collect()
 }
 

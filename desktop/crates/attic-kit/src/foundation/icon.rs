@@ -139,7 +139,7 @@ fn build_mark_mesh() -> Mesh {
             let mid = crossings(y0 + step * 0.5);
             (mid.clone(), mid)
         };
-        for pair in top.chunks_exact(2).zip(bottom.chunks_exact(2)) {
+        for pair in top.as_chunks::<2>().0.iter().zip(bottom.as_chunks::<2>().0) {
             let (t0, t1) = (pair.0[0], pair.0[1]);
             let (b0, b1) = (pair.1[0], pair.1[1]);
             let base = mesh.vertices.len() as u32;

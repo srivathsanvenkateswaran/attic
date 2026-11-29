@@ -143,9 +143,11 @@ impl MoodSignals {
     /// Always [`MoodSignals::SIZE`] values; a short blob leaves the rest missing.
     pub fn decode(bytes: &[u8]) -> Vec<f32> {
         bytes
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|chunk| {
-                let raw = u16::from_le_bytes([chunk[0], chunk[1]]);
+                let raw = u16::from_le_bytes(*chunk);
                 if raw == Self::MISSING {
                     f32::NAN
                 } else {
