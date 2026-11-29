@@ -10,6 +10,7 @@ Windows and Linux round, which starts when macOS is done.
 | Area | macOS | Windows | Linux |
 |---|---|---|---|
 | Window chrome | transparent title bar, 28 pt title strip | system title bar, title strip 0 tall | system title bar, title strip 0 tall |
+| Closing the main window | unchanged | hides to the tray with playback running; the tray's Open or a left click restores it, Quit or Ctrl+Q ends the app | same, but closing quits when no tray icon was created |
 | App menu | menu bar (muda `init_for_nsapp`) | opened from the rail's mark | opened from the rail's mark |
 | Now Playing and media keys | MPNowPlayingInfoCenter (souvlaki) | SMTC (souvlaki, needs the HWND) | Attic's MPRIS service on zbus: live Position, Seeked, per-song trackid |
 | Menu-bar or tray mini player | status item, template icon | tray icon, coloured 32 px | Status Notifier Item over D-Bus (ksni), 18 px |
