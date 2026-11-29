@@ -491,7 +491,9 @@ fn resamples_44_1k_to_48k() {
     // Skip the resampler's startup: 7,200 interleaved samples are 0.075 s at 48 kHz.
     let steady = &rendered[2_400..9_600];
     let crossings = steady
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|frame| frame[0])
         .collect::<Vec<_>>()
         .windows(2)

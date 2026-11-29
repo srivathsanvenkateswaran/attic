@@ -252,10 +252,10 @@ impl EqualiserEffect {
             let from = b * self.channels * 2;
             let until = from + self.channels * 2;
             let mut biggest = 0.0;
-            for i in from..until {
-                let v = self.state[i].abs();
+            for state in self.state.iter_mut().take(until).skip(from) {
+                let v = state.abs();
                 if v < DENORMAL_GUARD {
-                    self.state[i] = 0.0;
+                    *state = 0.0;
                 }
                 if v > biggest {
                     biggest = v;
@@ -265,8 +265,8 @@ impl EqualiserEffect {
                 && self.glide_done >= self.glide_frames
                 && biggest < TAIL_SILENCE
             {
-                for i in from..until {
-                    self.state[i] = 0.0;
+                for state in self.state.iter_mut().take(until).skip(from) {
+                    *state = 0.0;
                 }
                 self.live[b] = false;
             }
