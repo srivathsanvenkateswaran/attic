@@ -105,8 +105,8 @@ impl LoudnessMeter {
         let block_power: Vec<f64> = (0..blocks)
             .map(|b| {
                 let mut sum = 0.0;
-                for s in b..b + STEPS_PER_BLOCK {
-                    sum += self.steps[s];
+                for step in self.steps.iter().skip(b).take(STEPS_PER_BLOCK) {
+                    sum += step;
                 }
                 sum / STEPS_PER_BLOCK as f64
             })

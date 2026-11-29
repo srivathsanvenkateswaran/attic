@@ -266,8 +266,13 @@ impl TransitionMeter {
         let mut flux = 0.0;
         for b in 0..self.previous_bands.len() {
             let mut sum = 0.0;
-            for bin in BAND_EDGES[b]..BAND_EDGES[b + 1] {
-                sum += self.power[bin];
+            for value in self
+                .power
+                .iter()
+                .take(BAND_EDGES[b + 1])
+                .skip(BAND_EDGES[b])
+            {
+                sum += value;
             }
             let value = (1.0 + LOG_GAIN * sum).ln();
             let rise = value - self.previous_bands[b];
@@ -359,8 +364,14 @@ impl TransitionMeter {
         }
         let wanted = java_round_i64(total as f64 * 0.9).max(1);
         let mut seen = 0;
-        for bin in first..HISTOGRAM_BINS {
-            seen += self.block_histogram[bin];
+        for (bin, count) in self
+            .block_histogram
+            .iter()
+            .enumerate()
+            .take(HISTOGRAM_BINS)
+            .skip(first)
+        {
+            seen += count;
             if seen >= wanted {
                 return Some(HISTOGRAM_FLOOR_DB + (bin as f64 + 0.5) * HISTOGRAM_STEP_DB);
             }

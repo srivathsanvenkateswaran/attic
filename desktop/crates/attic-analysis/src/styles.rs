@@ -118,7 +118,9 @@ impl StyleCodec {
     /// A blob of the wrong length decodes as far as it goes.
     pub fn decode(bytes: &[u8]) -> Vec<StyleScore> {
         bytes
-            .chunks_exact(Self::ENTRY_BYTES)
+            .as_chunks::<{ Self::ENTRY_BYTES }>()
+            .0
+            .iter()
             .map(|chunk| StyleScore {
                 label: u16::from_le_bytes([chunk[0], chunk[1]]) as usize,
                 score: u16::from_le_bytes([chunk[2], chunk[3]]) as f32 / Self::SCALE,
