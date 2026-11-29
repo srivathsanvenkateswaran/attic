@@ -227,6 +227,7 @@ pub const DESKTOP_MESSAGE_SAVE_FILE_FAILED: &str = "Couldn't save the file";
 pub const DESKTOP_MESSAGE_SAVED_IMAGE: &str = "Image saved";
 pub const DESKTOP_MINI_EMPTY: &str = "Nothing playing";
 pub const DESKTOP_MINI_OPEN: &str = "Open Attic";
+pub const DESKTOP_MINI_HIDDEN_HINT: &str = "Attic is still playing";
 pub const DESKTOP_MINI_SHOW: &str = "Show mini player";
 pub const DESKTOP_MINI_STATUS_CD: &str = "Attic mini player";
 pub const DESKTOP_MOOD_GONE_BODY: &str = "Not enough of your songs fit this mood today. Mixes are made again each day and as more songs are analysed.";

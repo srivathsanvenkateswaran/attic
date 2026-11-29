@@ -7,6 +7,7 @@
 use std::sync::Arc;
 use std::sync::Once;
 
+use attic_core::strings;
 use attic_platform::menus::{MenuAction, RepeatMode as MenuRepeatMode};
 use attic_platform::tray::{TrayAction, TrayState, TrayTrack};
 use crossbeam_channel::Receiver;
@@ -145,6 +146,82 @@ pub fn show_window_commands() -> [egui::ViewportCommand; 3] {
 pub fn show_main_window(ctx: &egui::Context) {
     for command in show_window_commands() {
         ctx.send_viewport_cmd(command);
+    }
+}
+
+/// The system a decision is made for. Passed into the pure rules so they run in the macOS tests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum System {
+    Macos,
+    Windows,
+    Linux,
+}
+
+impl System {
+    pub(crate) fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Macos
+        } else if cfg!(target_os = "windows") {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
+}
+
+/// What one window close request does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CloseResult {
+    Hide,
+    Quit,
+}
+
+/// Closing a window hides it on Windows and Linux only when a tray can bring it back. A Quit
+/// already underway never gets cancelled, and macOS keeps its own close behaviour.
+pub(crate) fn close_result(system: System, quitting: bool, tray_present: bool) -> CloseResult {
+    match system {
+        System::Macos => CloseResult::Quit,
+        System::Windows | System::Linux => {
+            if quitting || !tray_present {
+                CloseResult::Quit
+            } else {
+                CloseResult::Hide
+            }
+        }
+    }
+}
+
+/// Handles the OS close request in the same egui pass that reported it. Sending `CancelClose`
+/// there is what stops eframe from ending the app; hiding alone would leave an invisible app.
+pub(crate) fn handle_close_request(app: &mut AtticApp, ctx: &egui::Context) {
+    if !ctx.input(|input| input.viewport().close_requested()) {
+        return;
+    }
+    if close_result(System::current(), app.quitting, app.tray.is_some()) == CloseResult::Hide {
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        app.window_hidden = true;
+        set_tray_hidden_hint(app, true);
+    }
+}
+
+/// Brings the window back from the tray, a relaunch, a file open or a media key, and clears the
+/// hidden-state hint from the tray tooltip.
+pub(crate) fn reveal_window(app: &mut AtticApp) {
+    show_main_window(&app.ctx);
+    app.window_hidden = false;
+    set_tray_hidden_hint(app, false);
+}
+
+/// A hidden window has no snackbar, so the tray tooltip carries the hint while it is hidden.
+fn set_tray_hidden_hint(app: &mut AtticApp, hidden: bool) {
+    if let Some(tray) = &app.tray {
+        let tooltip = if hidden {
+            strings::DESKTOP_MINI_HIDDEN_HINT
+        } else {
+            strings::DESKTOP_MINI_STATUS_CD
+        };
+        tray.set_tooltip(Some(tooltip));
     }
 }
 
@@ -340,7 +417,29 @@ mod tests {
     }
 
     #[test]
+    fn closing_hides_only_where_a_tray_can_restore_the_window() {
+        assert_eq!(close_result(System::Macos, false, true), CloseResult::Quit);
+        assert_eq!(
+            close_result(System::Windows, false, true),
+            CloseResult::Hide
+        );
+        assert_eq!(close_result(System::Linux, false, true), CloseResult::Hide);
+        assert_eq!(
+            close_result(System::Windows, false, false),
+            CloseResult::Quit
+        );
+        assert_eq!(close_result(System::Linux, false, false), CloseResult::Quit);
+        assert_eq!(close_result(System::Windows, true, true), CloseResult::Quit);
+        assert_eq!(close_result(System::Linux, true, true), CloseResult::Quit);
+        assert_eq!(close_result(System::Macos, false, false), CloseResult::Quit);
+    }
+
+    #[test]
     fn tray_commands_map_to_actions() {
+        assert_eq!(
+            tray_action(TrayAction::Show, None),
+            Some(AppAction::ShowWindow)
+        );
         assert_eq!(
             tray_action(TrayAction::TogglePlayback, None),
             Some(AppAction::TogglePlayPause)

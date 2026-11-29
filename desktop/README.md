@@ -165,6 +165,10 @@ The tray popover opens above the tray, and the app menu opens from the mark at t
 Windows has no native menu bar. `packaging\windows\make_icon.py` rebuilds the executable icon and
 the coloured tray icon from the macOS 1024 px PNG with Pillow.
 
+Closing the window with the close button, Alt+F4 or Ctrl+W hides Attic in the tray and keeps the
+music playing. Use Open or a left click on the tray icon to bring the window back; Quit in the app
+menu or Ctrl+Q ends the app, and closing quits if no tray icon could be created.
+
 ### Linux
 
 ```
@@ -178,6 +182,10 @@ file, the icons, the metainfo and the licences. When `appimagetool` is on PATH, 
 runtime packages for Ubuntu and Fedora, the tray on GNOME and KDE, X11 and Wayland, and the Debian
 package are in [docs/LINUX.md](docs/LINUX.md). On Linux, as on Windows, the app menu opens from the
 mark at the top of the rail.
+
+Closing the window hides Attic in the tray while the music keeps playing; Open or a left click on
+the tray icon brings it back, and Quit or Ctrl+Q ends the app. Without a Status Notifier host the
+tray icon may be missing, in which case closing the window quits.
 
 ### Running outside the bundle
 

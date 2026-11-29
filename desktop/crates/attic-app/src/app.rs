@@ -100,6 +100,10 @@ pub struct AtticApp {
     pub backup_rx: Receiver<actions::BackupEvent>,
     pub debug: DebugLaunch,
     pub window: WindowState,
+    /// Set by Quit so the close request it sends is not cancelled as a window close.
+    pub quitting: bool,
+    /// True while the window is hidden and the app is running from the tray.
+    pub window_hidden: bool,
     pub theme: ThemeMode,
     pub dark: bool,
     pub search_focus: bool,
@@ -251,6 +255,8 @@ impl AtticApp {
             monitors: Arc::new(RwLock::new(Vec::new())),
             debug,
             window,
+            quitting: false,
+            window_hidden: false,
             theme,
             dark,
             search_focus: false,
@@ -360,6 +366,11 @@ impl eframe::App for AtticApp {
             self.drop_until = None;
         }
         platform::pump_events(self);
+        // A hidden window gets no `ui` pass, so tray and relaunch actions must run here.
+        if self.window_hidden {
+            wiring::drain_actions(self);
+        }
+        platform::handle_close_request(self, ctx);
         screenshot::collect(self, ctx);
         repaint::tick(self, ctx);
     }

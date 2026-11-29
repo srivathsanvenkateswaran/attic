@@ -55,13 +55,7 @@ pub fn pump(app: &mut AtticApp) {
 
     while let Some(request) = files.try_recv() {
         log::info!("received {} opened path(s)", request.paths.len());
-        if should_show(&request) {
-            app.ctx
-                .send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            app.ctx
-                .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            app.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        }
+        reveal_for_request(app, &request);
         for path in request.paths {
             log::info!("opened path: {}", path.display());
             if path.is_dir() {
@@ -88,6 +82,13 @@ pub fn pump(app: &mut AtticApp) {
 /// peers may send paths without the `show` flag, so the paths alone are enough here.
 fn should_show(request: &OpenRequest) -> bool {
     request.show || !request.paths.is_empty()
+}
+
+/// A forwarded launch or an opened file restores a hidden window before it plays the file.
+fn reveal_for_request(app: &mut AtticApp, request: &OpenRequest) {
+    if should_show(request) {
+        super::platform::reveal_window(app);
+    }
 }
 
 pub(super) fn is_audio(path: &Path) -> bool {
@@ -119,6 +120,20 @@ mod tests {
             show: false,
         };
         assert!(!should_show(&nothing));
+    }
+
+    #[test]
+    fn a_forwarded_show_request_reveals_a_hidden_window() {
+        let mut app = super::super::tests::assembled_app();
+        app.window_hidden = true;
+        reveal_for_request(
+            &mut app,
+            &OpenRequest {
+                paths: Vec::new(),
+                show: true,
+            },
+        );
+        assert!(!app.window_hidden);
     }
 
     #[test]
