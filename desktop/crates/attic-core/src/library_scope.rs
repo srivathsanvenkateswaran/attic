@@ -118,12 +118,8 @@ pub fn is_song(relative_path: &str, display_name: &str, flags: &AudioFlags) -> b
         .rsplit_once('.')
         .map(|(_, ext)| ext.to_lowercase())
         .unwrap_or_default();
-    if parts.iter().any(|part| *part == TELEGRAM_AUDIO)
-        && VOICE_EXTENSIONS.contains(&extension.as_str())
-    {
-        return false;
-    }
-    true
+    !(parts.iter().any(|part| *part == TELEGRAM_AUDIO)
+        && VOICE_EXTENSIONS.contains(&extension.as_str()))
 }
 
 /// The library root of every row, as a path ending in `/` (or `""` for the volume root).
