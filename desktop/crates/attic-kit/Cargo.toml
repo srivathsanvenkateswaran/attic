@@ -10,6 +10,9 @@ attic-core.workspace = true
 egui.workspace = true
 serde.workspace = true
 log.workspace = true
+
+# System font fallbacks are mapped from files only on macOS and Windows; Linux uses fontconfig.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 memmap2 = "0.9"
 
 [dev-dependencies]

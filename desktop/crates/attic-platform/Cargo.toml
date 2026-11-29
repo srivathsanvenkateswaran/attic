@@ -7,8 +7,6 @@ license.workspace = true
 
 [dependencies]
 attic-core.workspace = true
-attic-library.workspace = true
-arboard = "3.7"
 tray-icon.workspace = true
 muda.workspace = true
 rfd.workspace = true
@@ -47,15 +45,20 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_System_Com",
 ] }
+arboard = "3.7"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # MPRIS over zbus: pure Rust, so no libdbus headers are needed to build the media controls.
 zbus = "5"
+# MPRIS advertises Attic's AUDIO_EXTENSIONS to other players.
+attic-library.workspace = true
 # KSNI runs its D-Bus service on a worker thread; GTK and libappindicator are not needed.
 tray-icon = { workspace = true, features = ["ksni"] }
 arboard = { version = "3.7", features = ["wayland-data-control"] }
 
 [dev-dependencies]
+# The media-controls tests check the MIME types against the library's extension list on every host.
+attic-library.workspace = true
 eframe.workspace = true
 env_logger.workspace = true
 egui.workspace = true

@@ -23,7 +23,6 @@ eframe.workspace = true
 egui.workspace = true
 egui_kittest.workspace = true
 arboard = "3.7"
-egui_extras.workspace = true
 muda.workspace = true
 tray-icon.workspace = true
 rfd.workspace = true
