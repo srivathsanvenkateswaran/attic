@@ -58,10 +58,10 @@ pub fn pump(app: &mut AtticApp) {
                 ctx.request_repaint();
             }
             PlayerEvent::Raise => {
-                super::platform::show_main_window(&ctx);
+                super::platform::reveal_window(app);
             }
             PlayerEvent::Quit => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                app.actions.push(AppAction::Quit);
             }
             PlayerEvent::OpenUri(uri) => {
                 if let Some(path) = file_uri_path(&uri) {

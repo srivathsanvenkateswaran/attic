@@ -645,10 +645,13 @@ impl AtticApp {
 
             AppAction::ToggleMiniPopover => {
                 self.router.mini_popover = !self.router.mini_popover;
+                if self.window_hidden {
+                    super::platform::reveal_window(self);
+                }
             }
             AppAction::ShowPopover => self.router.mini_popover = true,
             AppAction::ShowWindow => {
-                super::platform::show_main_window(&self.ctx);
+                super::platform::reveal_window(self);
                 self.router.mini_popover = false;
             }
             AppAction::HideApp => self
@@ -657,7 +660,7 @@ impl AtticApp {
             AppAction::HideOthers | AppAction::OpenServices | AppAction::BringAllToFront => {
                 log::debug!("the operating system handles this command");
             }
-            AppAction::ShowAll => super::platform::show_main_window(&self.ctx),
+            AppAction::ShowAll => super::platform::reveal_window(self),
             AppAction::MinimizeWindow => {
                 self.ctx
                     .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
@@ -674,7 +677,11 @@ impl AtticApp {
                 #[cfg(not(target_os = "macos"))]
                 self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            AppAction::Quit => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            AppAction::Quit => {
+                self.quitting = true;
+                self.services.player.send(PlayerCommand::Stop);
+                self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
             AppAction::OpenUrl(url) => {
                 if let Err(error) = attic_platform::open_url::open(&url) {
                     log::warn!("cannot open {url}: {error}");
@@ -934,6 +941,58 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         ready()
+    }
+
+    fn viewport_commands(ctx: &egui::Context) -> Vec<egui::ViewportCommand> {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
+        output.textures_delta.clear();
+        output
+            .viewport_output
+            .remove(&egui::ViewportId::ROOT)
+            .expect("the root viewport")
+            .commands
+    }
+
+    #[test]
+    fn a_hidden_window_comes_back_with_the_show_commands() {
+        let (mut app, _root) = test_app();
+        app.window_hidden = true;
+        super::super::platform::reveal_window(&mut app);
+        assert!(!app.window_hidden);
+        assert!(
+            viewport_commands(&app.ctx)
+                .starts_with(&super::super::platform::show_window_commands())
+        );
+    }
+
+    #[test]
+    fn opening_from_the_tray_or_the_menu_reveals_a_hidden_window() {
+        let (mut app, _root) = test_app();
+        app.window_hidden = true;
+        app.dispatch(AppAction::ToggleMiniPopover);
+        assert!(!app.window_hidden);
+        assert!(
+            viewport_commands(&app.ctx)
+                .starts_with(&super::super::platform::show_window_commands())
+        );
+
+        let (mut app, _root) = test_app();
+        app.window_hidden = true;
+        app.dispatch(AppAction::ShowWindow);
+        assert!(!app.window_hidden);
+        assert!(!app.router.mini_popover);
+        assert!(
+            viewport_commands(&app.ctx)
+                .starts_with(&super::super::platform::show_window_commands())
+        );
+    }
+
+    #[test]
+    fn quit_marks_the_app_as_quitting_before_closing() {
+        let (mut app, _root) = test_app();
+        app.dispatch(AppAction::Quit);
+        assert!(app.quitting);
+        assert!(viewport_commands(&app.ctx).contains(&egui::ViewportCommand::Close));
     }
 
     #[test]

@@ -241,6 +241,14 @@ impl Tray {
         self.last_state = Some(state.clone());
     }
 
+    /// Changes the icon's tooltip. The app uses this to say that playback continues while the
+    /// window is hidden. All three tray backends support it.
+    pub fn set_tooltip(&self, tooltip: Option<&str>) {
+        if let Err(error) = self.icon.set_tooltip(tooltip) {
+            log::warn!("cannot change the tray tooltip: {error}");
+        }
+    }
+
     /// Actions produced by [`Tray::handle_event`] and [`Tray::handle_icon_event`].
     pub fn actions(&self) -> &Receiver<TrayAction> {
         &self.action_rx

@@ -26,7 +26,7 @@ use super::{AtticApp, PlatformHandles, WindowState};
 
 static HOME: Once = Once::new();
 
-fn assembled_app() -> AtticApp {
+pub(super) fn assembled_app() -> AtticApp {
     HOME.call_once(|| {
         let root = tempfile::tempdir().expect("a temporary home");
         unsafe { std::env::set_var("ATTIC_HOME", root.keep()) };
