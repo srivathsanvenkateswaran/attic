@@ -1,38 +1,51 @@
-// Copy this to desktop/crates/attic-app/build.rs.
+// Build script for the Windows resources. A non-Windows host does nothing, even when cross-compiling
+// to Windows; the icon and version info are left out of that binary. Windows CI builds natively and
+// gets both.
 //
-// The resource is embedded only when the build script itself runs on Windows. A macOS or Linux
-// host gets an empty main, even when cross-compiling to Windows; the icon and version info are then
-// left out of that binary. Windows CI builds natively and gets both.
+// attic.rc is a template: build.rs fills its quoted path placeholders with absolute paths, writes the
+// result into OUT_DIR and embeds that file. rc.exe runs from the crate root and would not find the
+// icon or manifest by relative path. Keep the version strings in attic.rc in step with
+// desktop/Cargo.toml when the workspace version changes.
 //
 // Add the dependency only for Windows hosts, so other platforms do not fetch or run a resource
 // compiler:
 //
 //   [target.'cfg(windows)'.build-dependencies]
 //   embed-resource = "3"
-//
-// attic.rc names attic.ico, attic.manifest and the version strings. The build script passes their
-// absolute paths as macros because rc.exe runs from the crate root. Keep the version strings in
-// step with desktop/Cargo.toml when the workspace version changes.
+
+#[cfg(windows)]
+mod rc_template {
+    include!("src/rc_template.rs");
+}
 
 fn main() {
     #[cfg(windows)]
     {
-        // Forward slashes work in Windows paths and need no escaping in rc strings.
-        let resources =
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/windows").replace('\\', "/");
-        let icon = format!("ATTIC_ICON_PATH=\\\"{resources}/attic.ico\\\"");
-        let manifest = format!("ATTIC_MANIFEST_PATH=\\\"{resources}/attic.manifest\\\"");
-        let result = embed_resource::compile(
-            format!("{resources}/attic.rc"),
-            &[icon.as_str(), manifest.as_str()],
-        )
-        .manifest_optional();
-        if let Err(error) = result {
+        if let Err(error) = embed_windows_resources() {
             eprintln!("could not embed the Windows resources: {error}");
             std::process::exit(1);
         }
     }
+}
 
-    #[cfg(not(windows))]
-    {}
+#[cfg(windows)]
+fn embed_windows_resources() -> Result<(), Box<dyn std::error::Error>> {
+    use std::path::Path;
+
+    // Forward slashes work in Windows paths and need no escaping in rc strings.
+    let resources =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/windows").replace('\\', "/");
+    let template = format!("{resources}/attic.rc");
+    let icon = format!("{resources}/attic.ico");
+    let manifest = format!("{resources}/attic.manifest");
+    for path in [&template, &icon, &manifest] {
+        println!("cargo:rerun-if-changed={path}");
+    }
+
+    let source = std::fs::read_to_string(&template)?;
+    let rendered = rc_template::render_rc_template(&source, &icon, &manifest);
+    let out = Path::new(&std::env::var("OUT_DIR")?).join("attic.rc");
+    std::fs::write(&out, rendered)?;
+    embed_resource::compile(&out, embed_resource::NONE).manifest_optional()?;
+    Ok(())
 }

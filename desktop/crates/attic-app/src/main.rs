@@ -11,6 +11,11 @@ mod screens;
 mod services;
 mod shell;
 
+#[cfg(test)]
+mod rc_template {
+    include!("rc_template.rs");
+}
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
