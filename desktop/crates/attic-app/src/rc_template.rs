@@ -3,7 +3,7 @@
 // hosts without rc.exe.
 
 /// Puts absolute paths into the quoted placeholders of the resource template.
-fn render_rc_template(template: &str, icon: &str, manifest: &str) -> String {
+pub(crate) fn render_rc_template(template: &str, icon: &str, manifest: &str) -> String {
     template
         .replace("\"@ATTIC_ICON_PATH@\"", &format!("\"{icon}\""))
         .replace("\"@ATTIC_MANIFEST_PATH@\"", &format!("\"{manifest}\""))
