@@ -491,6 +491,8 @@ fn dbus_name(app_name: &str) -> String {
     name
 }
 
+/// The cover path souvlaki hands to the system media controls on macOS and Windows.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 fn cover_url(path: &Path) -> String {
     #[cfg(target_os = "windows")]
     {
@@ -530,11 +532,11 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        MetadataValue, MprisMetadata, PlaybackState, TrackMetadata, cover_file_url, cover_url,
-        drift, metadata_entries, metadata_from, mime_types, position_at, position_micros, track_id,
+        MetadataValue, MprisMetadata, PlaybackState, TrackMetadata, cover_file_url, drift,
+        metadata_entries, metadata_from, mime_types, position_at, position_micros, track_id,
     };
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
-    use super::{command_from_event, dbus_name};
+    use super::{command_from_event, cover_url, dbus_name};
 
     /// A cover path that is absolute on the host running the tests, with a space to encode.
     fn cover_path() -> &'static Path {
@@ -768,7 +770,7 @@ mod tests {
         assert_eq!(dbus_name(""), "app.attic");
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     #[test]
     fn cover_is_a_file_url_with_escaped_bytes() {
         assert_eq!(
