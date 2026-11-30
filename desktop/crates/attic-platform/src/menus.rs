@@ -1984,13 +1984,17 @@ mod tests {
             }
         }
         // Check the accelerator each platform actually registers, not the table's macOS spelling:
-        // Full screen's raw Ctrl+CmdOrCtrl+F becomes F11 outside macOS.
+        // Full screen's raw Ctrl+CmdOrCtrl+F becomes F11 outside macOS. The parser resolves
+        // CmdOrCtrl for the host the test runs on, so spell it out for the platform being checked.
         for os in [Os::Macos, Os::Windows, Os::Linux] {
             let mut registered = HashSet::new();
             for spec in ITEMS {
                 if let Some(text) = accelerator(spec, os) {
-                    let accelerator: KeyAccelerator =
-                        text.parse().expect("table shortcut should parse");
+                    let command = if os == Os::Macos { "Cmd" } else { "Ctrl" };
+                    let accelerator: KeyAccelerator = text
+                        .replace("CmdOrCtrl", command)
+                        .parse()
+                        .expect("table shortcut should parse");
                     let key = format!("{:?}+{:?}", accelerator.modifiers(), accelerator.key());
                     assert!(
                         registered.insert(key),
