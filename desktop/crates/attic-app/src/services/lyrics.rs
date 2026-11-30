@@ -847,8 +847,10 @@ mod tests {
             .expect("modified time")
             + Duration::from_secs(10);
         fs::write(&sidecar, "[00:02.00] An invented later line\n").expect("rewrite sidecar");
-        fs::File::open(&sidecar)
-            .expect("open sidecar")
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&sidecar)
+            .expect("open sidecar for writing")
             .set_modified(later)
             .expect("set modified time");
         service.set_track(Some(song.clone()));
