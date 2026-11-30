@@ -649,8 +649,8 @@ mod tests {
         assert_eq!(
             paths,
             vec![
-                fs::canonicalize(&file).unwrap(),
-                fs::canonicalize(&folder).unwrap(),
+                dunce::canonicalize(&file).unwrap(),
+                dunce::canonicalize(&folder).unwrap(),
             ]
         );
     }
@@ -662,7 +662,7 @@ mod tests {
         let paths = paths_from_args([OsString::from("Cargo.toml")]);
         assert_eq!(
             paths,
-            vec![fs::canonicalize(cwd.join("Cargo.toml")).unwrap()]
+            vec![dunce::canonicalize(cwd.join("Cargo.toml")).unwrap()]
         );
     }
 
@@ -742,7 +742,7 @@ mod tests {
         assert_eq!(
             request,
             OpenRequest {
-                paths: vec![fs::canonicalize(&file).unwrap()],
+                paths: vec![dunce::canonicalize(&file).unwrap()],
                 show: true,
             }
         );
