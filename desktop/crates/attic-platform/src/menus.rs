@@ -1971,20 +1971,32 @@ mod tests {
 
     #[test]
     fn shortcuts_are_unique() {
-        let mut registered = HashSet::new();
         let mut hints = HashSet::new();
         for spec in ITEMS {
             if let Some(text) = spec.shortcut {
-                let accelerator: KeyAccelerator =
-                    text.parse().expect("table shortcut should parse");
-                let key = format!("{:?}+{:?}", accelerator.modifiers(), accelerator.key());
-                assert!(registered.insert(key), "duplicate shortcut {text}");
+                let _: KeyAccelerator = text.parse().expect("table shortcut should parse");
             }
             if let Some(hint) = spec.hint {
                 assert!(
                     hints.insert(hint.to_ascii_lowercase()),
                     "duplicate hint {hint}"
                 );
+            }
+        }
+        // Check the accelerator each platform actually registers, not the table's macOS spelling:
+        // Full screen's raw Ctrl+CmdOrCtrl+F becomes F11 outside macOS.
+        for os in [Os::Macos, Os::Windows, Os::Linux] {
+            let mut registered = HashSet::new();
+            for spec in ITEMS {
+                if let Some(text) = accelerator(spec, os) {
+                    let accelerator: KeyAccelerator =
+                        text.parse().expect("table shortcut should parse");
+                    let key = format!("{:?}+{:?}", accelerator.modifiers(), accelerator.key());
+                    assert!(
+                        registered.insert(key),
+                        "duplicate shortcut {text} on {os:?}"
+                    );
+                }
             }
         }
         assert!(hints.contains("space"));

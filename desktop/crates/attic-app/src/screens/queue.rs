@@ -505,6 +505,12 @@ mod tests {
         harness.run_steps(10);
     }
 
+    /// The click points in these tests are written for the macOS title strip. Move them with the
+    /// strip so they land on the same controls when a test runs as Linux or Windows.
+    fn strip_shift() -> f32 {
+        attic_kit::space::title_strip() - attic_kit::space::TITLE_STRIP
+    }
+
     fn click_at(harness: &Harness<'_, Rig>, at: Pos2) {
         harness.hover_at(at);
         for pressed in [true, false] {
@@ -532,20 +538,23 @@ mod tests {
     #[test]
     fn the_first_row_sits_just_below_the_up_next_heading() {
         let model = model();
-        let mut harness = new_harness(&model, QueueLayout::FullWindow, (1280.0, 800.0));
-        settle(&mut harness);
-        let first_row = harness
-            .get_all_by_label("Porch Light")
-            .last()
-            .expect("row")
-            .rect();
-        // The row starts at about 250 (the frame has 248); its title is the top line of a text
-        // block centred in the 64 point row, so it sits a few points lower than the row.
-        assert!(
-            (258.0..=266.0).contains(&first_row.min.y),
-            "first up-next row title at {:?}, expected just under the 48-point heading",
-            first_row
-        );
+        attic_kit::space::for_each_title_strip_for_tests(|| {
+            let mut harness = new_harness(&model, QueueLayout::FullWindow, (1280.0, 800.0));
+            settle(&mut harness);
+            let first_row = harness
+                .get_all_by_label("Porch Light")
+                .last()
+                .expect("row")
+                .rect();
+            // The row starts just below the 48 point heading; its title is the top line of a text
+            // block centred in the 64 point row, so it sits a few points lower than the row.
+            let shift = strip_shift();
+            assert!(
+                (258.0 + shift..=266.0 + shift).contains(&first_row.min.y),
+                "first up-next row title at {:?}, expected just under the heading on this platform",
+                first_row
+            );
+        });
     }
 
     #[test]
@@ -591,15 +600,21 @@ mod tests {
     #[test]
     fn clear_and_close_return_their_intents() {
         let model = model();
-        let mut harness = new_harness(&model, QueueLayout::FullWindow, (1280.0, 800.0));
-        settle(&mut harness);
-        click_at(&harness, pos2(945.0, 226.0));
-        settle(&mut harness);
-        click_at(&harness, pos2(304.0, 60.0));
-        settle(&mut harness);
-        let intents = &harness.state().intents;
-        assert!(intents.contains(&QueueIntent::Clear));
-        assert!(intents.contains(&QueueIntent::Close));
+        attic_kit::space::for_each_title_strip_for_tests(|| {
+            let mut harness = new_harness(&model, QueueLayout::FullWindow, (1280.0, 800.0));
+            settle(&mut harness);
+            let shift = strip_shift();
+            click_at(&harness, pos2(945.0, 226.0 + shift));
+            settle(&mut harness);
+            click_at(&harness, pos2(304.0, 60.0 + shift));
+            settle(&mut harness);
+            let intents = &harness.state().intents;
+            assert!(
+                intents.contains(&QueueIntent::Clear),
+                "intents: {intents:?}"
+            );
+            assert!(intents.contains(&QueueIntent::Close));
+        });
     }
 
     #[test]

@@ -5,6 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# Test-only: exposes the thread-local platform override in `space::title_strip`. attic-app turns
+# it on as a dev-dependency so its screen tests can check both title-strip layouts on one host.
+test-overrides = []
+
 [dependencies]
 attic-core.workspace = true
 egui.workspace = true

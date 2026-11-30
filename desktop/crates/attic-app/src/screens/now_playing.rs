@@ -1445,6 +1445,12 @@ mod tests {
         harness.run_steps(2);
     }
 
+    /// The click points in these tests are written for the macOS title strip. Move them with the
+    /// strip so they land on the same controls when a test runs as Linux or Windows.
+    fn strip_shift() -> f32 {
+        attic_kit::space::title_strip() - attic_kit::space::TITLE_STRIP
+    }
+
     #[test]
     fn clicks_on_play_next_and_the_seek_bar_return_their_intents() {
         let m = model(
@@ -1453,60 +1459,63 @@ mod tests {
             true,
             false,
         );
-        let intents = RefCell::new(Vec::new());
-        // The harness gives the root Ui a small margin. Work in its coordinates so the clicks
-        // land on the same points DESIGN.md names for the real window.
-        let origin = Cell::new(Pos2::ZERO);
-        let mut harness = egui_kittest::Harness::builder()
-            .with_size(egui::vec2(1280.0, 800.0))
-            .with_accessibility_check(false)
-            .with_context_setup({
-                let scheme = Scheme::app(false);
-                move |ctx| {
-                    attic_kit::theme::install(ctx);
-                    attic_kit::set_app_scheme(ctx, &scheme);
-                }
-            })
-            .build_ui(|ui| {
-                origin.set(ui.max_rect().min);
-                let mut view = NowPlayingViewState::new(1.0, false);
-                let produced = show(ui, &m, &NoCovers, &mut view, |_| {});
-                intents.borrow_mut().extend(produced);
-            });
-        harness.run_steps(4);
+        attic_kit::space::for_each_title_strip_for_tests(|| {
+            let intents = RefCell::new(Vec::new());
+            // The harness gives the root Ui a small margin. Work in its coordinates so the clicks
+            // land on the same points DESIGN.md names for the real window.
+            let origin = Cell::new(Pos2::ZERO);
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(1280.0, 800.0))
+                .with_accessibility_check(false)
+                .with_context_setup({
+                    let scheme = Scheme::app(false);
+                    move |ctx| {
+                        attic_kit::theme::install(ctx);
+                        attic_kit::set_app_scheme(ctx, &scheme);
+                    }
+                })
+                .build_ui(|ui| {
+                    origin.set(ui.max_rect().min);
+                    let mut view = NowPlayingViewState::new(1.0, false);
+                    let produced = show(ui, &m, &NoCovers, &mut view, |_| {});
+                    intents.borrow_mut().extend(produced);
+                });
+            harness.run_steps(4);
 
-        let at = |x, y| origin.get() + vec2(x, y);
-        click(&mut harness, at(320.0, 681.0));
-        assert!(intents.borrow().contains(&Intent::TogglePlayPause));
-        intents.borrow_mut().clear();
+            let g = wide_geometry(&m);
+            let at = |x, y| origin.get() + vec2(x, y);
+            click(&mut harness, at(320.0, g.transport_y + 40.0));
+            assert!(intents.borrow().contains(&Intent::TogglePlayPause));
+            intents.borrow_mut().clear();
 
-        click(&mut harness, at(442.0, 681.0));
-        assert!(intents.borrow().contains(&Intent::Next));
-        intents.borrow_mut().clear();
+            click(&mut harness, at(442.0, g.transport_y + 40.0));
+            assert!(intents.borrow().contains(&Intent::Next));
+            intents.borrow_mut().clear();
 
-        click(&mut harness, at(300.0, 592.0));
-        let seeks: Vec<i64> = intents
-            .borrow()
-            .iter()
-            .filter_map(|intent| match intent {
-                Intent::SeekTo(ms) => Some(*ms),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            seeks.len(),
-            1,
-            "one seek is expected: {:?}",
-            intents.borrow()
-        );
-        let g = wide_geometry(&m);
-        let seek_rect = Rect::from_min_size(
-            origin.get() + vec2(g.start_x, g.seek_y),
-            vec2(g.end_x - g.start_x, 44.0),
-        );
-        let expected = (attic_kit::seek_fraction_from_pointer(at(300.0, 592.0).x, seek_rect)
-            * 232_000.0) as i64;
-        assert_eq!(seeks[0], expected);
+            click(&mut harness, at(300.0, g.seek_y + 22.0));
+            let seeks: Vec<i64> = intents
+                .borrow()
+                .iter()
+                .filter_map(|intent| match intent {
+                    Intent::SeekTo(ms) => Some(*ms),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                seeks.len(),
+                1,
+                "one seek is expected: {:?}",
+                intents.borrow()
+            );
+            let seek_rect = Rect::from_min_size(
+                origin.get() + vec2(g.start_x, g.seek_y),
+                vec2(g.end_x - g.start_x, 44.0),
+            );
+            let expected =
+                (attic_kit::seek_fraction_from_pointer(origin.get().x + 300.0, seek_rect)
+                    * 232_000.0) as i64;
+            assert_eq!(seeks[0], expected);
+        });
     }
 
     #[test]
@@ -1517,54 +1526,59 @@ mod tests {
             true,
             false,
         );
-        let intents = RefCell::new(Vec::new());
-        let origin = Cell::new(Pos2::ZERO);
-        let mut harness = egui_kittest::Harness::builder()
-            .with_size(egui::vec2(1280.0, 800.0))
-            .with_accessibility_check(false)
-            .with_context_setup(attic_kit::theme::install)
-            .build_ui(|ui| {
-                origin.set(ui.max_rect().min);
-                let mut view = NowPlayingViewState::new(0.7, false);
-                intents
-                    .borrow_mut()
-                    .extend(show(ui, &m, &NoCovers, &mut view, |_| {}));
-            });
-        harness.run_steps(4);
-        let at = |x, y| origin.get() + vec2(x, y);
+        attic_kit::space::for_each_title_strip_for_tests(|| {
+            let intents = RefCell::new(Vec::new());
+            let origin = Cell::new(Pos2::ZERO);
+            let mut harness = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(1280.0, 800.0))
+                .with_accessibility_check(false)
+                .with_context_setup(attic_kit::theme::install)
+                .build_ui(|ui| {
+                    origin.set(ui.max_rect().min);
+                    let mut view = NowPlayingViewState::new(0.7, false);
+                    intents
+                        .borrow_mut()
+                        .extend(show(ui, &m, &NoCovers, &mut view, |_| {}));
+                });
+            harness.run_steps(4);
+            let g = wide_geometry(&m);
+            let at = |x, y| origin.get() + vec2(x, y);
+            let header_y = attic_kit::space::title_strip() + 32.0;
+            let tools_y = g.tools_y + 28.0;
 
-        for (x, y) in [
-            (32.0, 60.0),   // close
-            (120.0, 761.0), // shuffle
-            (220.0, 761.0), // repeat
-            (320.0, 761.0), // heart
-            (420.0, 761.0), // up next
-            (520.0, 761.0), // volume (mute)
-            (896.0, 60.0),  // Lyrics in the switch
-            (608.0, 60.0),  // more options
-            (120.0, 550.0), // artist link
-            (520.0, 289.0), // the next cover's slice
-        ] {
-            click(&mut harness, at(x, y));
-        }
-        let got = intents.borrow();
-        for expected in [
-            Intent::Close,
-            Intent::ToggleShuffle,
-            Intent::CycleRepeat,
-            Intent::ToggleLike,
-            Intent::OpenQueue,
-            Intent::ToggleMute,
-            Intent::OpenLyrics,
-            Intent::SkipTo(1),
-            Intent::GoToArtist("artist-1".into()),
-        ] {
-            assert!(got.contains(&expected), "missing {expected:?} in {got:?}");
-        }
-        let menu = got
-            .iter()
-            .any(|intent| matches!(intent, Intent::OpenMenu(_)));
-        assert!(menu, "the menu button should produce an anchor: {got:?}");
+            for (x, y) in [
+                (32.0, header_y),                   // close
+                (120.0, tools_y),                   // shuffle
+                (220.0, tools_y),                   // repeat
+                (320.0, tools_y),                   // heart
+                (420.0, tools_y),                   // up next
+                (520.0, tools_y),                   // volume (mute)
+                (896.0, header_y),                  // Lyrics in the switch
+                (608.0, header_y),                  // more options
+                (120.0, g.artist_y + 12.0),         // artist link
+                (520.0, g.cover_slot().center().y), // the next cover's slice
+            ] {
+                click(&mut harness, at(x, y));
+            }
+            let got = intents.borrow();
+            for expected in [
+                Intent::Close,
+                Intent::ToggleShuffle,
+                Intent::CycleRepeat,
+                Intent::ToggleLike,
+                Intent::OpenQueue,
+                Intent::ToggleMute,
+                Intent::OpenLyrics,
+                Intent::SkipTo(1),
+                Intent::GoToArtist("artist-1".into()),
+            ] {
+                assert!(got.contains(&expected), "missing {expected:?} in {got:?}");
+            }
+            let menu = got
+                .iter()
+                .any(|intent| matches!(intent, Intent::OpenMenu(_)));
+            assert!(menu, "the menu button should produce an anchor: {got:?}");
+        });
     }
 
     #[test]
@@ -1773,25 +1787,35 @@ mod tests {
             true,
             false,
         );
-        let g = wide_geometry(&m);
-        assert_eq!(g.side, 440.0);
-        assert_eq!(g.cover_slot().min.x, 140.0);
-        assert_eq!(g.cover_slot().min.y, 96.0);
-        assert_eq!(g.tools_y, 845.0);
-        let short = wide_geometry(&model(
-            WindowLayout::new(960.0, 640.0),
-            NowPlayingPanel::UpNext,
-            true,
-            false,
-        ));
-        assert_eq!(short.side, 232.0);
-        assert_eq!(short.tools_y, 573.0);
-        let mut view = NowPlayingViewState::new(1.0, false);
-        view.held_seek = Some((78_000, 100_000));
-        assert_eq!(shown_position(&m, &view), 100_000);
-        assert_eq!(elapsed_text(&m, &view), "1:40");
-        let mut moved = m.clone();
-        moved.position_ms = 78_100;
-        assert_eq!(shown_position(&moved, &view), 78_100);
+        attic_kit::space::for_each_title_strip_for_tests(|| {
+            let shift = strip_shift();
+            let g = wide_geometry(&m);
+            assert_eq!(g.side, 440.0);
+            assert_eq!(g.cover_slot().min.x, 140.0);
+            assert_eq!(g.cover_slot().min.y, 96.0 + shift);
+            assert_eq!(g.tools_y, 845.0 + shift);
+            let short = wide_geometry(&model(
+                WindowLayout::new(960.0, 640.0),
+                NowPlayingPanel::UpNext,
+                true,
+                false,
+            ));
+            // With no strip the cover has 28 more points of room, rounded down to 24 on its
+            // eight-point grid, so the compact side grows from 232 to 256.
+            let room = 640.0 - attic_kit::space::title_strip() - 64.0 - 313.0;
+            let fitted = ((room / 8.0).floor() * 8.0).min(440.0).min(352.0);
+            assert_eq!(short.side, fitted);
+            assert_eq!(
+                short.tools_y,
+                attic_kit::space::title_strip() + short.side + 313.0
+            );
+            let mut view = NowPlayingViewState::new(1.0, false);
+            view.held_seek = Some((78_000, 100_000));
+            assert_eq!(shown_position(&m, &view), 100_000);
+            assert_eq!(elapsed_text(&m, &view), "1:40");
+            let mut moved = m.clone();
+            moved.position_ms = 78_100;
+            assert_eq!(shown_position(&moved, &view), 78_100);
+        });
     }
 }
