@@ -83,13 +83,16 @@ pub fn simplify_stored_path(path: &Path) -> PathBuf {
     }
 }
 
-/// Whether a path names an absolute location on either platform. Paths opened on Windows can reach
-/// a test or a URI on a Mac, so `D:\…` and `\\server\share\…` count too.
+/// Whether a path names an absolute location on either platform. Keys from Android backups carry
+/// Unix-style `/storage/…` paths even when the app runs on Windows, so `/…` counts everywhere;
+/// so do `D:\…` and `\\server\share\…` on a Unix host. A single leading `\` is not absolute on
+/// Windows, where it is relative to the current drive.
 pub fn is_absolute(path: &Path) -> bool {
-    let text = path.as_os_str().to_string_lossy().replace('\\', "/");
+    let text = path.as_os_str().to_string_lossy();
     let bytes = text.as_bytes();
     path.is_absolute()
-        || text.starts_with("//")
+        || text.starts_with('/')
+        || text.starts_with("\\\\")
         || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
 }
 
