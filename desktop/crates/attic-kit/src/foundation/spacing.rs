@@ -79,7 +79,41 @@ pub mod space {
 
     /// The title strip's height on this system.
     pub fn title_strip() -> f32 {
+        #[cfg(any(test, feature = "test-overrides"))]
+        if let Some(os) = TEST_OS.get() {
+            return title_strip_for(os);
+        }
         title_strip_for(Os::current())
+    }
+
+    // `cfg(test)` covers attic-kit's own tests; the feature covers tests in crates that depend on
+    // it. Neither is compiled into a normal app build.
+    #[cfg(any(test, feature = "test-overrides"))]
+    std::thread_local! {
+        static TEST_OS: std::cell::Cell<Option<Os>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// Run `f` with the title strip of `os`, then restore the real platform even if `f` panics.
+    /// Tests use this to check layouts that shift with the strip on every platform.
+    #[cfg(any(test, feature = "test-overrides"))]
+    pub fn with_title_strip_for_tests<R>(os: Os, f: impl FnOnce() -> R) -> R {
+        struct Restore(Option<Os>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                TEST_OS.set(self.0);
+            }
+        }
+        let _restore = Restore(TEST_OS.get());
+        TEST_OS.set(Some(os));
+        f()
+    }
+
+    /// Run `f` once per title-strip height, so a test checks the macOS and the Linux layout.
+    #[cfg(any(test, feature = "test-overrides"))]
+    pub fn for_each_title_strip_for_tests(mut f: impl FnMut()) {
+        for os in [Os::Macos, Os::Linux] {
+            with_title_strip_for_tests(os, &mut f);
+        }
     }
 }
 
