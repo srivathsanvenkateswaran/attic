@@ -242,7 +242,13 @@ fn scans_each_added_folder_under_its_own_name() {
         .iter()
         .find(|track| track.display_name == "Copie.flac")
         .unwrap();
+    let from_fixture = result
+        .tracks
+        .iter()
+        .find(|track| track.display_name == "03 Sine.flac")
+        .expect("a track from the first folder");
     assert_eq!(copied.relative_path, "Offline/");
     assert_eq!(copied.volume, roots.list()[1].volume);
-    assert_ne!(copied.volume, result.tracks[0].volume);
+    assert_eq!(from_fixture.volume, roots.list()[0].volume);
+    assert_ne!(copied.volume, from_fixture.volume);
 }
