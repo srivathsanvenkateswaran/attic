@@ -1262,7 +1262,7 @@ mod tests {
             })
             .expect("saved user data");
 
-        let other_path = other.canonicalize().expect("the folder is there");
+        let other_path = dunce::canonicalize(&other).expect("the folder is there");
         fs::remove_dir_all(&other).expect("the folder goes away");
         service.rescan();
         wait_until(&events, || {

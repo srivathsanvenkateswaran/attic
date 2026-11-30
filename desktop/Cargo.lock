@@ -546,6 +546,7 @@ dependencies = [
  "attic-radio",
  "attic-store",
  "crossbeam-channel",
+ "dunce",
  "eframe",
  "egui",
  "egui_kittest",
