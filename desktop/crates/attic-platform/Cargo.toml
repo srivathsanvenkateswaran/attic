@@ -19,6 +19,7 @@ interprocess.workspace = true
 thiserror.workspace = true
 log.workspace = true
 image.workspace = true
+url = "2"
 raw-window-handle = "0.6"
 
 [target.'cfg(unix)'.dependencies]

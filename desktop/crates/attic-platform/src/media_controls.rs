@@ -384,7 +384,7 @@ pub fn metadata_from(metadata: TrackMetadata<'_>) -> MprisMetadata {
         length: metadata
             .duration
             .and_then(|duration| i64::try_from(duration.as_micros()).ok().or(Some(i64::MAX))),
-        art_url: metadata.cover.map(cover_url),
+        art_url: metadata.cover.map(cover_file_url),
         title: metadata.title.map(str::to_owned),
         artist: metadata.artist.map(str::to_owned),
         album: metadata.album.map(str::to_owned),
@@ -494,21 +494,34 @@ fn dbus_name(app_name: &str) -> String {
 fn cover_url(path: &Path) -> String {
     #[cfg(target_os = "windows")]
     {
-        // souvlaki strips `file://` on Windows and uses the rest as a native path.
+        // souvlaki strips `file://` on Windows and uses the rest as a native path. Percent-encoding
+        // it would break cover art there, so this stays a path for the system's own loader.
         format!("file://{}", path.display())
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let mut url = String::from("file://");
-        for byte in path.as_os_str().as_encoded_bytes() {
-            if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~') {
-                url.push(char::from(*byte));
-            } else {
-                let _ = write!(url, "%{byte:02X}");
-            }
-        }
-        url
+        encoded_file_url(path)
     }
+}
+
+/// The `file://` URL MPRIS publishes for a cover. Unlike souvlaki's native path, this is a real URL
+/// on every host, so spaces and other reserved characters must be encoded there too.
+fn cover_file_url(path: &Path) -> String {
+    url::Url::from_file_path(path)
+        .map(|url| url.to_string())
+        .unwrap_or_else(|_| encoded_file_url(path))
+}
+
+fn encoded_file_url(path: &Path) -> String {
+    let mut url = String::from("file://");
+    for byte in path.as_os_str().as_encoded_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~') {
+            url.push(char::from(*byte));
+        } else {
+            let _ = write!(url, "%{byte:02X}");
+        }
+    }
+    url
 }
 
 #[cfg(test)]
@@ -517,11 +530,28 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        MetadataValue, MprisMetadata, PlaybackState, TrackMetadata, cover_url, drift,
-        metadata_entries, metadata_from, mime_types, position_at, position_micros, track_id,
+        MetadataValue, MprisMetadata, PlaybackState, TrackMetadata, cover_file_url, cover_url,
+        drift, metadata_entries, metadata_from, mime_types, position_at, position_micros, track_id,
     };
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
     use super::{command_from_event, dbus_name};
+
+    /// A cover path that is absolute on the host running the tests, with a space to encode.
+    fn cover_path() -> &'static Path {
+        if cfg!(windows) {
+            Path::new(r"C:\My Music\cover.jpg")
+        } else {
+            Path::new("/tmp/My Music/cover.jpg")
+        }
+    }
+
+    fn expected_cover_url() -> &'static str {
+        if cfg!(windows) {
+            "file:///C:/My%20Music/cover.jpg"
+        } else {
+            "file:///tmp/My%20Music/cover.jpg"
+        }
+    }
 
     #[test]
     fn position_advances_only_while_playing() {
@@ -637,7 +667,7 @@ mod tests {
             artist: Some("Årtist"),
             album: Some("Album"),
             duration: Some(Duration::from_secs(180)),
-            cover: Some(Path::new("/tmp/My Music/cover.jpg")),
+            cover: Some(cover_path()),
         };
         let same = first;
         let other = TrackMetadata {
@@ -653,10 +683,12 @@ mod tests {
         let from_player = metadata_from(first);
         assert_eq!(from_player.track_id, id);
         assert_eq!(from_player.length, Some(180_000_000));
-        assert_eq!(
-            from_player.art_url.as_deref(),
-            Some("file:///tmp/My%20Music/cover.jpg")
-        );
+        assert_eq!(from_player.art_url.as_deref(), Some(expected_cover_url()));
+    }
+
+    #[test]
+    fn mpris_cover_url_encodes_the_path_on_every_host() {
+        assert_eq!(cover_file_url(cover_path()), expected_cover_url());
     }
 
     #[test]

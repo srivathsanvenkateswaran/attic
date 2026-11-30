@@ -23,11 +23,11 @@ fn adds_removes_and_lists_folders() {
             .map(|root| &root.path)
             .collect::<Vec<_>>(),
         vec![
-            &music.canonicalize().unwrap(),
-            &downloads.canonicalize().unwrap()
+            &dunce::canonicalize(&music).unwrap(),
+            &dunce::canonicalize(&downloads).unwrap()
         ]
     );
-    assert_eq!(first.path, music.canonicalize().unwrap());
+    assert_eq!(first.path, dunce::canonicalize(&music).unwrap());
     assert_ne!(first.volume, second.volume);
     assert!(first.volume.starts_with("vol_"));
 

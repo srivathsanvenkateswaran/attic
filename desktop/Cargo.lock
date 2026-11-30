@@ -546,6 +546,7 @@ dependencies = [
  "attic-radio",
  "attic-store",
  "crossbeam-channel",
+ "dunce",
  "eframe",
  "egui",
  "egui_kittest",
@@ -679,6 +680,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tray-icon",
+ "url",
  "windows-sys 0.61.2",
  "zbus",
 ]
