@@ -806,6 +806,12 @@ mod tests {
         harness.run_steps(20);
     }
 
+    /// The click points in these tests are written for the macOS title strip. Move them with the
+    /// strip so they land on the same controls when a test runs as Linux or Windows.
+    fn strip_shift() -> f32 {
+        attic_kit::space::title_strip() - attic_kit::space::TITLE_STRIP
+    }
+
     #[test]
     fn draws_every_body_state_without_panicking() {
         let models = [
@@ -860,52 +866,66 @@ mod tests {
     #[test]
     fn the_start_card_sends_transport_and_seek_intents() {
         let model = synced();
-        let mut harness = new_harness(&model, LyricsLayout::FullWindow, (1280.0, 800.0));
-        settle(&mut harness);
-        click_at(&harness, pos2(188.0, 591.0));
-        settle(&mut harness);
-        assert!(harness.state().intents.contains(&LyricsIntent::PlayPause));
-        click_at(&harness, pos2(298.0, 591.0));
-        settle(&mut harness);
-        assert!(harness.state().intents.contains(&LyricsIntent::Next));
-        click_at(&harness, pos2(64.0, 591.0));
-        settle(&mut harness);
-        assert!(harness.state().intents.contains(&LyricsIntent::Previous));
-        click_at(&harness, pos2(150.0, 498.0));
-        settle(&mut harness);
-        assert!(
-            harness
-                .state()
-                .intents
-                .iter()
-                .any(|intent| matches!(intent, LyricsIntent::Seek(_))),
-            "intents: {:?}",
-            harness.state().intents
-        );
+        attic_kit::space::for_each_title_strip_for_tests(|| {
+            let mut harness = new_harness(&model, LyricsLayout::FullWindow, (1280.0, 800.0));
+            settle(&mut harness);
+            let shift = strip_shift();
+            click_at(&harness, pos2(188.0, 591.0 + shift));
+            settle(&mut harness);
+            assert!(harness.state().intents.contains(&LyricsIntent::PlayPause));
+            click_at(&harness, pos2(298.0, 591.0 + shift));
+            settle(&mut harness);
+            assert!(harness.state().intents.contains(&LyricsIntent::Next));
+            click_at(&harness, pos2(64.0, 591.0 + shift));
+            settle(&mut harness);
+            assert!(harness.state().intents.contains(&LyricsIntent::Previous));
+            click_at(&harness, pos2(150.0, 498.0 + shift));
+            settle(&mut harness);
+            assert!(
+                harness
+                    .state()
+                    .intents
+                    .iter()
+                    .any(|intent| matches!(intent, LyricsIntent::Seek(_))),
+                "intents: {:?}",
+                harness.state().intents
+            );
+        });
     }
 
     #[test]
     fn empty_state_downloads_and_buttons_close_and_expand() {
         let model = empty(strings::DESKTOP_LYRICS_NOT_DOWNLOADED, false);
-        let mut harness = new_harness(&model, LyricsLayout::FullWindow, (1280.0, 800.0));
-        settle(&mut harness);
-        click_at(&harness, pos2(64.0, 76.0));
-        settle(&mut harness);
-        assert!(harness.state().intents.contains(&LyricsIntent::Close));
-        click_at(&harness, pos2(832.0, 384.0));
-        settle(&mut harness);
-        assert!(harness.state().intents.contains(&LyricsIntent::Download));
+        attic_kit::space::for_each_title_strip_for_tests(|| {
+            let mut harness = new_harness(&model, LyricsLayout::FullWindow, (1280.0, 800.0));
+            settle(&mut harness);
+            let shift = strip_shift();
+            click_at(&harness, pos2(64.0, 76.0 + shift));
+            settle(&mut harness);
+            assert!(
+                harness.state().intents.contains(&LyricsIntent::Close),
+                "intents: {:?}",
+                harness.state().intents
+            );
+            click_at(&harness, pos2(832.0, 384.0 + shift));
+            settle(&mut harness);
+            assert!(
+                harness.state().intents.contains(&LyricsIntent::Download),
+                "intents: {:?}",
+                harness.state().intents
+            );
 
-        let mut harness = new_harness(&model, LyricsLayout::SidePane, (584.0, 708.0));
-        settle(&mut harness);
-        click_at(&harness, pos2(560.0, 24.0));
-        settle(&mut harness);
-        assert!(
-            harness
-                .state()
-                .intents
-                .contains(&LyricsIntent::OpenFullWindow)
-        );
+            let mut harness = new_harness(&model, LyricsLayout::SidePane, (584.0, 708.0));
+            settle(&mut harness);
+            click_at(&harness, pos2(560.0, 24.0));
+            settle(&mut harness);
+            assert!(
+                harness
+                    .state()
+                    .intents
+                    .contains(&LyricsIntent::OpenFullWindow)
+            );
+        });
     }
 
     fn shoot_lyrics(name: &str, width: f32, height: f32, dark: bool, layout: LyricsLayout) {
