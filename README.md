@@ -133,7 +133,7 @@ Each folder at the top of the root is an artist folder when more than half of it
 
 [`desktop/`](desktop/) holds Attic for desktop, written in Rust. It brings the library, radio, mixes, mood mixes, transitions, the equaliser and lyrics to a computer, in the Expressive style, light and dark. Music comes from folders you add, a mini player sits in the macOS menu bar, the media keys work, and backup files move between the phone and the computer in both directions. Nothing leaves the computer except lyrics lookups, as on the phone.
 
-It has been built and run on macOS 13.4 or later. Windows and Linux builds are coming; they haven't been tested on real machines yet. There is no release to download yet: [`desktop/README.md`](desktop/README.md) says how to build it, and [`desktop/PARITY.md`](desktop/PARITY.md) maps each Android feature to the desktop app.
+The [latest release](../../releases/latest) has a download for each system: a disk image for macOS 13.4 or later on Apple silicon, an installer and a portable zip for Windows 10 version 2004 or later on x64, and an AppImage for x86_64 Linux. The macOS app has been built and used on an Apple silicon Mac. The Windows and Linux builds pass the test suite in CI but haven't been run on real machines yet, so [reports from those systems](../../issues) are welcome. [`desktop/README.md`](desktop/README.md#install) has the first-open steps for each system and says how to build it, and [`desktop/PARITY.md`](desktop/PARITY.md) maps each Android feature to the desktop app.
 
 ## Build from source
 

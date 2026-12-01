@@ -6,9 +6,52 @@ egui and has the features of Attic 1.3 for Android, except the ones that need a 
 drawn in the Expressive style for a mouse, a keyboard and a large window.
 
 The macOS app is the one that has been built and run: as a release `Attic.app`, against a test
-music library, with a screenshot of every screen. Windows and Linux builds are in the code and in
-CI, but they haven't been run on a real machine yet. There is no published release for any system
-yet; for now you build it yourself (below).
+music library, with a screenshot of every screen, and used by hand on an Apple silicon Mac. The
+Windows and Linux builds pass the full test suite in CI, and CI builds their installers, but they
+haven't been run on a real machine yet. The latest GitHub Release has a download for every system
+([Install](#install)), or you can build it yourself ([Build and run](#build-and-run)).
+
+## Install
+
+Download the file for your system from the latest GitHub Release. These links always reach the
+newest one:
+
+| System | Download | Needs |
+|---|---|---|
+| macOS | [Attic-macos-arm64.dmg](https://github.com/srivathsanvenkateswaran/attic/releases/latest/download/Attic-macos-arm64.dmg) | Apple silicon, macOS 13.4 or later |
+| Windows | [Attic-windows-x64-setup.exe](https://github.com/srivathsanvenkateswaran/attic/releases/latest/download/Attic-windows-x64-setup.exe) (installer) or [Attic-windows-x64.zip](https://github.com/srivathsanvenkateswaran/attic/releases/latest/download/Attic-windows-x64.zip) (portable) | x64, Windows 10 version 2004 (19041) or later |
+| Linux | [Attic-linux-x86_64.AppImage](https://github.com/srivathsanvenkateswaran/attic/releases/latest/download/Attic-linux-x86_64.AppImage) | x86_64, glibc 2.39 or later |
+
+[Attic-desktop-SHA256SUMS.txt](https://github.com/srivathsanvenkateswaran/attic/releases/latest/download/Attic-desktop-SHA256SUMS.txt) has the SHA-256 checksum of
+each file.
+
+**macOS.** Open the disk image and drag Attic to Applications. The app is signed ad-hoc and not
+notarised, so macOS blocks it the first time you open it. On macOS 15 and later, open System
+Settings > Privacy & Security after that first try and click Open Anyway. On macOS 13 and 14 you
+can also Control-click Attic and choose Open.
+
+**Windows.** The installer needs no administrator rights. It installs Attic for your account under
+`%LOCALAPPDATA%\Programs\Attic`, adds a Start menu entry, and adds Attic to "Open with" for audio
+files without making it the default player. The zip is a portable folder: unzip it and run
+`attic.exe`. Attic is not code-signed, so SmartScreen may warn you; click "More info", then "Run
+anyway".
+
+**Linux.** The AppImage is built on Ubuntu 24.04. Make it executable and run it:
+
+```
+chmod +x Attic-linux-x86_64.AppImage
+./Attic-linux-x86_64.AppImage
+```
+
+The tray icon and its mini player need a Status Notifier host in the panel.
+[docs/LINUX.md](docs/LINUX.md) says what each desktop needs.
+
+On first launch, add your music folders. Nothing leaves the computer except lyrics lookups
+([Privacy](#privacy)).
+
+Only the macOS app has been used by a person so far. The Windows and Linux downloads pass the test
+suite and are built in CI, but nobody has run them on a real machine yet, so
+[reports from those systems](https://github.com/srivathsanvenkateswaran/attic/issues) are welcome.
 
 ## What it does
 
@@ -110,9 +153,9 @@ never touch the network, and ONNX Runtime's usage reporting is turned off.
 
 | System | Needs | State |
 |---|---|---|
-| macOS | 13.4 or later, the minimum of the bundled ONNX Runtime | Built and run on an Apple silicon Mac. The app is signed ad-hoc and not notarised |
-| Windows | Windows 10 version 2004 (19041) or later, x64 | Builds in CI; not yet run on a Windows machine |
-| Linux | x86_64. The AppImage is built on Ubuntu 22.04, for glibc 2.35 and later | Builds in CI; not yet run on a Linux machine |
+| macOS | 13.4 or later, the minimum of the bundled ONNX Runtime. The download is for Apple silicon | Built and used by hand on an Apple silicon Mac. The app is signed ad-hoc and not notarised |
+| Windows | Windows 10 version 2004 (19041) or later, x64 | Passes the test suite and builds its installer in CI; not yet run on a Windows machine |
+| Linux | x86_64. The AppImage is built on Ubuntu 24.04, for glibc 2.39 and later | Passes the test suite and builds its AppImage in CI; not yet run on a Linux machine |
 
 ## Build and run
 
@@ -133,8 +176,9 @@ bundle script for a debug build, or set `ATTIC_TARGET` to use a different Cargo 
 
 `build.sh` also takes `check`, `build` and `run`. Its full log goes to `desktop/.build/`.
 
-The app is signed ad-hoc and not notarised, so it is meant for the Mac that built it. A copy
-downloaded onto another Mac may be blocked by Gatekeeper.
+The app is signed ad-hoc and not notarised, like the one in the release disk image. On any Mac
+other than the one that built it, Gatekeeper blocks the first open; [Install](#install) has the
+steps to allow it.
 
 The first time Attic reads a music folder, macOS may ask whether it can. If you said no, allow it
 in System Settings > Privacy & Security > Files and Folders.

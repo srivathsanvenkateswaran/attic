@@ -254,6 +254,7 @@ code {
   font-size: 1.1875rem;
   font-weight: 650;
 }
+.hero-note + .hero-note { margin-top: 0.5rem; }
 
 /* Two phones in the chosen style, Home behind Now Playing, standing over the cut into the page below. */
 .hero-phones {
@@ -518,6 +519,13 @@ body:has(#style-comfort:checked) .only-comfort { display: block; }
   box-shadow: var(--shadow);
 }
 .tablet img { display: block; width: 100%; height: auto; border-radius: 2% / 3.2%; }
+
+/* ---------- Desktop ---------- */
+
+/* One ledger row per system: what it needs at the row's end, then the steps and its downloads. */
+.downloads dd p { margin: 0.6rem 0 0; }
+.downloads dd p:first-child { margin-top: 0; }
+.downloads .open-links { margin-top: 1rem; }
 
 /* ---------- Privacy ---------- */
 
