@@ -88,6 +88,28 @@ fn pointer(at: Pos2) -> Vec<Event> {
     ]
 }
 
+fn galley_rows(shapes: &[egui::epaint::ClippedShape], text: &str) -> usize {
+    fn visit(shapes: &[egui::epaint::Shape], text: &str, found: &mut Vec<usize>) {
+        for shape in shapes {
+            match shape {
+                egui::epaint::Shape::Vec(nested) => visit(nested, text, found),
+                egui::epaint::Shape::Text(candidate) if candidate.galley.job.text == text => {
+                    found.push(candidate.galley.rows.len());
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for clipped in shapes {
+        visit(std::slice::from_ref(&clipped.shape), text, &mut found);
+    }
+    found
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("no painted text for {text}"))
+}
+
 fn track(index: usize) -> Track {
     let name = format!("song-{index}");
     Track {
@@ -287,6 +309,28 @@ fn a_licence_row_opens_that_notice() {
     assert!(
         intents.contains(&licence_screen::LicenceIntent::Open("attic".to_owned())),
         "{intents:?}"
+    );
+}
+
+#[test]
+fn the_about_row_wraps_its_description() {
+    let ctx = ctx(false);
+    let model = settings_model();
+    let body = model.about.body.clone();
+    let tall = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 4000.0))),
+        ..RawInput::default()
+    };
+    let output = ctx.run_ui(tall, |ui| {
+        ui.set_width(600.0);
+        let mut view = page::SettingsViewState::default();
+        let _ = page::show(ui, &model, &NoCovers, &mut view);
+    });
+    let shapes = output.shapes.clone();
+    output.drop_without_applying_deltas();
+    assert!(
+        galley_rows(&shapes, &body) > 1,
+        "the About description is cut to one line"
     );
 }
 

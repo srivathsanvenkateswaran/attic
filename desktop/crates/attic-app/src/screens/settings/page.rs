@@ -731,7 +731,7 @@ fn draw_about(ui: &mut Ui, model: &SettingsState, intents: &mut Vec<SettingsInte
                 SetIconOpts::default(),
                 None::<fn(&mut Ui)>,
                 |ui| {
-                    attic_kit::secondary_text(ui, TextStyle::BodyMedium, &model.about.body);
+                    attic_kit::supporting_text(ui, &model.about.body);
                 },
             );
             record("about", rect);
