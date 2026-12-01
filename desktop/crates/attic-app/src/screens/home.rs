@@ -6,7 +6,7 @@ use attic_core::strings;
 use attic_kit::{
     ButtonOpts, ButtonVariant, CoverShape, EmptyPicture as KitEmptyPicture, IconButtonOpts,
     LayerShape, RowLead, ScrollOpts, SegOpts, SongRowOpts, Symbol, TextStyle, TileOpts,
-    icon_button, root_app_bar, scrolled_fraction, shortcut,
+    root_app_bar, scrolled_fraction,
 };
 use egui::{Align, Id, Layout, Pos2, Rect, Response, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 
@@ -57,7 +57,6 @@ pub enum Intent {
         at: Pos2,
     },
     SetFilter(HomeFilter),
-    OpenSettings,
     AddFolder,
     Rescan,
     Retry {
@@ -83,20 +82,7 @@ pub fn show(ui: &mut Ui, model: &HomeModel, covers: &dyn Covers) -> Vec<Intent> 
             .data(|data| data.get_temp::<f32>(scroll_id))
             .unwrap_or(0.0)
     };
-    let settings_tip = format!("{} {}", strings::SETTINGS, shortcut(","));
-    let mut settings = false;
-    root_app_bar(ui, strings::APP_NAME, scrolled, |ui| {
-        settings |= icon_button(
-            ui,
-            Symbol::Settings,
-            &settings_tip,
-            IconButtonOpts::default(),
-        )
-        .clicked();
-    });
-    if settings {
-        intents.push(Intent::OpenSettings);
-    }
+    root_app_bar(ui, strings::APP_NAME, scrolled, |_| {});
 
     if let Some(scan) = &model.scan {
         scan_block(ui, scan);
@@ -1905,7 +1891,8 @@ mod tests {
     }
 
     #[test]
-    fn clicking_the_settings_gear_reports_the_settings_intent() {
+    fn the_header_has_no_settings_button() {
+        // Settings is in the rail; the bar's end, where a gear used to be, does nothing.
         let model = full_model();
         let intents = click_at(
             &context(),
@@ -1914,7 +1901,7 @@ mod tests {
             pos2(1248.0, 24.0),
             egui::PointerButton::Primary,
         );
-        assert!(intents.contains(&Intent::OpenSettings), "got {intents:?}");
+        assert!(intents.is_empty(), "got {intents:?}");
     }
 
     #[test]

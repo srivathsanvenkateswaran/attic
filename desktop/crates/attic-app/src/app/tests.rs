@@ -405,6 +405,52 @@ fn rail_clicks_switch_tabs() {
 }
 
 #[test]
+fn the_settings_rail_item_opens_settings_and_stays_lit_on_its_pages() {
+    use crate::model::shell::Destination;
+    let mut h = harness(test_app());
+    settle(&mut h);
+    assert_eq!(
+        super::draw::test_rail_destination(h.state()),
+        Destination::Home
+    );
+
+    // At 800 tall the Settings item spans y 673 to 736, above the indicator's slot at 744.
+    click(&mut h, Pos2::new(48.0, 695.0));
+    assert_eq!(h.state().router.tab, Tab::Settings);
+    assert_eq!(h.state().router.current(), &Route::Tab(Tab::Settings));
+    assert_eq!(
+        super::draw::test_rail_destination(h.state()),
+        Destination::Settings
+    );
+
+    dispatch(&mut h, AppAction::Navigate(Route::Equaliser));
+    assert_eq!(h.state().router.current(), &Route::Equaliser);
+    assert_eq!(
+        super::draw::test_rail_destination(h.state()),
+        Destination::Settings
+    );
+    dispatch(&mut h, AppAction::Back);
+    assert_eq!(h.state().router.current(), &Route::Tab(Tab::Settings));
+
+    // Home keeps its own page, and the shortcut opens Settings again.
+    click(&mut h, Pos2::new(48.0, 130.0));
+    assert_eq!(h.state().router.tab, Tab::Home);
+    h.event_modifiers(
+        Event::Key {
+            key: Key::Comma,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        },
+        Modifiers::COMMAND,
+    );
+    settle(&mut h);
+    assert_eq!(h.state().router.tab, Tab::Settings);
+    assert_eq!(h.state().router.current(), &Route::Tab(Tab::Settings));
+}
+
+#[test]
 fn an_album_opens_a_detail_page_and_a_song_plays() {
     let mut h = harness(test_app());
     settle(&mut h);

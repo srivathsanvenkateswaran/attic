@@ -270,7 +270,7 @@ fn shell(app: &mut AtticApp, events: Vec<crate::shell::frame::ShellIntent>) {
                 }
             }
             ShellIntent::Back => act(app, AppAction::Back),
-            ShellIntent::OpenSettings => act(app, AppAction::Navigate(Route::Settings)),
+            ShellIntent::OpenSettings => act(app, AppAction::SelectTab(Tab::Settings)),
             ShellIntent::OpenNowPlaying => act(app, AppAction::ToggleOverlay(Overlay::NowPlaying)),
             ShellIntent::OpenQueue => act(app, AppAction::ToggleOverlay(Overlay::Queue)),
             ShellIntent::OpenLyrics => act(app, AppAction::ToggleOverlay(Overlay::Lyrics)),
@@ -334,7 +334,6 @@ fn home(app: &mut AtticApp, events: Vec<crate::screens::home::Intent>) {
             Intent::OpenFavourites => act(app, AppAction::Navigate(Route::Liked)),
             Intent::OpenMood { name } => act(app, AppAction::Navigate(Route::Mood(name))),
             Intent::OpenRecap => act(app, AppAction::OpenOverlay(Overlay::Recap)),
-            Intent::OpenSettings => act(app, AppAction::Navigate(Route::Settings)),
             Intent::StartMix { key, context } => {
                 start_radio(app, song_seed(app, &key, Some(&context)));
             }
@@ -362,7 +361,7 @@ fn home(app: &mut AtticApp, events: Vec<crate::screens::home::Intent>) {
             }
             Intent::OpenLibrarySettings => {
                 app.views.settings.scroll_to = None;
-                act(app, AppAction::Navigate(Route::Settings));
+                act(app, AppAction::Navigate(Route::Tab(Tab::Settings)));
             }
             Intent::OpenPrivacySettings => {
                 // The pane only exists on macOS; other systems get the generic explanation and no link.
@@ -412,7 +411,6 @@ fn search(app: &mut AtticApp, events: Vec<crate::screens::search::SearchIntent>)
             SearchIntent::OpenGenre(key) => act(app, AppAction::Navigate(Route::Genre(key))),
             SearchIntent::OpenMood(key) => act(app, AppAction::Navigate(Route::Mood(key))),
             SearchIntent::OpenRoute(route) => act(app, AppAction::Navigate(route)),
-            SearchIntent::OpenSettings => act(app, AppAction::Navigate(Route::Settings)),
         }
     }
 }
@@ -422,7 +420,6 @@ fn library(app: &mut AtticApp, events: Vec<crate::screens::library::LibraryInten
     for intent in events {
         match intent {
             LibraryIntent::Tab(tab) => act(app, AppAction::SelectTab(tab)),
-            LibraryIntent::OpenSettings => act(app, AppAction::Navigate(Route::Settings)),
             LibraryIntent::Filter(filter) => {
                 app.views.library_view.filter = filter;
                 app.views.library_selection = None;
@@ -1009,7 +1006,7 @@ fn first_run(app: &mut AtticApp, events: Vec<FirstRunIntent>) {
                 act(app, AppAction::FinishOnboarding);
                 app.views.settings.scroll_to =
                     Some(crate::screens::settings::page::SettingsAnchor::Playback);
-                act(app, AppAction::Navigate(Route::Settings));
+                act(app, AppAction::Navigate(Route::Tab(Tab::Settings)));
             }
             FirstRunIntent::BackToMusic => app.views.onboarding_step = OnboardingStep::Music,
             FirstRunIntent::Start => {
@@ -1036,7 +1033,9 @@ fn empty(app: &mut AtticApp, events: Vec<EmptyIntent>) {
                 }
                 act(app, AppAction::RescanLibrary);
             }
-            EmptyIntent::LibrarySettings => act(app, AppAction::Navigate(Route::Settings)),
+            EmptyIntent::LibrarySettings => {
+                act(app, AppAction::Navigate(Route::Tab(Tab::Settings)))
+            }
             EmptyIntent::OpenPrivacySettings => {
                 if cfg!(target_os = "macos") {
                     act(app, AppAction::OpenUrl(PRIVACY_SETTINGS_URL.to_owned()));

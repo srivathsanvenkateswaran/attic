@@ -229,7 +229,7 @@ fn set_tray_hidden_hint(app: &mut AtticApp, hidden: bool) {
 pub fn menu_action(action: MenuAction, current_key: Option<&str>) -> Option<AppAction> {
     Some(match action {
         MenuAction::About => AppAction::OpenDialog(Dialog::About),
-        MenuAction::Settings => AppAction::Navigate(Route::Settings),
+        MenuAction::Settings => AppAction::SelectTab(crate::route::Tab::Settings),
         MenuAction::Hide => AppAction::HideApp,
         MenuAction::HideOthers => AppAction::HideOthers,
         MenuAction::ShowAll => AppAction::ShowAll,

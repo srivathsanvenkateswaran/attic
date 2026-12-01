@@ -26,8 +26,6 @@ use crate::{
 pub enum LibraryIntent {
     /// Select a destination tab. The bar's search button asks for Search.
     Tab(Tab),
-    /// Push Settings.
-    OpenSettings,
     /// Toggle a filter chip; `None` clears the filter.
     Filter(Option<LibraryFilter>),
     /// Step Title, Artist, Recently added, Title.
@@ -161,9 +159,6 @@ fn draw_pane(
             };
             if toggle_button(ui, Symbol::GridView, grid_on, model.grid_cd, opts).clicked() {
                 intents.push(LibraryIntent::ToggleGrid);
-            }
-            if icon_button(ui, Symbol::Settings, model.settings_cd, Default::default()).clicked() {
-                intents.push(LibraryIntent::OpenSettings);
             }
         });
     });
@@ -987,18 +982,19 @@ mod tests {
     }
 
     #[test]
-    fn clicking_the_bar_actions_reports_the_tab_and_settings() {
+    fn clicking_the_bar_actions_reports_search_and_the_grid() {
         let lib = library(12);
         let mut h = harness(model(&lib, None, false), 1280.0, 800.0);
-        // At 1280 the list is the 400 point pane, so the bar's slots end at its edge.
+        // At 1280 the list is the 400 point pane, so the bar's two slots end at its edge. Settings
+        // is in the rail, so the slot before them, where its gear was, does nothing.
         h.run_steps(2);
         click(&mut h, pos2(280.0, 36.0), false);
+        assert!(intents(&h).is_empty(), "got {:?}", intents(&h));
+        h.run_steps(2);
+        click(&mut h, pos2(328.0, 36.0), false);
         assert!(intents(&h).contains(&LibraryIntent::Tab(Tab::Search)));
         h.run_steps(2);
         click(&mut h, pos2(376.0, 36.0), false);
-        assert!(intents(&h).contains(&LibraryIntent::OpenSettings));
-        h.run_steps(2);
-        click(&mut h, pos2(328.0, 36.0), false);
         assert!(intents(&h).contains(&LibraryIntent::ToggleGrid));
     }
 
@@ -1011,7 +1007,8 @@ mod tests {
             640.0,
         );
         h.run_steps(2);
-        click(&mut h, pos2(880.0, 36.0), false);
+        // The grid toggle is the bar's last slot.
+        click(&mut h, pos2(928.0, 36.0), false);
         assert!(intents(&h).contains(&LibraryIntent::ToggleGrid));
 
         let lib = library(12);

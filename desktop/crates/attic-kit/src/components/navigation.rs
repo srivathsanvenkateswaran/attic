@@ -259,22 +259,36 @@ fn paint_line(ui: &Ui, rect: Rect, job: LayoutJob) -> Rect {
 }
 
 /// Where the mark, the rail items and the foot slot sit in a rail `height` tall.
-fn rail_geometry(height: f32, items: usize) -> (Rect, Vec<Rect>, Rect) {
+///
+/// The first `items - foot_items` items stack down from the top. The last `foot_items` stack up
+/// from the foot slot, 8 above it, with the same item height. A rail too short for both keeps the
+/// 8 point gaps and pushes the foot down instead of overlapping.
+fn rail_geometry(height: f32, items: usize, foot_items: usize) -> (Rect, Vec<Rect>, Rect) {
+    let foot_items = foot_items.min(items);
+    let top_items = items - foot_items;
     let mark_w = MARK_SIZE * MARK_WIDTH / MARK_HEIGHT;
     let mark_rect = Rect::from_min_size(
         pos2((RAIL_W - mark_w) * 0.5, MARK_TOP),
         vec2(mark_w, MARK_SIZE),
     );
+    let top_end = FIRST_ITEM_TOP + top_items as f32 * ITEM_H;
+    let foot_block = if foot_items > 0 {
+        foot_items as f32 * ITEM_H + FOOT_MIN_GAP
+    } else {
+        0.0
+    };
+    let foot_y = (height - FOOT_BOTTOM - FOOT_SIZE).max(top_end + FOOT_MIN_GAP + foot_block);
+    let foot_top = foot_y - foot_block;
     let item_rects = (0..items)
         .map(|i| {
-            Rect::from_min_size(
-                pos2(0.0, FIRST_ITEM_TOP + i as f32 * ITEM_H),
-                vec2(RAIL_W, ITEM_H),
-            )
+            let y = if i < top_items {
+                FIRST_ITEM_TOP + i as f32 * ITEM_H
+            } else {
+                foot_top + (i - top_items) as f32 * ITEM_H
+            };
+            Rect::from_min_size(pos2(0.0, y), vec2(RAIL_W, ITEM_H))
         })
         .collect();
-    let foot_y = (height - FOOT_BOTTOM - FOOT_SIZE)
-        .max(FIRST_ITEM_TOP + items as f32 * ITEM_H + FOOT_MIN_GAP);
     let foot_rect = Rect::from_min_size(
         pos2((RAIL_W - FOOT_SIZE) * 0.5, foot_y),
         Vec2::splat(FOOT_SIZE),
@@ -456,12 +470,15 @@ fn hover_layer(ui: &Ui, id: Id, rect: Rect, corners: CornerRadii, color: Color32
 
 /// The navigation rail. Ports `ExpressiveRail.kt` · `ExpressiveNavigationRail`.
 ///
-/// `items` are the destinations, `selected` the one currently shown. `foot` draws the analysis
-/// indicator in the 40 point slot 16 above the window's bottom edge. Returns the item clicked,
-/// including when the selected destination is clicked again.
+/// `items` are the destinations, `selected` the one currently shown. The last `foot_items` of them
+/// sit at the bottom of the rail, just above the foot slot; the rest stack under the mark. `foot`
+/// draws the analysis indicator in the 40 point slot 16 above the window's bottom edge. Returns
+/// the item clicked, including when the selected destination is clicked again. Indexes run in
+/// `items` order, top items first, for clicks, arrow keys and the return value alike.
 pub fn navigation_rail(
     ui: &mut Ui,
     items: &[NavItem],
+    foot_items: usize,
     selected: usize,
     foot: impl FnOnce(&mut Ui),
 ) -> Option<usize> {
@@ -471,7 +488,7 @@ pub fn navigation_rail(
     let (outside, _) = ui.allocate_exact_size(vec2(RAIL_W, height), Sense::hover());
     ui.painter().rect_filled(outside, 0.0, colors.surface);
 
-    let (mark_rect, item_rects, foot_rect) = rail_geometry(height, items.len());
+    let (mark_rect, item_rects, foot_rect) = rail_geometry(height, items.len(), foot_items);
     let mut rail = ui.new_child(UiBuilder::new().max_rect(outside));
     let rail_id = rail.scope_id();
 
@@ -1686,7 +1703,7 @@ mod tests {
 
     #[test]
     fn rail_geometry_follows_the_spec() {
-        let (mark, items, foot) = rail_geometry(800.0, 3);
+        let (mark, items, foot) = rail_geometry(800.0, 3, 0);
         assert_eq!(mark.min.y, 48.0);
         assert_eq!(mark.height(), 32.0);
         assert!((mark.center().x - 48.0).abs() < 0.01);
@@ -1833,7 +1850,7 @@ mod tests {
             },
         ];
         let clicked = plain(vec2(96.0, 800.0), |ui| {
-            navigation_rail(ui, &items, 0, |_| {})
+            navigation_rail(ui, &items, 0, 0, |_| {})
         });
         assert_eq!(clicked, Some(None));
     }
@@ -1852,7 +1869,41 @@ mod tests {
         ];
         let spot = pos2(48.0, 200.0);
         let picked = click_twice(vec2(96.0, 800.0), spot, |ui| {
-            navigation_rail(ui, &items, 0, |_| {})
+            navigation_rail(ui, &items, 0, 0, |_| {})
+        });
+        assert_eq!(picked, Some(Some(1)));
+    }
+
+    #[test]
+    fn foot_items_sit_above_the_foot_slot() {
+        let (_, items, foot) = rail_geometry(800.0, 4, 1);
+        assert_eq!(items[2].max.y, 297.0);
+        assert_eq!(foot.min.y, 744.0);
+        assert_eq!(items[3].max.y, 736.0);
+        assert_eq!(items[3].height(), 63.0);
+        assert_eq!(items[3].width(), 96.0);
+
+        // A short rail keeps the gaps instead of overlapping the top items.
+        let (_, items, foot) = rail_geometry(300.0, 4, 1);
+        assert_eq!(items[3].min.y, items[2].max.y + 8.0);
+        assert_eq!(foot.min.y, items[3].max.y + 8.0);
+    }
+
+    #[test]
+    fn clicking_a_foot_item_returns_its_index() {
+        let items = [
+            NavItem {
+                label: "Home",
+                symbol: Symbol::Home,
+            },
+            NavItem {
+                label: "Settings",
+                symbol: Symbol::Settings,
+            },
+        ];
+        let spot = pos2(48.0, 695.0);
+        let picked = click_twice(vec2(96.0, 800.0), spot, |ui| {
+            navigation_rail(ui, &items, 1, 0, |_| {})
         });
         assert_eq!(picked, Some(Some(1)));
     }

@@ -148,6 +148,7 @@ pub fn screen(name: &str) -> Option<LaunchScreen> {
         "home" => Some(Tab::Home),
         "search" => Some(Tab::Search),
         "library" => Some(Tab::Library),
+        "settings" => Some(Tab::Settings),
         _ => None,
     };
     if let Some(tab) = tab {
@@ -161,7 +162,6 @@ pub fn screen(name: &str) -> Option<LaunchScreen> {
         "mood" => Some(Route::Mood(key.to_owned())),
         "playlist" => key.parse::<i64>().ok().map(Route::Playlist),
         "liked" => Some(Route::Liked),
-        "settings" => Some(Route::Settings),
         "equaliser" => Some(Route::Equaliser),
         "recap" => Some(Route::Wrapped),
         "licences" => Some(Route::Licences),
