@@ -6,7 +6,9 @@
 ; the .ext\shell\open\command or UserChoice keys, so Attic does not become the default player.
 
 #define AppName "Attic"
-#define AppVersion "1.3.0"
+#ifndef AppVersion
+  #define AppVersion "1.3.0"
+#endif
 #define AppExe "attic.exe"
 #define AppProgId "Attic.Audio"
 #define DistDir "..\..\dist\Attic"
