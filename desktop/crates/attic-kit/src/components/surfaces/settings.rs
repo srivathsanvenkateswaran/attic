@@ -365,7 +365,8 @@ pub fn set_radio_row(
     )
 }
 
-/// A paragraph in a settings group with room under it. Ports `SetNote`.
+/// A paragraph in a settings group, 16 inside the cell on every side like a row's text.
+/// Ports `SetNote`.
 pub fn set_note(ui: &mut Ui, text: &str, extra: impl FnOnce(&mut Ui)) -> Response {
     let colors = scheme(ui);
     let width = ui.available_width();
@@ -377,14 +378,25 @@ pub fn set_note(ui: &mut Ui, text: &str, extra: impl FnOnce(&mut Ui)) -> Respons
         Elevation::Level0,
         |ui| {
             ui.add_space(16.0);
-            text_max_lines(
-                ui,
-                TextStyle::BodyMedium,
-                text,
-                colors.on_surface_variant,
-                usize::MAX,
+            let column = Rect::from_min_size(
+                pos2(ui.cursor().min.x + 16.0, ui.cursor().min.y),
+                vec2((width - 32.0).max(0.0), f32::INFINITY),
             );
-            extra(ui);
+            ui.scope_builder(
+                UiBuilder::new()
+                    .max_rect(column)
+                    .layout(Layout::top_down(Align::LEFT)),
+                |ui| {
+                    text_max_lines(
+                        ui,
+                        TextStyle::BodyMedium,
+                        text,
+                        colors.on_surface_variant,
+                        usize::MAX,
+                    );
+                    extra(ui);
+                },
+            );
             ui.add_space(16.0);
         },
     );
@@ -1257,6 +1269,36 @@ mod tests {
             );
         })
         .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn a_note_pads_its_text_like_a_row() {
+        let ctx = ctx();
+        let text = "Song analysis isn't in the file, so another computer or phone analyses the \
+                    songs again.";
+        let mut note = Rect::NOTHING;
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(400.0);
+            note = set_note(ui, text, |_| {}).rect;
+        });
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        let shape = painted_text(&shapes, text);
+        let painted = shape.galley.rect.translate(shape.pos.to_vec2());
+        assert!(
+            (painted.min.x - (note.min.x + 16.0)).abs() <= 0.5,
+            "text starts at {}, card at {}",
+            painted.min.x,
+            note.min.x
+        );
+        assert!(
+            painted.max.x <= note.max.x - 16.0 + 0.5,
+            "text ends at {}, card at {}",
+            painted.max.x,
+            note.max.x
+        );
+        assert!(painted.min.y >= note.min.y + 16.0 - 0.5);
+        assert!(painted.max.y <= note.max.y - 16.0 + 0.5);
     }
 
     #[test]
