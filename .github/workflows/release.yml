@@ -1,6 +1,11 @@
 # Builds a signed release APK and AAB when a tag like v1.0.0 is pushed, and attaches the APK to a
 # GitHub Release. The AAB, which is what Play takes, is kept as a workflow artifact.
 #
+# The same tag builds the desktop installers under fixed names and attaches them to that Release.
+# A dispatch attaches desktop builds from the ref the workflow runs on to an existing tag, so a
+# release made before desktop/ existed can get installers without rebuilding Android. On a tag push
+# the code comes from the tag; the tag input only names the Release to attach files to.
+#
 # Repository secrets (Settings > Secrets and variables > Actions):
 #   ATTIC_UPLOAD_STORE_FILE      the upload keystore, base64-encoded: base64 -i upload.jks | pbcopy
 #   ATTIC_UPLOAD_STORE_PASSWORD  the keystore password
@@ -15,6 +20,12 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to attach desktop builds to, e.g. v1.3.0"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -23,8 +34,12 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  ATTIC_RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+
 jobs:
   release:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -126,3 +141,321 @@ jobs:
           files: |
             dist/attic-${{ github.ref_name }}.apk
             dist/attic-${{ github.ref_name }}.apk.sha256
+
+  desktop-macos:
+    name: macOS installer
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      ATTIC_TARGET: ${{ github.workspace }}/desktop/target
+      CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/target
+
+    steps:
+      # The tag names the Release, not the code to build. A dispatch builds the workflow's ref so
+      # an older tag can get installers; on a tag push github.ref is the tag itself.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      # The prebuilt ONNX Runtime objects that ort downloads have LC_BUILD_VERSION minos 13.4.
+      # The bundle script sets the same deployment target when it links the app.
+      - name: Set macOS deployment target
+        run: echo 'MACOSX_DEPLOYMENT_TARGET=13.4' >> "$GITHUB_ENV"
+
+      - name: Check CMake
+        run: |
+          if command -v cmake >/dev/null 2>&1; then
+            cmake --version
+          else
+            brew install cmake
+          fi
+
+      - name: Cache ONNX Runtime binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ort.pyke.io
+          key: ort-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
+
+      - name: Read the desktop version
+        shell: bash
+        env:
+          ATTIC_RELEASE_TAG: ${{ env.ATTIC_RELEASE_TAG }}
+        run: |
+          version=$(awk '/^\[workspace.package\]/{inside=1; next} /^\[/{inside=0} inside && /^version[[:space:]]*=/{split($0, parts, "\""); print parts[2]; exit}' Cargo.toml)
+          if [ -z "$version" ]; then
+            echo "::error::Could not read the workspace version from desktop/Cargo.toml."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          if [ "v$version" != "$ATTIC_RELEASE_TAG" ]; then
+            echo "::warning::Tag $ATTIC_RELEASE_TAG doesn't match the workspace version \"$version\" in desktop/Cargo.toml."
+          fi
+
+      - name: Bundle macOS app
+        run: bash scripts/bundle-macos.sh release
+
+      - name: Build the disk image
+        run: bash scripts/dmg-macos.sh
+
+      - name: Keep the disk image
+        uses: actions/upload-artifact@v7
+        with:
+          name: attic-macos-dmg
+          path: desktop/dist/Attic-macos-arm64.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  desktop-windows:
+    name: Windows installers
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+        shell: pwsh
+    env:
+      ATTIC_TARGET: ${{ github.workspace }}/desktop/target
+      CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/target
+
+    steps:
+      # The tag names the Release, not the code to build. A dispatch builds the workflow's ref so
+      # an older tag can get installers; on a tag push github.ref is the tag itself.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Check CMake
+        run: |
+          if ($null -eq (Get-Command cmake -ErrorAction SilentlyContinue)) {
+            choco install cmake --install-dir "$env:ProgramFiles\CMake" --no-progress -y
+            $env:Path = "$env:ProgramFiles\CMake\bin;$env:Path"
+            Add-Content $env:GITHUB_PATH "$env:ProgramFiles\CMake\bin"
+          }
+          cmake --version
+
+      # bundle-windows.ps1 copies the MSVC runtime DLLs from VCToolsRedistDir. Plain PowerShell on
+      # the runner has no Visual Studio environment, so read the redist version Visual Studio uses.
+      - name: Find the Visual C++ redistributable folder
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+            throw "vswhere.exe not found: $vswhere"
+          }
+          $vs = & $vswhere -latest -products * -property installationPath
+          if ([string]::IsNullOrWhiteSpace($vs)) {
+            throw 'Visual Studio installation not found'
+          }
+          $versionFile = Join-Path $vs 'VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt'
+          if (-not (Test-Path -LiteralPath $versionFile -PathType Leaf)) {
+            throw "VC++ redist version file not found: $versionFile"
+          }
+          $version = (Get-Content -LiteralPath $versionFile -TotalCount 1).Trim()
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            throw "no VC++ redist version in $versionFile"
+          }
+          $redist = Join-Path $vs "VC\Redist\MSVC\$version"
+          if (-not (Test-Path -LiteralPath $redist -PathType Container)) {
+            throw "Visual C++ redistributable folder not found: $redist"
+          }
+          Add-Content $env:GITHUB_ENV "VCToolsRedistDir=$redist"
+
+      - name: Cache ONNX Runtime binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/ort.pyke.io
+          key: ort-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
+
+      - name: Read the desktop version
+        env:
+          ATTIC_RELEASE_TAG: ${{ env.ATTIC_RELEASE_TAG }}
+        run: |
+          $inside = $false
+          $version = ''
+          foreach ($line in Get-Content -LiteralPath 'Cargo.toml') {
+            if ($line -match '^\[workspace\.package\]') { $inside = $true; continue }
+            if ($line -match '^\[') { $inside = $false; continue }
+            if ($inside -and $line -match '^version\s*=\s*"([^"]+)"') {
+              $version = $Matches[1]
+              break
+            }
+          }
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            throw 'could not read the workspace version from desktop/Cargo.toml'
+          }
+          Add-Content $env:GITHUB_ENV "VERSION=$version"
+          if ("v$version" -ne $env:ATTIC_RELEASE_TAG) {
+            Write-Host ("::warning::Tag {0} doesn't match the workspace version ""{1}"" in desktop/Cargo.toml." -f $env:ATTIC_RELEASE_TAG, $version)
+          }
+
+      - name: Bundle Windows app
+        run: pwsh scripts/bundle-windows.ps1
+
+      - name: Build the Inno Setup installer
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc -PathType Leaf)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path -LiteralPath $iscc -PathType Leaf)) {
+            throw "ISCC.exe not found: $iscc"
+          }
+          $version = $env:VERSION
+          & $iscc "/DAppVersion=$version" 'packaging\windows\Attic.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
+          $setup = Join-Path 'dist' "Attic-$version-setup.exe"
+          if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) {
+            throw "Inno Setup output not found: $setup"
+          }
+          Move-Item -LiteralPath $setup -Destination (Join-Path 'dist' 'Attic-windows-x64-setup.exe') -Force
+
+      - name: Keep the Windows installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: attic-windows-installers
+          path: |
+            desktop/dist/Attic-windows-x64-setup.exe
+            desktop/dist/Attic-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  desktop-linux:
+    name: Ubuntu 24.04 AppImage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      ATTIC_TARGET: ${{ github.workspace }}/desktop/target
+      CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/target
+      CACHE_KEY: linux-24-appimage
+      # bundle-linux.sh renders the Debian control template; this job builds an AppImage.
+      ATTIC_DEB_MAINTAINER: "Attic <noreply@users.noreply.github.com>"
+
+    steps:
+      # The tag names the Release, not the code to build. A dispatch builds the workflow's ref so
+      # an older tag can get installers; on a tag push github.ref is the tag itself.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: ${{ env.CACHE_KEY }}
+
+      # The list comes from desktop/docs/LINUX.md. MPRIS is Attic's own zbus service and the tray
+      # (ksni) also uses zbus, so no libdbus or appindicator headers; rfd uses the XDG portal without
+      # GTK. winit needs the Wayland headers and cpal's PipeWire backend needs libpipewire and clang.
+      - name: Install Linux build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libwayland-dev \
+            libpipewire-0.3-dev \
+            libvulkan1 \
+            mesa-vulkan-drivers \
+            clang \
+            pkg-config \
+            cmake
+
+      - name: Cache ONNX Runtime binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ort.pyke.io
+          key: ort-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
+
+      # The bundle script builds with default features, so the AppImage includes the PipeWire
+      # backend. It therefore needs the libpipewire from 24.04. Pinned so the AppDir is turned into
+      # an AppImage by a tool with a known checksum.
+      - name: Install appimagetool
+        run: |
+          tool="$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          curl --fail --location --silent --show-error --output "$tool" \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          checksum=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+          printf '%s  %s\n' "$checksum" "$tool" | sha256sum -c -
+          chmod +x "$tool"
+          echo "APPIMAGETOOL=$tool" >> "$GITHUB_ENV"
+
+      - name: Read the desktop version
+        shell: bash
+        env:
+          ATTIC_RELEASE_TAG: ${{ env.ATTIC_RELEASE_TAG }}
+        run: |
+          version=$(awk '/^\[workspace.package\]/{inside=1; next} /^\[/{inside=0} inside && /^version[[:space:]]*=/{split($0, parts, "\""); print parts[2]; exit}' Cargo.toml)
+          if [ -z "$version" ]; then
+            echo "::error::Could not read the workspace version from desktop/Cargo.toml."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          if [ "v$version" != "$ATTIC_RELEASE_TAG" ]; then
+            echo "::warning::Tag $ATTIC_RELEASE_TAG doesn't match the workspace version \"$version\" in desktop/Cargo.toml."
+          fi
+
+      - name: Bundle Linux app
+        run: bash scripts/bundle-linux.sh release
+
+      - name: Name the AppImage
+        run: mv "dist/Attic-$VERSION-x86_64.AppImage" "dist/Attic-linux-x86_64.AppImage"
+
+      - name: Keep the AppImage
+        uses: actions/upload-artifact@v7
+        with:
+          name: attic-linux-appimage
+          path: desktop/dist/Attic-linux-x86_64.AppImage
+          if-no-files-found: error
+          retention-days: 7
+
+  desktop-publish:
+    needs: [release, desktop-macos, desktop-windows, desktop-linux]
+    if: always() && needs.desktop-macos.result == 'success' && needs.desktop-windows.result == 'success' && needs.desktop-linux.result == 'success' && (needs.release.result == 'success' || needs.release.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+
+      - name: Write the checksum file
+        run: |
+          cd artifacts
+          (cd attic-macos-dmg && sha256sum Attic-macos-arm64.dmg) > Attic-desktop-SHA256SUMS.txt
+          (cd attic-windows-installers && sha256sum Attic-windows-x64-setup.exe Attic-windows-x64.zip) >> Attic-desktop-SHA256SUMS.txt
+          (cd attic-linux-appimage && sha256sum Attic-linux-x86_64.AppImage) >> Attic-desktop-SHA256SUMS.txt
+          cat Attic-desktop-SHA256SUMS.txt
+
+      # The Android job owns the Release name and notes. Only add assets here.
+      - name: Attach the desktop builds to the Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+          files: |
+            artifacts/Attic-desktop-SHA256SUMS.txt
+            artifacts/attic-macos-dmg/Attic-macos-arm64.dmg
+            artifacts/attic-windows-installers/Attic-windows-x64-setup.exe
+            artifacts/attic-windows-installers/Attic-windows-x64.zip
+            artifacts/attic-linux-appimage/Attic-linux-x86_64.AppImage
