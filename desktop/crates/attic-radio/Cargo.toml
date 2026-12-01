@@ -1,0 +1,13 @@
+[package]
+name = "attic-radio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+attic-core.workspace = true
+jiff.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true

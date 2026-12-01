@@ -1,0 +1,338 @@
+# Checks the desktop workspace on macOS, Windows and Ubuntu 24.04. The AppImage is built on
+# 24.04 with the PipeWire feature on; desktop/docs/LINUX.md records the minimum runtime versions.
+# Native library lists here follow desktop/docs/LINUX.md; keep the two in step.
+name: Desktop
+
+on:
+  push:
+    paths:
+      - "desktop/**"
+      - "app/src/main/assets/**"
+      - ".github/workflows/desktop.yml"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "app/src/main/assets/**"
+      - ".github/workflows/desktop.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest # arm64 runner
+            artifact: attic-macos-arm64
+          - os: windows-latest
+            artifact: attic-windows-x64
+
+    defaults:
+      run:
+        working-directory: desktop
+
+    # Keep Cargo's target folder inside the workspace so Swatinem/rust-cache can cache it. The
+    # build and bundle scripts read ATTIC_TARGET; plain cargo on Windows uses the same folder
+    # because its working directory is desktop/.
+    env:
+      ATTIC_TARGET: ${{ github.workspace }}/desktop/target
+      CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/target
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      # The prebuilt ONNX Runtime objects that ort downloads have LC_BUILD_VERSION minos 13.4.
+      # The macOS build and bundle scripts set the same value; set it here for plain cargo too.
+      - name: Set macOS deployment target
+        if: runner.os == 'macOS'
+        run: echo 'MACOSX_DEPLOYMENT_TARGET=13.4' >> "$GITHUB_ENV"
+
+      # symphonia-adapter-libopus builds libopus with CMake. The macOS and Windows images normally
+      # ship CMake, so check first and install only when it is missing. Linux installs it below.
+      - name: Check CMake on macOS
+        if: runner.os == 'macOS'
+        run: |
+          if command -v cmake >/dev/null 2>&1; then
+            cmake --version
+          else
+            brew install cmake
+          fi
+
+      - name: Check CMake on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ($null -eq (Get-Command cmake -ErrorAction SilentlyContinue)) {
+            choco install cmake --install-dir "$env:ProgramFiles\CMake" --no-progress -y
+            $env:Path = "$env:ProgramFiles\CMake\bin;$env:Path"
+            Add-Content $env:GITHUB_PATH "$env:ProgramFiles\CMake\bin"
+          }
+          cmake --version
+
+      # bundle-windows.ps1 copies the MSVC runtime DLLs from VCToolsRedistDir. Plain PowerShell on
+      # the runner has no Visual Studio environment, so read the redist version Visual Studio uses
+      # and point the script at that version folder.
+      - name: Find the Visual C++ redistributable folder
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+            throw "vswhere.exe not found: $vswhere"
+          }
+          $vs = & $vswhere -latest -products * -property installationPath
+          if ([string]::IsNullOrWhiteSpace($vs)) {
+            throw 'Visual Studio installation not found'
+          }
+          $versionFile = Join-Path $vs 'VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt'
+          if (-not (Test-Path -LiteralPath $versionFile -PathType Leaf)) {
+            throw "VC++ redist version file not found: $versionFile"
+          }
+          $version = (Get-Content -LiteralPath $versionFile -TotalCount 1).Trim()
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            throw "no VC++ redist version in $versionFile"
+          }
+          $redist = Join-Path $vs "VC\Redist\MSVC\$version"
+          if (-not (Test-Path -LiteralPath $redist -PathType Container)) {
+            throw "Visual C++ redistributable folder not found: $redist"
+          }
+          Add-Content $env:GITHUB_ENV "VCToolsRedistDir=$redist"
+
+      # ort downloads prebuilt ONNX Runtime binaries because the download-binaries feature is on
+      # in desktop/Cargo.toml. Do not set ORT_LIB_LOCATION: it would replace that default. Cache
+      # the download folder instead. ort uses ~/Library/Caches on macOS and %LOCALAPPDATA% on
+      # Windows; bundle-macos.sh reads the macOS folder too.
+      - name: Cache ONNX Runtime binaries on macOS
+        if: runner.os == 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ort.pyke.io
+          key: ort-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
+
+      - name: Cache ONNX Runtime binaries on Windows
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/ort.pyke.io
+          key: ort-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
+
+      # The engine tests drive the mixer's offline render path, so no test needs an audio device.
+      - name: Format, Clippy and tests on macOS
+        if: runner.os == 'macOS'
+        run: bash scripts/build.sh test
+
+      # The bash script is not available on Windows; these are the same three commands it runs,
+      # written to the same log so a failed job can upload it.
+      - name: Format, Clippy and tests on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:CARGO_TERM_COLOR = 'never'
+          New-Item -ItemType Directory -Path .build -Force | Out-Null
+          $log = '.build/last-test.log'
+          '' | Set-Content -LiteralPath $log
+          $steps = @(
+            @('cargo', 'fmt', '--all', '--', '--check'),
+            @('cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'),
+            @('cargo', 'test', '--workspace', '--no-fail-fast')
+          )
+          foreach ($step in $steps) {
+            "+ $($step -join ' ')" | Tee-Object -FilePath $log -Append
+            $arguments = @($step[1..($step.Count - 1)])
+            & $step[0] @arguments 2>&1 | Tee-Object -FilePath $log -Append
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Bundle macOS app
+        if: runner.os == 'macOS'
+        run: bash scripts/bundle-macos.sh release
+
+      - name: Bundle Windows app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: pwsh scripts/bundle-windows.ps1
+
+      # The Windows ORT build links DirectML and DXCORE. This lists what the exe actually imports
+      # so the owner can decide whether DirectML.dll has to ship alongside it.
+      - name: Print Windows DLL imports
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:ATTIC_TARGET 'release\attic.exe'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+            throw "vswhere.exe not found: $vswhere"
+          }
+          $dumpbin = & $vswhere -latest -products * -find '**\Hostx64\x64\dumpbin.exe' |
+            Select-Object -First 1
+          if ([string]::IsNullOrWhiteSpace($dumpbin)) {
+            throw 'dumpbin.exe not found through vswhere'
+          }
+          Write-Host "Imports of $exe"
+          & $dumpbin.Trim() /dependents $exe
+
+      - name: Keep the bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: desktop/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+      # A bundle step can fail after the tests passed, so the log may not exist.
+      - name: Keep the test log on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: attic-test-log-${{ matrix.os }}
+          path: desktop/.build/last-test.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  linux-tests:
+    name: ubuntu-24.04 tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      ATTIC_TARGET: ${{ github.workspace }}/desktop/target
+      CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/target
+      CACHE_KEY: linux-24
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: ${{ env.CACHE_KEY }}
+
+      # The list comes from desktop/docs/LINUX.md. MPRIS is Attic's own zbus service and the tray
+      # (ksni) also uses zbus, so no libdbus or appindicator headers; rfd uses the XDG portal without
+      # GTK. winit needs the Wayland headers and cpal's PipeWire backend needs libpipewire and clang.
+      # egui_kittest's .wgpu() snapshot tests need a Vulkan adapter. lavapipe from
+      # mesa-vulkan-drivers supplies one, with libvulkan1 as the loader.
+      - name: Install Linux build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libwayland-dev \
+            libpipewire-0.3-dev \
+            libvulkan1 \
+            mesa-vulkan-drivers \
+            clang \
+            pkg-config \
+            cmake
+
+      - name: Cache ONNX Runtime binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ort.pyke.io
+          key: ort-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
+
+      - name: Format, Clippy and tests
+        run: bash scripts/build.sh test
+
+      - name: Keep the test log on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: attic-test-log-ubuntu-24.04
+          path: desktop/.build/last-test.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  linux-appimage:
+    name: ubuntu-24.04 AppImage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      ATTIC_TARGET: ${{ github.workspace }}/desktop/target
+      CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/target
+      CACHE_KEY: linux-24-appimage
+      # bundle-linux.sh renders the Debian control template; this job builds an AppImage, not a .deb.
+      ATTIC_DEB_MAINTAINER: "Attic <noreply@users.noreply.github.com>"
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: ${{ env.CACHE_KEY }}
+
+      - name: Install Linux build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libwayland-dev \
+            libpipewire-0.3-dev \
+            libvulkan1 \
+            mesa-vulkan-drivers \
+            clang \
+            pkg-config \
+            cmake
+
+      - name: Cache ONNX Runtime binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ort.pyke.io
+          key: ort-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
+
+      # The bundle script builds with default features, so the AppImage includes the PipeWire
+      # backend. It therefore needs the libpipewire from 24.04, not the one on 22.04.
+      # Pinned so the AppDir is turned into an AppImage by a tool with a known checksum.
+      - name: Install appimagetool
+        run: |
+          tool="$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          curl --fail --location --silent --show-error --output "$tool" \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          checksum=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+          printf '%s  %s\n' "$checksum" "$tool" | sha256sum -c -
+          chmod +x "$tool"
+          echo "APPIMAGETOOL=$tool" >> "$GITHUB_ENV"
+
+      - name: Bundle Linux app
+        run: bash scripts/bundle-linux.sh release
+
+      - name: Keep the AppImage
+        uses: actions/upload-artifact@v7
+        with:
+          name: attic-linux-x64
+          path: desktop/dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 7

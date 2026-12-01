@@ -1,0 +1,66 @@
+[package]
+name = "attic-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+attic-core.workspace = true
+tray-icon.workspace = true
+muda.workspace = true
+rfd.workspace = true
+directories.workspace = true
+dunce.workspace = true
+crossbeam-channel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+interprocess.workspace = true
+thiserror.workspace = true
+log.workspace = true
+image.workspace = true
+url = "2"
+raw-window-handle = "0.6"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))'.dependencies]
+# SMTC and the macOS/iOS remote commands. Linux runs Attic's own MPRIS service on zbus.
+souvlaki.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Versions already in the lockfile alongside winit's objc2 0.5, so no new copy is added.
+# objc2-foundation 0.3.2 is needed for NSAppleEventManager's setEventHandler.
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", features = ["objc2-core-services"] }
+objc2-app-kit = "0.3.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Power",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_System_Com",
+] }
+arboard = "3.7"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# MPRIS over zbus: pure Rust, so no libdbus headers are needed to build the media controls.
+zbus = "5"
+# MPRIS advertises Attic's AUDIO_EXTENSIONS to other players.
+attic-library.workspace = true
+# KSNI runs its D-Bus service on a worker thread; GTK and libappindicator are not needed.
+tray-icon = { workspace = true, features = ["ksni"] }
+arboard = { version = "3.7", features = ["wayland-data-control"] }
+
+[dev-dependencies]
+# The media-controls tests check the MIME types against the library's extension list on every host.
+attic-library.workspace = true
+eframe.workspace = true
+env_logger.workspace = true
+egui.workspace = true
+tempfile.workspace = true

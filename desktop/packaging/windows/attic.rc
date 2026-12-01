@@ -1,0 +1,35 @@
+/* Windows resources for attic.exe. build.rs fills the quoted path placeholders with absolute paths
+ * and embeds the rendered file; rc.exe runs from the crate root and would not find the icon or the
+ * manifest next to this template by relative path. */
+
+1 ICON "@ATTIC_ICON_PATH@"
+1 24 "@ATTIC_MANIFEST_PATH@"
+
+1 VERSIONINFO
+ FILEVERSION 1,3,0,0
+ PRODUCTVERSION 1,3,0,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0
+ FILEOS 0x40004L
+ FILETYPE 0x2L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Attic"
+            VALUE "FileDescription", "Attic music player"
+            VALUE "FileVersion", "1.3.0.0"
+            VALUE "InternalName", "attic"
+            VALUE "LegalCopyright", "GPL-3.0-or-later"
+            VALUE "OriginalFilename", "attic.exe"
+            VALUE "ProductName", "Attic"
+            VALUE "ProductVersion", "1.3.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

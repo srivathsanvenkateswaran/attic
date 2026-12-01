@@ -1,0 +1,25 @@
+[package]
+name = "attic-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["pipewire"]
+# cpal's PipeWire backend needs libpipewire 0.3.53 or newer. Only Linux builds that dep, so the
+# feature is safe to leave on on the other systems.
+pipewire = ["cpal/pipewire"]
+
+[dependencies]
+attic-core.workspace = true
+attic-opus.workspace = true
+symphonia.workspace = true
+cpal.workspace = true
+rubato.workspace = true
+rtrb.workspace = true
+crossbeam-channel.workspace = true
+parking_lot.workspace = true
+thiserror.workspace = true
+log.workspace = true
+serde.workspace = true

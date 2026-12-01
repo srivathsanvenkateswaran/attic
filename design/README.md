@@ -1,14 +1,16 @@
 # Attic design files
 
 Attic's two UI styles are drawn here as [FigCraft](https://github.com/storytold/figcraft) design
-files. They are the reference for how each screen looks, and the place to propose a change to it.
+files, and so is the desktop app. They are the reference for how each screen looks, and the place
+to propose a change to it.
 
 | File | Style | Code |
 |---|---|---|
 | `Attic Expressive.figcraft` | Expressive: colour from the phone's wallpaper and the album art, wavy progress, connected button groups, cookie shapes | `app/src/main/java/app/attic/player/ui/expressive/` |
 | `Attic Comfort.figcraft` | Comfort: superellipse cards, the amber Lamplight accent, a bottom dock, the `Tinted(seed, wash)` colours from the album art | `app/src/main/java/app/attic/player/ui/comfort/` |
+| `Attic Desktop.figcraft`, `Attic Desktop.fig` | Expressive, for the desktop app: the tablet's rail, player bar and panes in a window, with menus, dialogs, hover and focus states and a menu-bar mini player | `desktop/` (written spec: [`desktop/DESIGN.md`](../desktop/DESIGN.md)) |
 
-Both are version 1.5.0. Version 1.0.0 matched the code on `ui-redesign` at 4fe4dab; 1.1.0 added the
+The two Android files are version 1.5.0; the desktop file is 1.0.0 and has [its own section](#the-desktop-file). Version 1.0.0 matched the code on `ui-redesign` at 4fe4dab; 1.1.0 added the
 equaliser (sheet, Now Playing indicator, Settings page), and 1.2.0 is the design review of it as
 built, which the code on `feature/per-song-equaliser` then followed. 1.3.0 adds a proposal, mood mixes
 (the Moods section on the Screens page), whose code lands on `feature/mood-mixes`. 1.4.0 adds smart
@@ -38,6 +40,32 @@ The pages are the same in both files:
 - **Flow overview**: the user-flow diagram, with labelled arrows.
 - **System surfaces**: the widget sizes on a home screen, the notification shade, the lock screen, the splash and the launcher icon with its monochrome layer.
 
+## The desktop file
+
+`Attic Desktop.figcraft` draws Attic Desktop 1.0.0, which follows Attic 1.3.0 for Android in the
+Expressive style. [`desktop/DESIGN.md`](../desktop/DESIGN.md) says the same in words: every token,
+component, screen, state, shortcut and string. Each frame's `Source` annotations name the Android
+composable it ports and the heading of that page it draws.
+
+- **Foundations and components** are the Expressive file's, built by the same generator modules. The
+  app scheme is fixed (the `Wallpaper` collection, seed `#2A4174`), since a desktop has no wallpaper
+  colour. `Color/state/hover`, `focus`, `pressed`, `dragged` and `dialog-scrim` and the window's
+  measures (`Dimension/layout/title-strip`, `rail`, `player-bar` and others) are added.
+- **Components / Desktop** holds what desktop adds: the title strip, the player bar with its volume
+  button, the state layer, the menu item and context menu, the tooltip, the scrollbar, the dialog,
+  the volume pop-over, the menu-bar mini player, the analysis indicator, the drop target and the
+  macOS menu bar. Components / System keeps Android's widget and notification for reference; the
+  desktop app has neither.
+- **Screens**: every screen and state as a window, in Light and Dark, at 1280 × 800 (the window as
+  it opens) and 960 × 640 (the smallest), and Home, Library and Now Playing also at 1600 × 1000.
+  Frames are named `Screen, state / 1280 × 800 · Light`. The 28 pt strip at the top with the traffic
+  lights is the macOS title bar over full-size content.
+- **Flow overview**: the main screens and what leads from one to the next.
+- There is no Tablet or System surfaces page.
+
+PNG exports of every Screens frame at 2× are in [`exports/desktop/`](exports/desktop/), named after
+the frame (`home-1280x800-light.png`). `python3 -m desktop.export` in `build/` writes them.
+
 ## Opening the files
 
 1. Install FigCraft. It is free and open source (MIT or Apache 2.0): download it from
@@ -53,8 +81,10 @@ The pages are the same in both files:
 
 ### Figma
 
-There is no `.fig` copy here, because FigCraft 0.18.1's `.fig` export doesn't carry this design
-faithfully. Exported and opened again in FigCraft on 2026-11-23:
+There is no `.fig` copy of the two Android files here, because FigCraft 0.18.1's `.fig` export
+doesn't carry this design faithfully. The desktop file has one, `Attic Desktop.fig`, with what it
+lost listed [below](#attic-desktopfig). The Android files, exported and opened again in FigCraft on
+2026-11-23:
 
 - **Expressive:** 100 of 103 Light screens differ from the original. Sheets lose their rows, and the track menu shows only an empty placeholder. Scaled Recap cards lose their scale. Every text style drops its width and roundness axes.
 - **Comfort:** 40 of 96 Light screens differ, mostly in cover images inside nested components and in grid content.
@@ -78,6 +108,39 @@ FigCraft's export reported:
 - prototype device settings were left out
 - spring animations other than Gentle were written as ease out
 - variables' publishing, code syntax and inheritance settings were left out
+
+#### Attic Desktop.fig
+
+`Attic Desktop.fig` is the `--flat` export of `Attic Desktop.figcraft` 1.0.0, made and opened again
+in FigCraft 0.18.1 on 2026-11-26, then compared frame by frame at 1× with
+`python3 -m desktop.figcheck` (a pixel counts as different when a channel is off by more than 8 of
+255). Use it to look and to measure; the `.figcraft` file is the source.
+
+- **What comes back:** all 18 pages, all 256 screen frames, 584 variables in their 10 collections
+  with every mode, 142 text styles, both effect styles and 270 components. Covers, shapes, layout
+  and colours hold.
+- **No frame comes back pixel-identical.** In the `--flat` export a frame differs by 2.3 % of its
+  pixels at the median and 9.7 % at worst; 93 of the 256 differ by under 2 %, 144 by 2 to 5 % and 19
+  by more. The plain export is worse (median 2.9 %, worst 16.2 %, 54 frames over 5 %), which is why
+  the flat one is shipped.
+- **Text weight and roundness.** Every text style drops its variable font settings, so emphasised
+  text (titles, the selected rail label, buttons) is drawn at regular weight with square terminals,
+  and a line set in it is a little narrower. This is nearly all of the difference in most frames.
+- **Text that reflows.** In the plain export a hugging card whose text became narrower lays out
+  again: Home's mood picks card and mood tiles and the Library's list alone are the frames that move
+  most. The flat export keeps the sizes the frames were drawn with.
+- **Hover layers.** A fill bound to `Color/state/hover` (a colour worked out from another variable)
+  comes back with no fill, so a hovered menu item and the row under an open menu lose their layer,
+  for example in the song menu and Transitions menu frames.
+- **Instances.** `--flat` detaches every instance on the Cover, Screens and Flow overview pages
+  (14,663 of them), so a screen no longer follows its components. The component pages keep their
+  main components and sets; 47 instances with slot content are detached there too.
+- **Left out, as FigCraft reported:** Developer Mode annotations (each frame's `Source` notes) and
+  ready-for-development statuses, text decoration looks and variable font settings, list spacing,
+  hanging punctuation, leading trim and OpenType features (tabular figures), slot properties,
+  preferred values of instance swap properties, instance layers that don't come from their main
+  component, text styles applied to part of a text, and variables' publishing, code syntax and
+  inheritance settings.
 
 To make an experimental `.fig` anyway (for example with a newer FigCraft), run
 `python3 -m figbuild.figexport "../Attic Comfort.figcraft" /tmp/attic-comfort.fig` from
@@ -170,6 +233,15 @@ score (0 means identical).
 - **Tablet page, Comfort's Now Playing sideways at 720 dp tall:** the frame draws the deck 16 dp above the gesture area, as `ComfortNowPlayingWide.kt` intends. The render has it about 8 dp lower, because the column's parts add up to more than a 720 dp window gives them.
 
 ## How these files were made
+
+`Attic Desktop.figcraft` 1.0.0 was generated by [`build/desktop/`](build/README.md)
+(`python3 -m figbuild.run desktop --out FILE`, from `build/`). It builds the foundations and
+components with the Expressive modules, adds the equaliser's, mood mixes', smart transitions' and
+the tablet's components with the modules that added them to the Expressive file, then draws the
+desktop components and screens; the layouts are `build/expressive/tablet.py`'s, given desktop's
+window sizes. The generator sets three components apart from the Expressive file's for desktop's
+fixed scheme: the playing song's row, a playing instant mix pill and a chosen row in a dialog draw
+their text in `on-secondary-container`. From now on the file is the source, as the other two are.
 
 Version 1.0.0 was generated from the code by the Python scripts in [`build/`](build/README.md),
 which drive FigCraft's own automation. From now on the `.figcraft` files are the source: edit them
