@@ -261,8 +261,9 @@ fn inset_rows(ui: &mut Ui, with_detail: bool, add: impl FnOnce(&mut Ui)) {
     ui.add_space(used);
 }
 
-/// The grid's cells start at the page margin on both sides.
-fn inset_grid(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+/// Draw `add` in a child inset by the page margin on both sides, then carry its used height back.
+/// The grid's cells and the Songs shuffle button use it.
+fn inset_page(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     let outer = ui.available_rect_before_wrap();
     let inner = Rect::from_min_max(
         pos2(outer.min.x + space::PAGE_MARGIN, outer.min.y),
@@ -296,8 +297,9 @@ fn draw_songs(
     intents: &mut Vec<LibraryIntent>,
 ) {
     ui.add_space(shapes::EXTRA_SMALL);
-    ui.horizontal(|ui| {
-        ui.add_space(space::PAGE_MARGIN);
+    // A full-width button takes all the width it is given, so it gets a child inset at both
+    // ends; trailing space after it would push the page wider than the window.
+    inset_page(ui, |ui| {
         let opts = ButtonOpts {
             variant: ButtonVariant::Filled,
             size: ButtonSize::Medium,
@@ -311,13 +313,14 @@ fn draw_songs(
                 context: model.context_name,
             });
         }
-        ui.add_space(space::PAGE_MARGIN);
     });
     ui.add_space(space::GROUP_SPACING);
 
     let sort_width = SORT_SPLIT_FIXED + text_width(ui, TextStyle::Button, model.sort_label);
     let count_width = text_width(ui, TextStyle::Button, &model.songs_count);
     ui.horizontal(|ui| {
+        // The gap before the sort button is measured here, so no item spacing is added to it.
+        ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(space::PAGE_MARGIN + space::COMPONENT_MARGIN);
         secondary_text(ui, TextStyle::Button, &model.songs_count);
         let used = space::PAGE_MARGIN + space::COMPONENT_MARGIN + count_width;
@@ -466,7 +469,7 @@ fn draw_sections(
         },
     );
     view_state.scrolled = scrolled_fraction(output.offset);
-    draw_new_playlist_button(ui, model, view_state, intents);
+    draw_new_playlist_button(ui, model, view_state, with_detail, intents);
 }
 
 fn draw_grid(
@@ -483,7 +486,7 @@ fn draw_grid(
         Id::NULL.with("attic_library_grid"),
         Default::default(),
         |ui| {
-            inset_grid(ui, |ui| {
+            inset_page(ui, |ui| {
                 for section in &model.sections {
                     if let Some(label) = section.label {
                         ui.add_space(shapes::EXTRA_SMALL);
@@ -529,13 +532,14 @@ fn draw_grid(
         },
     );
     view_state.scrolled = scrolled_fraction(output.offset);
-    draw_new_playlist_button(ui, model, view_state, intents);
+    draw_new_playlist_button(ui, model, view_state, with_detail, intents);
 }
 
 fn draw_new_playlist_button(
     ui: &mut Ui,
     model: &LibraryModel,
     view_state: &LibraryViewState,
+    with_detail: bool,
     intents: &mut Vec<LibraryIntent>,
 ) {
     if !model.show_new_playlist {
@@ -548,12 +552,16 @@ fn draw_new_playlist_button(
         0.0
     };
     let bottom = outer.max.y - bar - space::GROUP_SPACING;
+    // The button's end lines up with the rows' end: the page margin, or 16 beside the detail pane.
+    let end = outer.max.x
+        - if with_detail {
+            space::COMPONENT_MARGIN
+        } else {
+            space::PAGE_MARGIN
+        };
     let rect = Rect::from_min_max(
-        pos2(
-            outer.max.x - FAB_SLOT,
-            bottom - shapes::EXTRA_EXTRA_LARGE * 2.0,
-        ),
-        pos2(outer.max.x, bottom),
+        pos2(end - FAB_SLOT, bottom - shapes::EXTRA_EXTRA_LARGE * 2.0),
+        pos2(end, bottom),
     );
     let mut fab_ui = ui.new_child(
         UiBuilder::new()
@@ -736,6 +744,193 @@ mod tests {
 
     fn intents<'a>(h: &'a Harness<'a, TestState>) -> &'a [LibraryIntent] {
         &h.state().intents
+    }
+
+    /// The content area beside the rail in a 1280 × 800 and a 900 × 640 window.
+    const SIZES: [(f32, f32); 2] = [(1184.0, 800.0), (804.0, 640.0)];
+
+    /// kittest draws the test's UI inside an 8 point outer margin.
+    const KITTEST_MARGIN: f32 = 8.0;
+
+    /// A harness whose UI is exactly `width` × `height`, as the Library is in a window that size.
+    fn page_harness(page: &LibraryModel, width: f32, height: f32) -> Harness<'static, TestState> {
+        let mut h = harness(
+            page.clone(),
+            width + 2.0 * KITTEST_MARGIN,
+            height + 2.0 * KITTEST_MARGIN,
+        );
+        h.run_steps(3);
+        h
+    }
+
+    /// A node's rect in the page's own coordinates.
+    fn in_page(rect: Rect) -> Rect {
+        rect.translate(-vec2(KITTEST_MARGIN, KITTEST_MARGIN))
+    }
+
+    /// The bounding boxes of every rectangle and path painted under the chip band, once the
+    /// layout has settled over a few frames.
+    fn painted_rects(page: &LibraryModel, width: f32, height: f32) -> Vec<Rect> {
+        let ctx = egui::Context::default();
+        attic_kit::theme::install(&ctx);
+        attic_kit::set_app_scheme(&ctx, &Scheme::app(false));
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, height))),
+            ..RawInput::default()
+        };
+        let draw = |ui: &mut Ui| {
+            let mut view = LibraryViewState::default();
+            show(ui, page, &NoCovers, &mut view, |_| {});
+        };
+        for _ in 0..3 {
+            ctx.run_ui(input.clone(), draw)
+                .drop_without_applying_deltas();
+        }
+        let output = ctx.run_ui(input, draw);
+        let mut rects = Vec::new();
+        for clipped in &output.shapes {
+            let rect = match &clipped.shape {
+                egui::epaint::Shape::Rect(rect) => rect.rect,
+                egui::epaint::Shape::Path(path) => Rect::from_points(&path.points),
+                egui::epaint::Shape::Mesh(mesh) => mesh.calc_bounds(),
+                _ => continue,
+            };
+            if rect.is_positive() && rect.min.y >= 140.0 {
+                rects.push(rect);
+            }
+        }
+        output.drop_without_applying_deltas();
+        rects
+    }
+
+    #[test]
+    fn the_songs_page_keeps_the_page_margin_at_both_ends() {
+        let lib = library(60);
+        let page = model(&lib, Some(LibraryFilter::Songs), false);
+        for (width, height) in SIZES {
+            let limit = width - space::PAGE_MARGIN;
+            let rects = painted_rects(&page, width, height);
+            let shuffle = rects
+                .iter()
+                .find(|rect| (rect.height() - 56.0).abs() < 0.01)
+                .unwrap_or_else(|| panic!("{width}: no shuffle button painted"));
+            assert!(
+                (shuffle.min.x - space::PAGE_MARGIN).abs() <= 1.0
+                    && (shuffle.max.x - limit).abs() <= 1.0,
+                "{width}: the shuffle button spans {:?}, wanted {} to {limit}",
+                shuffle.x_range(),
+                space::PAGE_MARGIN
+            );
+            let h = page_harness(&page, width, height);
+            // The sort split button's two halves are the only 40 point shapes on the page.
+            let sort: Vec<&Rect> = rects
+                .iter()
+                .filter(|rect| (rect.height() - 40.0).abs() < 0.01)
+                .collect();
+            assert!(!sort.is_empty(), "{width}: no sort button painted");
+            for half in sort {
+                assert!(
+                    half.max.x <= limit + 1.0,
+                    "{width}: the sort button ends at {}",
+                    half.max.x
+                );
+            }
+            let more = strings::fmt(strings::MORE_OPTIONS_FOR_CD, &[&page.songs[0].title]);
+            let more = more.trim_end_matches(&page.songs[0].title).to_owned();
+            let buttons: Vec<Rect> = h
+                .get_all_by_label_contains(&more)
+                .map(|node| in_page(node.rect()))
+                .collect();
+            assert!(
+                buttons.len() >= 3,
+                "{width}: {} menu buttons",
+                buttons.len()
+            );
+            for button in buttons {
+                assert!(
+                    button.max.x <= limit + 1.0,
+                    "{width}: a menu button ends at {}, past {limit}",
+                    button.max.x
+                );
+            }
+
+            let cells: Vec<&Rect> = rects
+                .iter()
+                .filter(|rect| (rect.height() - SONG_ROW_HEIGHT).abs() < 0.01)
+                .collect();
+            let columns = row_columns(width);
+            assert!(
+                cells.len() >= columns,
+                "{width}: {} song cells",
+                cells.len()
+            );
+            let right = cells.iter().map(|cell| cell.max.x).fold(0.0, f32::max);
+            assert!(
+                right <= limit + 1.0,
+                "{width}: a song cell ends at {right}, past {limit}"
+            );
+            assert!(
+                cells
+                    .iter()
+                    .all(|cell| cell.min.x >= space::PAGE_MARGIN - 1.0),
+                "{width}: a song cell starts inside the margin"
+            );
+        }
+    }
+
+    #[test]
+    fn the_collection_tabs_and_the_list_pane_keep_their_end_margin() {
+        let lib = library(12);
+        for filter in [
+            None,
+            Some(LibraryFilter::Playlists),
+            Some(LibraryFilter::Albums),
+            Some(LibraryFilter::Artists),
+        ] {
+            for grid in [false, true] {
+                for (width, height) in SIZES {
+                    let page = model(&lib, filter, grid);
+                    // From 1000 wide the open item's detail pane takes the space after the list
+                    // pane, and the rows end 16 before it.
+                    let beside_detail = width >= 1000.0 && page.selected_id.is_some();
+                    let limit = if beside_detail {
+                        space::LIST_PANE - space::COMPONENT_MARGIN
+                    } else {
+                        width - space::PAGE_MARGIN
+                    };
+                    let rects = painted_rects(&page, width, height);
+                    // Rows are 72 tall; a tile's art is about square and at least 160 wide (an artist's
+                    // cookie a little less).
+                    let cells: Vec<&Rect> = rects
+                        .iter()
+                        .filter(|rect| {
+                            (rect.height() - COLLECTION_ROW_HEIGHT).abs() < 0.01
+                                || ((rect.width() - rect.height()).abs() < 4.0
+                                    && rect.width() >= 150.0)
+                        })
+                        .collect();
+                    let what = format!(
+                        "{filter:?}, grid {grid}, {width}x{height}, detail {beside_detail}"
+                    );
+                    assert!(!cells.is_empty(), "{what}: no cells painted");
+                    for cell in cells {
+                        assert!(
+                            cell.max.x <= limit + 1.0,
+                            "{what}: a cell at {cell:?} ends past {limit}"
+                        );
+                    }
+                    if page.show_new_playlist {
+                        let h = page_harness(&page, width, height);
+                        let fab = in_page(h.get_by_label(page.new_playlist_title).rect());
+                        assert!(
+                            (fab.max.x - limit).abs() <= 1.0,
+                            "{what}: the New playlist button ends at {}, wanted {limit}",
+                            fab.max.x
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

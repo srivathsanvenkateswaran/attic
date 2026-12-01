@@ -560,7 +560,13 @@ fn paint_text(
     } else {
         rect.min.y
     };
-    ui.painter().galley(pos2(rect.min.x, top), galley, color);
+    // A centred job's glyphs sit around x = 0, so it is painted at the rect's centre.
+    let x = if align == Align::Center {
+        rect.center().x
+    } else {
+        rect.min.x
+    };
+    ui.painter().galley(pos2(x, top), galley, color);
 }
 
 /// Paint kit text centred in an exact rect. `LayoutJob::halign` only applies to a `Label`, so a
@@ -1027,7 +1033,11 @@ pub fn tile_grid<T>(
     let response = ui.allocate_response(Vec2::ZERO, Sense::hover());
     ui.vertical(|ui| {
         for (row_index, row) in items.chunks(columns).enumerate() {
-            ui.horizontal(|ui| {
+            // Top-aligned with no item spacing: a centred row drops each cell lower than the one
+            // before, and the default 8 points of spacing on top of the gap pushes the last
+            // column past the grid's width.
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
                 for column in 0..columns {
                     if column > 0 {
                         ui.add_space(space::SHELF_GAP);
@@ -2305,6 +2315,94 @@ mod tests {
         });
         assert_eq!(rects.len(), 3);
         assert!((rects[0].width() - rects[1].width()).abs() < 0.01);
+    }
+
+    #[test]
+    fn tile_grid_rows_line_up_and_fit_the_width() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut rects = Vec::new();
+        frame(&ctx, egui::RawInput::default(), |ui| {
+            ui.allocate_ui_with_layout(vec2(852.0, 900.0), Layout::top_down(Align::LEFT), |ui| {
+                let left = ui.max_rect().left();
+                tile_grid(ui, &["a", "b", "c", "d", "e", "f"], 5, |ui, label| {
+                    let rect = tile(
+                        ui,
+                        label,
+                        Some("Album"),
+                        TileOpts {
+                            width: None,
+                            ..TileOpts::default()
+                        },
+                        |ui, width| {
+                            ui.allocate_space(vec2(width, width));
+                        },
+                    )
+                    .rect;
+                    rects.push(rect.translate(vec2(-left, 0.0)));
+                });
+            });
+        });
+        assert_eq!(rects.len(), 6);
+        let (cell, _) = tile_grid_geometry(852.0, 5);
+        for (index, rect) in rects.iter().take(5).enumerate() {
+            assert!(
+                (rect.top() - rects[0].top()).abs() < 0.01,
+                "tile {index} at {rect:?}, the first at {:?}",
+                rects[0]
+            );
+            let left = index as f32 * (cell + space::SHELF_GAP);
+            assert!(
+                (rect.left() - left).abs() < 0.1,
+                "tile {index} starts at {}, wanted {left}",
+                rect.left()
+            );
+        }
+        assert!(
+            rects[4].right() <= 852.5,
+            "the last column ends at {:?}",
+            rects[4]
+        );
+    }
+
+    #[test]
+    fn an_artist_tile_centres_its_lines_under_the_art() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut bounds = Rect::NOTHING;
+        let painted = painted_text(&ctx, vec2(400.0, 300.0), |ui| {
+            ui.add_space(0.0);
+            let inner = Rect::from_min_size(pos2(24.0, 0.0), vec2(160.0, 300.0));
+            let mut child = ui.new_child(UiBuilder::new().max_rect(inner));
+            bounds = tile(
+                &mut child,
+                "Artist 5",
+                Some("Artist"),
+                TileOpts {
+                    width: None,
+                    artist: true,
+                    ..TileOpts::default()
+                },
+                |ui, width| {
+                    ui.allocate_space(vec2(width, width));
+                },
+            )
+            .rect;
+        });
+        for line in ["Artist 5", "Artist"] {
+            let (rect, _, _) = painted
+                .iter()
+                .find(|(_, text, _)| text == line)
+                .unwrap_or_else(|| panic!("{line} is painted"));
+            assert!(
+                (rect.center().x - bounds.center().x).abs() <= 1.0,
+                "{line} at {rect:?}, the tile at {bounds:?}"
+            );
+            assert!(
+                bounds.contains_rect(*rect),
+                "{line} at {rect:?} leaves {bounds:?}"
+            );
+        }
     }
 
     #[test]
