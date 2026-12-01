@@ -55,18 +55,30 @@
         <h1>The offline music player you need.</h1>
         <p class="hero-sub">No account, no streaming, no ads. Attic plays your own music files offline, and its source code is open under the GPL.</p>
         <div class="get">
-          <!--
-            Google Play slot. Once the listing is live, replace this <span> with Google's official
-            badge from https://play.google.com/intl/en_us/badges/ (artwork unmodified), wrapped in
-            <a class="play-badge" href="https://play.google.com/store/apps/details?id=app.attic.player">.
-            The .play-badge rule in style.css sizes it to match the buttons.
-          -->
-          <span class="button soon" id="play-slot">Google Play: coming soon</span>
-          <a class="button solid" href="https://github.com/srivathsanvenkateswaran/attic/releases/latest">Download the APK</a>
-          <a class="button line" href="https://github.com/srivathsanvenkateswaran/attic">View source on GitHub</a>
+          <div class="get-group">
+            <p class="get-label" id="get-android">Android</p>
+            <div class="get-row" role="group" aria-labelledby="get-android">
+              <a class="button solid" href="https://github.com/srivathsanvenkateswaran/attic/releases/latest">Download the APK</a>
+              <!--
+                Google Play slot. Once the listing is live, replace this <span> with Google's official
+                badge from https://play.google.com/intl/en_us/badges/ (artwork unmodified), wrapped in
+                <a class="play-badge" href="https://play.google.com/store/apps/details?id=app.attic.player">.
+                The .play-badge rule in style.css sizes it to match the buttons.
+              -->
+              <span class="button soon" id="play-slot">Google Play: coming soon</span>
+            </div>
+          </div>
+          <div class="get-group">
+            <p class="get-label" id="get-desktop">Desktop</p>
+            <div class="platforms" role="group" aria-labelledby="get-desktop">
+              <a href="https://github.com/srivathsanvenkateswaran/attic/releases/latest/download/Attic-macos-arm64.dmg" aria-label="Download for macOS, Apple silicon">macOS</a>
+              <a href="https://github.com/srivathsanvenkateswaran/attic/releases/latest/download/Attic-windows-x64-setup.exe" aria-label="Download the Windows installer">Windows</a>
+              <a href="https://github.com/srivathsanvenkateswaran/attic/releases/latest/download/Attic-linux-x86_64.AppImage" aria-label="Download the Linux AppImage">Linux</a>
+            </div>
+          </div>
         </div>
-        <p class="hero-note">For Android 13 or newer on a 64-bit ARM phone. The APK is 64 MB, from GitHub Releases.</p>
-        <p class="hero-note">Also for macOS, Windows and Linux: <a href="#desktop">Attic for desktop</a>.</p>
+        <p class="hero-note">Android 13 or newer on a 64-bit ARM phone. macOS 13.4 or newer on Apple silicon, Windows 10 or newer, and x86_64 Linux. First-open steps and the other downloads are under <a href="#desktop">Attic for desktop</a>.</p>
+        <p class="hero-note"><a href="https://github.com/srivathsanvenkateswaran/attic">View the source on GitHub</a></p>
       </div>
       <div class="hero-phones">
         <div class="phone back">

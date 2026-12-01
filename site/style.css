@@ -226,16 +226,41 @@ code {
 }
 
 .get {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
+  display: grid;
+  gap: 1.5rem;
   margin-top: 2.25rem;
 }
+.get-group { display: grid; gap: 0.6rem; justify-items: start; }
+/* 19px bold, like .hero-note, so cream on terracotta passes as large text. */
+.get-label { margin: 0; font-size: 1.1875rem; font-weight: 650; }
+.get-row { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 
-.hero .button.solid { background: var(--cream); color: var(--dark); order: -1; }
+/* The three desktop downloads as one segmented pill: macOS | Windows | Linux. */
+.platforms {
+  display: inline-flex;
+  border: 2px solid var(--cream);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.platforms a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 3rem;
+  padding: 0 1.4rem;
+  color: var(--cream);
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 0.15s, color 0.15s;
+}
+.platforms a + a { border-left: 2px solid var(--cream); }
+.platforms a:hover { background: var(--cream); color: var(--dark); }
+.platforms a:focus-visible { outline-offset: -5px; }
+@media (max-width: 380px) {
+  .platforms a { padding: 0 1rem; }
+}
+
+.hero .button.solid { background: var(--cream); color: var(--dark); }
 .hero .button.solid:hover { background: var(--dark); color: var(--cream); }
-.hero .button.line { border: 2px solid var(--cream); }
-.hero .button.line:hover { background: var(--cream); color: var(--dark); }
 
 /* Stands in for the Google Play badge until the listing is live; see site/README.md. */
 .button.soon {
