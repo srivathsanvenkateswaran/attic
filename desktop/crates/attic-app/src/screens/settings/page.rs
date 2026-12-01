@@ -109,7 +109,7 @@ pub fn show(
 ) -> Vec<SettingsIntent> {
     let mut intents = Vec::new();
     let offset = state.scroll_offset;
-    let bar = attic_kit::large_title_page(ui, model.title, offset, true, |ui| {
+    let bar = attic_kit::large_title_page(ui, model.title, offset, false, |ui| {
         let mut scroll_to = state.scroll_to.take();
         let scroll = attic_kit::scroll_area(ui, scroll_id(), ScrollOpts::default(), |ui| {
             content_column(ui, |ui| {

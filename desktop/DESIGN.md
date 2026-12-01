@@ -536,7 +536,7 @@ Other motion:
 
 | What moves | Spec |
 |---|---|
-| A tab root appearing (Home, Search, Library) | Fades in on `DEFAULT_EFFECTS` while growing from 92% on `DEFAULT_SPATIAL` about the content area's centre; the old one fades out on `FAST_EFFECTS`. Draw the destination in its own layer and use `ctx.set_transform_layer` for the scale; if that proves costly, keep the fades and drop the scale |
+| A tab root appearing (Home, Search, Library, Settings) | Fades in on `DEFAULT_EFFECTS` while growing from 92% on `DEFAULT_SPATIAL` about the content area's centre; the old one fades out on `FAST_EFFECTS`. Draw the destination in its own layer and use `ctx.set_transform_layer` for the scale; if that proves costly, keep the fades and drop the scale |
 | A detail screen appearing | Slides in a tenth of the content area's width from the end on `DEFAULT_SPATIAL` while fading in on `DEFAULT_EFFECTS`; back reverses it |
 | Now Playing, the queue, lyrics | Rise from the window's bottom edge on `OVERLAY` (no overshoot, so no gap opens under them); closing reverses it |
 | The player bar | Slides up 80 on `DEFAULT_SPATIAL` and fades in on `DEFAULT_EFFECTS` when the first song is queued |
@@ -618,17 +618,21 @@ goes to the topmost.
 
 ### Navigation
 
-- Three destinations: Home, Search, Library. The shell keeps one stack per destination, so each keeps
-  its place and scroll position. Clicking the selected destination pops its stack to the root, and at
-  the root scrolls the page to the top.
+- Four destinations: Home, Search, Library and Settings. The shell keeps one stack per destination,
+  so each keeps its place and scroll position. Clicking the selected destination pops its stack to
+  the root, and at the root scrolls the page to the top. A destination's root has no back button.
 - Detail screens push onto the current stack: Album, Artist, Playlist, Folder, Favourites, Genre,
-  Mood, Settings and its pages, Recap. A detail screen has a `detail_app_bar` with a back button
+  Mood, Recap, and Settings' own pages. A detail screen has a `detail_app_bar` with a back button
   (`arrow_back`, tooltip "Back" (`back`)). Back is also ⌘[, the mouse's back button, and a two-finger
   swipe right on a trackpad where the OS reports it as back.
 - When the Library shows list and detail, the detail pane is not a pushed screen and has no back
   button.
-- Settings opens from the gear at the end of a root top bar, from the app menu and with ⌘,. It is
-  pushed on the current destination's stack.
+- Settings opens from its rail item, from the app menu and with ⌘,; the menu item and ⌘, do what
+  clicking the rail item does. Its pages (Equaliser, Moods and interests, Open-source licences) push
+  onto the Settings stack, so the Settings item stays selected while they show. Opening the
+  licences from the Help menu or the About window switches to Settings and pushes them there. A
+  link into Settings from another page ("Library settings" on an empty library, Song radio at the
+  end of the first run) opens Settings at its root. The root top bars carry no Settings button.
 
 ### The rail
 
@@ -643,19 +647,23 @@ y 108       first item (28 under the mark; its pill sits 6 into it)
             item: 96 wide, 63 tall: 6, pill 56 × 32 centred, 4, label 15, 6
             items 0 apart (the 6 + 6 inside them makes 12 between a label and the next pill)
 …
+y H-127..H-64 the Settings item, the same 96 × 63 item, its bottom 8 above the indicator's slot
 y H-56..H-16  the analysis indicator, 40 × 40, centred, only while analysis runs or is paused
 ```
 
-- Items: Home (`home`), Search (`search`), Library (`library_music`), labels "Home" (`tab_home`),
-  "Search" (`tab_search`), "Library" (`tab_library`).
+- Items under the mark: Home (`home`), Search (`search`), Library (`library_music`), labels "Home"
+  (`tab_home`), "Search" (`tab_search`), "Library" (`tab_library`). At the foot: Settings
+  (`settings`), label "Settings" (`settings`). Settings keeps its place whether or not the indicator
+  shows. In a window too short for both groups, the 8 point gaps hold and the foot moves down.
 - Unselected: icon 24 in `onSurfaceVariant`, label `labelMedium` in `onSurfaceVariant`.
 - Selected: the pill filled `secondaryContainer`, the icon filled, in `onSecondaryContainer`; label
   `navLabelSelected` in `onSurface`. The pill's colour and the label's weight change on
   `FAST_EFFECTS`; the pill does not change size.
 - Hover, focus and press draw their state layer on the pill (56 × 32, fully round), in `onSurface`
   (unselected) or `onSecondaryContainer` (selected). The focus ring goes round the pill.
-- The whole 96 × 63 item is the hit area. ⌘1, ⌘2, ⌘3 select the items. With focus in the rail, up and
-  down move between items and Enter or Space selects.
+- The whole 96 × 63 item is the hit area. ⌘1, ⌘2, ⌘3 select Home, Search and Library, and ⌘, selects
+  Settings. With focus in the rail, up and down move between items in the order Home, Search,
+  Library, Settings, and Enter or Space selects.
 - Clicking the mark does nothing on macOS. On Windows and Linux it opens the application menu (see
   [the menu bar](#the-menu-bar)).
 - The analysis indicator is described under Analysis progress in [Screens](#screens).
@@ -1250,7 +1258,7 @@ Ports `Navigation.kt` and `ExpressiveRail.kt`.
 
 | Rust | Ports | Spec |
 |---|---|---|
-| `navigation_rail(items: &[NavItem], selected: usize, foot: impl FnOnce(&mut Ui)) -> Option<usize>` | `ExpressiveRail.kt` · `ExpressiveNavigationRail`, `RailItem` | 96 wide on `surface`. `NavItem { label: &str, symbol: Symbol }`. Returns the item clicked. Its layout, states and keys are in [The rail](#the-rail); `foot` is the slot 16 above the window's bottom edge for the analysis indicator. Android's numbers, for reference: mark 32 in `primary` 20 under the status bar; 34 to the first pill; pill 56 × 32, `secondaryContainer` when selected (colour on `FAST_EFFECTS`), glyph 24, filled and `onSecondaryContainer` when selected, else `onSurfaceVariant`; 4; label `labelMedium` (weight 700 when selected, else 500), `onSurface` when selected on Android; 12 between items; each item 96 wide |
+| `navigation_rail(items: &[NavItem], foot_items: usize, selected: usize, foot: impl FnOnce(&mut Ui)) -> Option<usize>` | `ExpressiveRail.kt` · `ExpressiveNavigationRail`, `RailItem` | 96 wide on `surface`. `NavItem { label: &str, symbol: Symbol }`. The last `foot_items` items sit at the rail's foot, 8 above the `foot` slot; the rest stack under the mark. Indexes follow `items` in both groups. Returns the item clicked. Its layout, states and keys are in [The rail](#the-rail); `foot` is the slot 16 above the window's bottom edge for the analysis indicator. Android's numbers, for reference: mark 32 in `primary` 20 under the status bar; 34 to the first pill; pill 56 × 32, `secondaryContainer` when selected (colour on `FAST_EFFECTS`), glyph 24, filled and `onSecondaryContainer` when selected, else `onSurfaceVariant`; 4; label `labelMedium` (weight 700 when selected, else 500), `onSurface` when selected on Android; 12 between items; each item 96 wide |
 | not ported | `Navigation.kt` · `ExpressiveNavigationBar` | The bottom navigation bar. The window is never narrower than 960, so the rail is always used |
 | `scrolled_fraction(offset: f32) -> f32` | `LazyListState.scrolledFraction` | `clamp(offset / 48, 0, 1)`, where `offset` is how far the page has scrolled from its top. Android measures 120 physical pixels, which is 48 dp on the tablet the layouts were drawn for |
 | `root_app_bar(title: &str, scrolled: f32, actions: impl FnOnce(&mut Ui))` | `RootAppBar` | See [Root top bar](#root-top-bar) |
@@ -2137,7 +2145,7 @@ sibling ([Analysis progress](#analysis-progress)). With the analysis indicator s
   scan block); 12; the `wavy_linear_progress` (288 wide) once the fraction is known. It has no
   button. It updates while open and closes on Esc, a click outside, a second click on the indicator,
   or the scan ending.
-- In the rail's Tab order it comes after the three destinations and before the analysis indicator.
+- In the rail's Tab order it comes after the four destinations and before the analysis indicator.
 
 ### Empty states
 
@@ -2257,8 +2265,8 @@ y 750  ▦ ▦ ▦ ▦ ▦            tiles 148 wide                 (player bar
 ```
 
 **Top bar.** `root_app_bar("Attic" (`app_name`), scrolled)`, y 28..100. The title starts at x 120 in
-`rootTitle`, with no mark before it (the rail carries the mark). One action in a 48 × 48 slot ending
-at x 1272: `icon_button(settings)`, tooltip "Settings ⌘," (`settings`), which pushes Settings.
+`rootTitle`, with no mark before it (the rail carries the mark). It has no actions: Settings is in
+the rail.
 
 **The page** is one vertical list under the bar. Its components carry a 16 margin and the page adds
 8, so content runs from x 120 to x 1256. It pads its end by 24 (104 with the bar).
@@ -2537,8 +2545,8 @@ y 224  ┌English    ▦┐┌Tamil      ▦┐┌Hindi      ▦┐┌Español  
        ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢     tiles 120 wide
 ```
 
-**Top bar.** `root_app_bar("Search" (`search_title`), scrolled)`, y 28..100, title at x 120,
-`icon_button(settings)` in the slot ending at x 1272, tooltip "Settings ⌘," (`settings`).
+**Top bar.** `root_app_bar("Search" (`search_title`), scrolled)`, y 28..100, title at x 120, with no
+actions: Settings is in the rail.
 
 **The field**, directly under the bar: the kit's `search_field(query, "Search your music"
 (`search_placeholder`), SearchLead::Glyph)`, x 120..840 (at most 720 wide), y 100..156. It does not
@@ -2775,7 +2783,6 @@ list is alone). Its actions sit in 48 × 48 slots, the last ending 8 before the 
 |---|---|---|---|
 | 1 | `icon_button`, symbol `search` | "Search your library ⌘F" (`library_search_cd`) | Selects the Search destination and focuses its field |
 | 2 | `toggle_button`, symbol `grid_view`, checked while the grid shows | off: "Show as grid" (`library_show_grid_cd`); on: "Show as list" (`library_show_list_cd`) | `toggleGrid`. Off: round, no container, glyph `onSurfaceVariant`. On: `primary` fill, corners 12, glyph filled in `onPrimary`. Under the Songs filter it is disabled (glyph at 38%) and drawn off, whatever `grid` holds |
-| 3 | `icon_button`, symbol `settings` | "Settings ⌘," (`settings`) | Pushes Settings |
 
 **Filter chips.** A `chip_row` under the bar: a band 60 tall (the chips' 48 row, then 12), chips 32
 tall and centred in the row, the first 24 from the pane's start, 8 apart. The `filter_chip`s, in
@@ -4903,11 +4910,11 @@ Ports `ui/expressive/ExpressiveSettings.kt` · `ExpressiveSettings`, through `ui
 `SettingsScreen` (model `ui/model/SettingsModel.kt` · `SettingsState`, `SettingsActions`,
 `BackupUiState`). View model `SettingsModel`, screen `attic_app::screens::settings`.
 
-A detail page in the content area: the rail and the player bar stay. It opens from the gear in a root
-top bar (tooltip "Settings" (`settings`), shortcut ⌘,), from ⌘, anywhere, and on macOS from
-"Settings…" in the app menu. Back (the bar's button, ⌘[) returns to where it was opened from. Coming
-back from one of its sub-pages (Equaliser, Moods and interests, Open-source licences) restores its
-scroll position.
+A rail destination: the rail and the player bar stay, and the rail's Settings item is selected. It
+opens from that item, from ⌘, anywhere, and on macOS from "Settings…" in the app menu. Its root has
+no back button. Its sub-pages (Equaliser, Moods and interests, Open-source licences) push onto the
+Settings stack and keep their back buttons; coming back from one restores Settings' scroll
+position.
 
 #### Settings kit pieces
 
@@ -4938,7 +4945,7 @@ that only shows text (the saved-lyrics count, the backup note) has none.
 ```
 ┌ title strip 28 ─────────────────────────────────────────────────────────────────────┐
 ├──────┬──────────────────────────────────────────────────────────────────────────────┤
-│ rail │ ←  (Settings, once scrolled)                    detail bar 64, spans 1184     │
+│ rail │ (Settings, once scrolled)                       detail bar 64, spans 1184     │
 │  96  ├──────────────────────────────────────────────────────────────────────────────┤
 │      │◄──── 216 ────►┌──────────── column 752 ─────────────┐◄──── 216 ────►         │
 │      │               │ Settings          large title, 16 in │                        │

@@ -166,7 +166,6 @@ pub struct LibraryModel {
     pub grid_enabled: bool,
     pub grid_cd: &'static str,
     pub search_cd: &'static str,
-    pub settings_cd: &'static str,
     pub shuffle_all_cd: &'static str,
     pub show_new_playlist: bool,
     pub new_playlist_cd: &'static str,
@@ -470,7 +469,6 @@ pub fn build(
             strings::LIBRARY_SHOW_GRID_CD
         },
         search_cd: strings::LIBRARY_SEARCH_CD,
-        settings_cd: strings::SETTINGS,
         shuffle_all_cd: strings::LIBRARY_SHUFFLE_ALL_CD,
         show_new_playlist: view.filter.is_none() || view.filter == Some(LibraryFilter::Playlists),
         new_playlist_cd: strings::PLAYLIST_PICKER_NEW,

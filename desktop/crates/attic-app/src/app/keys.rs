@@ -4,8 +4,6 @@
 use attic_platform::menus::MenuAction;
 use egui::{Event, Key, Modifiers};
 
-use crate::route::Route;
-
 use super::actions::AppAction;
 
 /// A binding: modifiers, key and the intent it produces.
@@ -361,7 +359,7 @@ impl Command {
             Self::Search => AppAction::SearchFocus,
             Self::Library => AppAction::SelectTab(crate::route::Tab::Library),
             Self::Find => AppAction::SearchFocus,
-            Self::Settings => AppAction::Navigate(Route::Settings),
+            Self::Settings => AppAction::SelectTab(crate::route::Tab::Settings),
             Self::AddFolder => AppAction::AddMusicFolder,
             Self::Rescan => AppAction::RescanLibrary,
             Self::NewPlaylist => AppAction::OpenDialog(crate::route::Dialog::NewPlaylist),

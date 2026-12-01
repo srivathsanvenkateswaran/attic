@@ -46,50 +46,53 @@ pub fn format_duration(ms: i64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// Somewhere a tile or row leads. The model carries the key; the app turns it into a route.
+/// A destination in the rail. The app maps the selected tab to one, so a page pushed under a tab
+/// keeps that tab's item lit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Destination {
     Home,
     Search,
     Library,
-    /// The Recap screen.
-    Recap,
     Settings,
-    MoodsAndInterests,
-    Album(String),
-    Artist(String),
-    Folder(String),
-    Playlist(i64),
-    Genre(String),
-    Mood(String),
-    Liked,
 }
 
-/// One rail item: its label, the symbol's icon name, and where it leads.
+/// One rail item: its label, the symbol's icon name, where it leads, and whether it sits at the
+/// rail's foot instead of under the mark.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NavItem {
     pub label: &'static str,
     pub symbol: &'static str,
     pub destination: Destination,
+    pub foot: bool,
 }
 
-/// The three destinations the 96-wide rail always shows.
+/// The four destinations the 96-wide rail always shows: Home, Search and Library under the mark,
+/// Settings at the foot above the indicators.
 pub fn rail_items() -> Vec<NavItem> {
     vec![
         NavItem {
             label: strings::TAB_HOME,
             symbol: "home",
             destination: Destination::Home,
+            foot: false,
         },
         NavItem {
             label: strings::TAB_SEARCH,
             symbol: "search",
             destination: Destination::Search,
+            foot: false,
         },
         NavItem {
             label: strings::TAB_LIBRARY,
             symbol: "library_music",
             destination: Destination::Library,
+            foot: false,
+        },
+        NavItem {
+            label: strings::SETTINGS,
+            symbol: "settings",
+            destination: Destination::Settings,
+            foot: true,
         },
     ]
 }
@@ -1040,6 +1043,26 @@ mod tests {
     }
 
     #[test]
+    fn settings_sits_at_the_foot_of_the_rail() {
+        let rail = rail_items();
+        let labels: Vec<&str> = rail.iter().map(|item| item.label).collect();
+        assert_eq!(
+            labels,
+            [
+                strings::TAB_HOME,
+                strings::TAB_SEARCH,
+                strings::TAB_LIBRARY,
+                strings::SETTINGS
+            ]
+        );
+        let foot: Vec<&NavItem> = rail.iter().filter(|item| item.foot).collect();
+        assert_eq!(foot.len(), 1);
+        assert_eq!(foot[0].destination, Destination::Settings);
+        assert_eq!(foot[0].symbol, "settings");
+        assert!(rail[..3].iter().all(|item| !item.foot));
+    }
+
+    #[test]
     fn volume_reports_the_level_and_the_muted_tooltip() {
         let loud = build_volume(0.64, false);
         assert_eq!(loud.percent, 64);
@@ -1105,7 +1128,7 @@ mod tests {
             muted: false,
         });
         assert_eq!(shell.destination, Destination::Home);
-        assert_eq!(shell.rail.len(), 3);
+        assert_eq!(shell.rail.len(), 4);
         assert!(shell.scan.is_some() && shell.analysis == AnalysisIndicator::Hidden);
         assert!(shell.has_current_song && shell.now_playing_visible && shell.covered);
         assert!(!shell.queue_visible && !shell.lyrics_visible);

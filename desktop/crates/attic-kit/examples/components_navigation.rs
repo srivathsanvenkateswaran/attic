@@ -82,12 +82,19 @@ impl eframe::App for Example {
                                 label: "Library",
                                 symbol: Symbol::LibraryMusic,
                             },
+                            NavItem {
+                                label: "Settings",
+                                symbol: Symbol::Settings,
+                            },
                         ];
-                        if let Some(index) = navigation_rail(ui, &items, self.destination, |ui| {
-                            let rect = ui.allocate_response(Vec2::splat(40.0), Sense::hover()).rect;
-                            let tint = attic_kit::scheme(ui).primary;
-                            ui.painter().circle_filled(rect.center(), 6.0, tint);
-                        }) {
+                        if let Some(index) =
+                            navigation_rail(ui, &items, 1, self.destination, |ui| {
+                                let rect =
+                                    ui.allocate_response(Vec2::splat(40.0), Sense::hover()).rect;
+                                let tint = attic_kit::scheme(ui).primary;
+                                ui.painter().circle_filled(rect.center(), 6.0, tint);
+                            })
+                        {
                             self.destination = index;
                         }
                         ui.add_space(16.0);
@@ -96,7 +103,7 @@ impl eframe::App for Example {
                             text(
                                 ui,
                                 TextStyle::BodySmall,
-                                ["Home", "Search", "Library"][self.destination],
+                                ["Home", "Search", "Library", "Settings"][self.destination],
                             );
                             text(
                                 ui,

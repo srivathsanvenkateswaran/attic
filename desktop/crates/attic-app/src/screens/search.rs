@@ -2,8 +2,8 @@
 
 use attic_core::strings;
 use attic_kit::{
-    CollectionRowOpts, CoverShape, EmptyPicture, IconButtonOpts, RowLead, ScrollOpts, SearchLead,
-    SongRowOpts, Symbol, TileOpts,
+    CollectionRowOpts, CoverShape, EmptyPicture, RowLead, ScrollOpts, SearchLead, SongRowOpts,
+    Symbol, TileOpts,
 };
 
 use super::Covers;
@@ -59,7 +59,6 @@ pub enum SearchIntent {
     OpenMood(String),
     /// A collection row with a route Search does not otherwise name.
     OpenRoute(Route),
-    OpenSettings,
 }
 
 /// Turn a tile's or result row's route into the intent the shell can follow.
@@ -87,25 +86,12 @@ pub fn show(
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
 
-        let mut settings = false;
-        let settings_tip = format!("{} {}", strings::SETTINGS, attic_kit::shortcut(","));
         attic_kit::root_app_bar(
             ui,
             strings::SEARCH_TITLE,
             attic_kit::scrolled_fraction(state.scroll),
-            |ui| {
-                settings |= attic_kit::icon_button(
-                    ui,
-                    Symbol::Settings,
-                    &settings_tip,
-                    IconButtonOpts::default(),
-                )
-                .clicked();
-            },
+            |_| {},
         );
-        if settings {
-            intents.push(SearchIntent::OpenSettings);
-        }
 
         let field_width =
             (ui.available_width() - attic_kit::space::PAGE_MARGIN).min(attic_kit::space::READABLE);
@@ -816,6 +802,17 @@ mod tests {
             "{intents:?}"
         );
         assert!(!state.query.is_empty());
+    }
+
+    #[test]
+    fn the_header_has_no_settings_button() {
+        // Settings is in the rail; the bar's end, where a gear used to be, does nothing.
+        let ctx = context();
+        let model = browse_model();
+        let mut state = SearchViewState::default();
+        assert!(frame(&ctx, &model, &mut state, Vec::new()).is_empty());
+        let intents = frame(&ctx, &model, &mut state, click(Pos2::new(1152.0, 24.0)));
+        assert!(intents.is_empty(), "got {intents:?}");
     }
 
     #[test]

@@ -13,10 +13,12 @@ pub enum Tab {
     Home,
     Search,
     Library,
+    Settings,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Home, Tab::Search, Tab::Library];
+    /// In rail order: a rail item's index is its tab's index here.
+    pub const ALL: [Tab; 4] = [Tab::Home, Tab::Search, Tab::Library, Tab::Settings];
 
     /// The kit scroll areas drawn by this tab's root page, by id.
     pub fn page_scroll_ids(self) -> &'static [&'static str] {
@@ -28,6 +30,7 @@ impl Tab {
                 "attic_library_list",
                 "attic_library_grid",
             ],
+            Self::Settings => &["attic::screens::settings::scroll"],
         }
     }
 }
@@ -43,12 +46,23 @@ pub enum Route {
     Mood(String),
     Interests,
     Liked,
-    Settings,
     /// The Recap, called Wrapped in the Android models.
     Wrapped,
     Licences,
     Licence(String),
     Equaliser,
+}
+
+impl Route {
+    /// The tab a page always opens under, whichever tab asked for it. Settings' own pages stay
+    /// under Settings; every other page opens under the tab that is showing.
+    fn home_tab(&self) -> Option<Tab> {
+        match self {
+            Self::Tab(tab) => Some(*tab),
+            Self::Licences | Self::Licence(_) | Self::Equaliser => Some(Tab::Settings),
+            _ => None,
+        }
+    }
 }
 
 /// A full-window layer over the shell. Now Playing, the queue and lyrics stack; Recap replaces them.
@@ -203,7 +217,16 @@ impl Router {
         &self.stacks[&self.tab]
     }
 
+    /// Opens a page. A tab's root shows that tab from its root; a page that belongs to another tab
+    /// (Licences, say, from the Help menu) opens on that tab's root; anything else is pushed onto
+    /// the tab that is showing.
     pub fn go(&mut self, route: Route) {
+        if let Some(tab) = route.home_tab()
+            && (tab != self.tab || route == Route::Tab(tab))
+        {
+            self.tab = tab;
+            self.pop_to_root();
+        }
         if self.current() != &route {
             self.stacks
                 .entry(self.tab)
@@ -359,10 +382,38 @@ mod tests {
     #[test]
     fn clicking_the_selected_tab_returns_to_the_root() {
         let mut r = Router::default();
-        r.go(Route::Settings);
+        r.go(Route::Album("a".into()));
         assert!(r.select_tab(Tab::Home));
         assert_eq!(r.current(), &Route::Tab(Tab::Home));
         assert_eq!(r.stack().len(), 1);
+    }
+
+    #[test]
+    fn settings_is_a_tab_whose_pages_stay_under_it() {
+        let mut r = Router::default();
+        r.go(Route::Album("a".into()));
+        r.go(Route::Tab(Tab::Settings));
+        assert_eq!(r.tab, Tab::Settings);
+        assert_eq!(r.stack(), &[Route::Tab(Tab::Settings)]);
+        assert!(!r.back(), "Settings' root has nothing to go back to");
+
+        r.go(Route::Equaliser);
+        assert_eq!(r.tab, Tab::Settings);
+        assert!(r.back());
+        assert_eq!(r.current(), &Route::Tab(Tab::Settings));
+
+        // Home kept its own page while Settings was shown.
+        r.select_tab(Tab::Home);
+        assert_eq!(r.current(), &Route::Album("a".into()));
+
+        // Licences from the Help menu opens under Settings, not on top of Home.
+        r.go(Route::Licences);
+        assert_eq!(r.tab, Tab::Settings);
+        assert_eq!(r.stack(), &[Route::Tab(Tab::Settings), Route::Licences]);
+
+        // Opening Settings again returns to its root.
+        r.go(Route::Tab(Tab::Settings));
+        assert_eq!(r.stack(), &[Route::Tab(Tab::Settings)]);
     }
 
     #[test]
@@ -405,7 +456,7 @@ mod tests {
 
         r.open_dialog(Dialog::About);
         r.open_menu(PopupMenu::Track { key: "song".into() });
-        r.go(Route::Settings);
+        r.go(Route::Tab(Tab::Settings));
         assert!(r.menu.is_none());
         assert_eq!(r.dialog, Some(Dialog::About));
     }

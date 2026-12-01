@@ -308,13 +308,10 @@ fn draw_rail(ui: &mut Ui, model: &ShellModel, analysis_id: &Id, intents: &mut Ve
             symbol: Symbol::named(item.symbol).unwrap_or(Symbol::MusicNote),
         })
         .collect();
-    let selected = model
-        .rail
-        .iter()
-        .position(|item| item.destination == model.destination)
-        .unwrap_or(0);
+    let foot_items = model.rail.iter().filter(|item| item.foot).count();
+    let selected = rail_selection(model);
 
-    if let Some(index) = attic_kit::navigation_rail(ui, &items, selected, |ui| {
+    if let Some(index) = attic_kit::navigation_rail(ui, &items, foot_items, selected, |ui| {
         draw_analysis_indicator(ui, &model.analysis, analysis_id);
     }) {
         intents.push(ShellIntent::SelectTab { index });
@@ -336,6 +333,16 @@ fn draw_rail(ui: &mut Ui, model: &ShellModel, analysis_id: &Id, intents: &mut Ve
             intents.push(ShellIntent::OpenAppMenu { rect });
         }
     }
+}
+
+/// The rail item lit for the model's destination. The app passes the selected tab's destination,
+/// so a page pushed under a tab keeps that tab's item lit.
+fn rail_selection(model: &ShellModel) -> usize {
+    model
+        .rail
+        .iter()
+        .position(|item| item.destination == model.destination)
+        .unwrap_or(0)
 }
 
 fn draw_analysis_indicator(ui: &mut Ui, indicator: &AnalysisIndicator, popover_id: &Id) {
@@ -909,6 +916,25 @@ mod tests {
         click_at(&harness, pos2(744.0, 752.0));
         settle(&mut harness);
         assert!(harness.state().intents.contains(&ShellIntent::Next));
+    }
+
+    #[test]
+    fn the_settings_item_sits_above_the_indicator_and_lights_on_settings() {
+        // At 800 tall the indicator's slot starts at 744 and Settings ends 8 above it.
+        let mut harness = new_harness(model(), SlotFlags::default(), (1280.0, 800.0));
+        settle(&mut harness);
+        click_at(&harness, pos2(48.0, 695.0));
+        settle(&mut harness);
+        assert_eq!(
+            harness.state().intents,
+            vec![ShellIntent::SelectTab { index: 3 }]
+        );
+
+        let mut on_settings = model();
+        assert_eq!(rail_selection(&on_settings), 2);
+        on_settings.destination = Destination::Settings;
+        assert_eq!(rail_selection(&on_settings), 3);
+        assert_eq!(on_settings.rail[3].label, strings::SETTINGS);
     }
 
     #[test]

@@ -172,30 +172,21 @@ enum Collection {
     Genre(GenreModel),
 }
 
-fn destination(route: &Route, _tab: Tab) -> Destination {
-    match route {
-        Route::Tab(Tab::Home) => Destination::Home,
-        Route::Tab(Tab::Search) => Destination::Search,
-        Route::Tab(Tab::Library) => Destination::Library,
-        Route::Album(key) => Destination::Album(key.clone()),
-        Route::Artist(key) => Destination::Artist(key.clone()),
-        Route::Folder(key) => Destination::Folder(key.clone()),
-        Route::Playlist(id) => Destination::Playlist(*id),
-        Route::Genre(key) => Destination::Genre(key.clone()),
-        Route::Mood(key) => Destination::Mood(key.clone()),
-        Route::Interests => Destination::MoodsAndInterests,
-        Route::Liked => Destination::Liked,
-        Route::Settings | Route::Equaliser => Destination::Settings,
-        Route::Wrapped => Destination::Recap,
-        Route::Licences | Route::Licence(_) => Destination::Settings,
+/// The rail item to light: the selected tab's, whatever page is pushed under it.
+fn destination(tab: Tab) -> Destination {
+    match tab {
+        Tab::Home => Destination::Home,
+        Tab::Search => Destination::Search,
+        Tab::Library => Destination::Library,
+        Tab::Settings => Destination::Settings,
     }
 }
 
-fn build_page(route: &Route, tab: Tab, snaps: &Snapshots, views: &UiState) -> Page {
+fn build_page(route: &Route, snaps: &Snapshots, views: &UiState) -> Page {
     let library = &*snaps.library;
     let player = &snaps.player;
     match route {
-        Route::Tab(Tab::Home) | Route::Tab(Tab::Search) | Route::Tab(Tab::Library) => match tab {
+        Route::Tab(root) => match root {
             Tab::Home => Page::Home(crate::model::home::build_home(
                 &crate::model::home::HomeInputs {
                     library,
@@ -227,6 +218,7 @@ fn build_page(route: &Route, tab: Tab, snaps: &Snapshots, views: &UiState) -> Pa
                 &views.library_view,
                 views.library_selection.as_deref(),
             )),
+            Tab::Settings => Page::Settings(build_settings(snaps, views)),
         },
         Route::Album(key) => {
             Page::Album(crate::model::collections::build_album(library, player, key))
@@ -268,7 +260,6 @@ fn build_page(route: &Route, tab: Tab, snaps: &Snapshots, views: &UiState) -> Pa
             snaps.genres.as_deref().map(|genres| &genres[..]),
             None,
         )),
-        Route::Settings => Page::Settings(build_settings(snaps, views)),
         Route::Licences => Page::Licences(licences::build()),
         Route::Licence(id) => {
             let notices = licences::build();
@@ -699,9 +690,12 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
             app.views.search.field_focused = true;
         }
         let page = match &window {
+            // Settings is where folders are added, so it stays reachable from the rail while the
+            // other tabs show the scan or the empty library.
+            _ if app.router.tab == Tab::Settings => build_page(&route, &snaps, &app.views),
             AppWindowState::Scanning(progress) => Page::Scanning(progress.clone()),
             AppWindowState::EmptyLibrary(empty) => Page::Empty(empty.clone()),
-            _ => build_page(&route, app.router.tab, &snaps, &app.views),
+            _ => build_page(&route, &snaps, &app.views),
         };
         let detail = match &page {
             Page::Library(model) => model
@@ -965,14 +959,13 @@ pub fn ui(app: &mut AtticApp, ui: &mut egui::Ui) {
 }
 
 fn build_shell(app: &AtticApp, snaps: &Snapshots, _size: Vec2) -> ShellModel {
-    let route = app.router.current();
     let overlays = Overlays {
         now_playing: app.router.has_overlay(crate::route::Overlay::NowPlaying),
         queue: app.router.has_overlay(crate::route::Overlay::Queue),
         lyrics: app.router.has_overlay(crate::route::Overlay::Lyrics),
     };
     crate::model::shell::build_shell(&ShellInputs {
-        destination: destination(route, app.router.tab),
+        destination: destination(app.router.tab),
         player: &snaps.player,
         library: &snaps.library,
         user_data: &snaps.user,
@@ -1026,11 +1019,17 @@ fn draw_collection(
     }
 }
 
+/// Test-only view of the rail item a frame lights.
+#[cfg(test)]
+pub(crate) fn test_rail_destination(app: &AtticApp) -> Destination {
+    destination(app.router.tab)
+}
+
 /// Test-only view of the models a frame builds, so headless walks can assert what is on screen.
 #[cfg(test)]
 pub(crate) fn test_page_song_count(app: &AtticApp) -> Option<usize> {
     let snaps = Snapshots::new(app);
-    match build_page(app.router.current(), app.router.tab, &snaps, &app.views) {
+    match build_page(app.router.current(), &snaps, &app.views) {
         Page::Album(model) => Some(model.songs.len()),
         Page::Artist(model) => Some(model.songs.len()),
         Page::Folder(model) => Some(model.songs.len()),
