@@ -16,7 +16,7 @@ fi
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/attic-dmg.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
-cp -R "$app" "$stage/Attic.app"
+ditto "$app" "$stage/Attic.app"
 ln -s /Applications "$stage/Applications"
 
 echo "+ hdiutil create -volname Attic -format UDZO $dmg"
