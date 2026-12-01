@@ -365,7 +365,8 @@ pub fn set_radio_row(
     )
 }
 
-/// A paragraph in a settings group with room under it. Ports `SetNote`.
+/// A paragraph in a settings group, 16 inside the cell on every side like a row's text.
+/// Ports `SetNote`.
 pub fn set_note(ui: &mut Ui, text: &str, extra: impl FnOnce(&mut Ui)) -> Response {
     let colors = scheme(ui);
     let width = ui.available_width();
@@ -377,14 +378,25 @@ pub fn set_note(ui: &mut Ui, text: &str, extra: impl FnOnce(&mut Ui)) -> Respons
         Elevation::Level0,
         |ui| {
             ui.add_space(16.0);
-            text_max_lines(
-                ui,
-                TextStyle::BodyMedium,
-                text,
-                colors.on_surface_variant,
-                usize::MAX,
+            let column = Rect::from_min_size(
+                pos2(ui.cursor().min.x + 16.0, ui.cursor().min.y),
+                vec2((width - 32.0).max(0.0), f32::INFINITY),
             );
-            extra(ui);
+            ui.scope_builder(
+                UiBuilder::new()
+                    .max_rect(column)
+                    .layout(Layout::top_down(Align::LEFT)),
+                |ui| {
+                    text_max_lines(
+                        ui,
+                        TextStyle::BodyMedium,
+                        text,
+                        colors.on_surface_variant,
+                        usize::MAX,
+                    );
+                    extra(ui);
+                },
+            );
             ui.add_space(16.0);
         },
     );
@@ -405,6 +417,8 @@ pub fn set_note_status(ui: &mut Ui, text: &str) -> Response {
 
 /// Settings' own row: a 40 icon circle, a content column and a trailing control.
 /// Ports `ExpressiveSettings.kt` · `SetIconRow`.
+///
+/// 64 minimum; a taller content column grows the row, keeping 12 above and below it.
 pub fn set_icon_row(
     ui: &mut Ui,
     icon: SetIcon<'_>,
@@ -413,7 +427,47 @@ pub fn set_icon_row(
     mut content: impl FnMut(&mut Ui),
 ) -> RowResponse {
     let colors = scheme(ui);
-    let (rect, response, corners) = row_frame(ui, SETTINGS_ROW_HEIGHT, opts.clickable);
+    // Size the content before allocating the row. The column's width does not depend on the row's
+    // height, so a nominal 64 point row is enough to measure both slots. A block taller than the
+    // row's content area then grows the row instead of spilling into its neighbour.
+    let row_origin = ui.cursor().min;
+    let measure_rect = Rect::from_min_max(
+        pos2(row_origin.x + 16.0, row_origin.y + 12.0),
+        pos2(
+            row_origin.x + ui.available_width() - 16.0,
+            row_origin.y + SETTINGS_ROW_HEIGHT - 12.0,
+        ),
+    );
+    let trailing_w = match &mut trailing {
+        Some(add) => measure_trailing(ui, measure_rect, add),
+        None => 0.0,
+    };
+    let text_width = (measure_rect.width() - trailing_w - 40.0 - 2.0 * 16.0).max(0.0);
+    // The content column owns its line spacing. Nested layouts inherit this style, so a title
+    // wrapped in a horizontal row cannot reintroduce egui's 48 point interactive-box height and
+    // push the lines below it apart.
+    let mut lines = (**ui.style()).clone();
+    lines.spacing.item_spacing = Vec2::ZERO;
+    lines.spacing.interact_size.y = 0.0;
+    let block_height = {
+        let mut sizing = ui.new_child(
+            UiBuilder::new()
+                .id_salt("attic_kit::set_icon_content_sizing")
+                .max_rect(Rect::from_min_size(
+                    measure_rect.min,
+                    vec2(text_width, measure_rect.height()),
+                ))
+                .layout(Layout::top_down(Align::LEFT))
+                .invisible()
+                .sizing_pass(),
+        );
+        sizing.spacing_mut().item_spacing = Vec2::ZERO;
+        sizing.spacing_mut().interact_size.y = 0.0;
+        content(&mut sizing);
+        sizing.min_rect().height()
+    };
+    let height = SETTINGS_ROW_HEIGHT.max(block_height + 24.0);
+    let (rect, response, corners) = row_frame(ui, height, opts.clickable);
     if opts.clickable {
         state_layer(
             ui,
@@ -437,34 +491,14 @@ pub fn set_icon_row(
         pos2(rect.min.x + 16.0, rect.min.y + 12.0),
         pos2(rect.max.x - 16.0, rect.max.y - 12.0),
     );
-    let trailing_w = match &mut trailing {
-        Some(add) => measure_trailing(ui, content_rect, add),
-        None => 0.0,
-    };
-    let end_slot = trailing_rect(content_rect, trailing_w);
-    let text_width = (end_slot.min.x - content_rect.min.x - 40.0 - 2.0 * 16.0).max(0.0);
-    // The content column owns its line spacing. Nested layouts inherit this style, so a title
-    // wrapped in a horizontal row cannot reintroduce egui's 48 point interactive-box height and
-    // push the lines below it apart.
-    let mut lines = (**ui.style()).clone();
-    lines.spacing.item_spacing = Vec2::ZERO;
-    lines.spacing.interact_size.y = 0.0;
-    let block_height = {
-        let mut sizing = ui.new_child(
-            UiBuilder::new()
-                .id_salt("attic_kit::set_icon_content_sizing")
-                .max_rect(Rect::from_min_size(
-                    content_rect.min,
-                    vec2(text_width, content_rect.height()),
-                ))
-                .layout(Layout::top_down(Align::LEFT))
-                .invisible()
-                .sizing_pass(),
-        );
-        sizing.spacing_mut().item_spacing = Vec2::ZERO;
-        sizing.spacing_mut().interact_size.y = 0.0;
-        content(&mut sizing);
-        sizing.min_rect().height()
+    // A centred row centres its trailing control in the row. Otherwise the control centres on the
+    // 40 point circle, which in a 64 point row is the same place.
+    let end_slot = if opts.center {
+        trailing_rect(content_rect, trailing_w)
+    } else {
+        let mut top = trailing_rect(content_rect, trailing_w);
+        top.max.y = top.min.y + 40.0;
+        top
     };
     ui.scope_builder(
         UiBuilder::new()
@@ -1121,6 +1155,150 @@ mod tests {
             large_title(ui, "Settings", 24.0);
         })
         .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn set_icon_row_grows_around_tall_content() {
+        let ctx = ctx();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(600.0);
+            let mut top = Rect::NOTHING;
+            let mut button_rect = Rect::NOTHING;
+            let row = set_icon_row(
+                ui,
+                SetIcon::Symbol(Symbol::GraphicEq),
+                SetIconOpts {
+                    clickable: false,
+                    ..SetIconOpts::default()
+                },
+                None::<fn(&mut Ui)>,
+                |ui| {
+                    top = supporting_text(
+                        ui,
+                        "Radio finds similar songs by listening to your files.",
+                    )
+                    .rect;
+                    supporting_text(ui, "This happens on this computer.");
+                    supporting_text(ui, "Nothing is uploaded anywhere.");
+                    button_rect = crate::button(
+                        ui,
+                        "Pause",
+                        crate::ButtonOpts {
+                            variant: crate::ButtonVariant::Tonal,
+                            ..crate::ButtonOpts::default()
+                        },
+                    )
+                    .rect;
+                },
+            )
+            .rect;
+            let next = set_icon_row(
+                ui,
+                SetIcon::Symbol(Symbol::Autoplay),
+                SetIconOpts::default(),
+                None::<fn(&mut Ui)>,
+                |ui| {
+                    row_title(ui, "Autoplay");
+                },
+            )
+            .rect;
+            assert!(
+                row.height() > SETTINGS_ROW_HEIGHT,
+                "row is {} tall, content needs more than {}",
+                row.height(),
+                SETTINGS_ROW_HEIGHT
+            );
+            assert!(
+                top.min.y >= row.min.y + 11.0,
+                "content starts at {} inside row {:?}",
+                top.min.y,
+                row
+            );
+            assert!(
+                button_rect.max.y <= row.max.y - 11.0,
+                "content ends at {} inside row {:?}",
+                button_rect.max.y,
+                row
+            );
+            assert!(
+                button_rect.max.y <= next.min.y,
+                "content at {} runs into the next row at {}",
+                button_rect.max.y,
+                next.min.y
+            );
+        })
+        .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn a_tall_row_keeps_its_trailing_control_on_the_circle() {
+        let ctx = ctx();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(600.0);
+            let mut switch_rect = Rect::NOTHING;
+            let row = set_icon_row(
+                ui,
+                SetIcon::Symbol(Symbol::Autoplay),
+                SetIconOpts::default(),
+                Some(|ui: &mut Ui| {
+                    switch_rect = switch(
+                        ui,
+                        true,
+                        SwitchOpts {
+                            dense: true,
+                            interactive: false,
+                            ..SwitchOpts::default()
+                        },
+                    )
+                    .rect;
+                }),
+                |ui| {
+                    row_title(ui, "Autoplay");
+                    supporting_text(ui, "When the queue ends, keep playing similar songs.");
+                    supporting_text(ui, "Radio picks them from your own library.");
+                    supporting_text(ui, "It never repeats a song you skipped.");
+                },
+            )
+            .rect;
+            assert!(row.height() > SETTINGS_ROW_HEIGHT);
+            let circle_centre = row.min.y + 12.0 + 20.0;
+            assert!(
+                (switch_rect.center().y - circle_centre).abs() <= 0.5,
+                "switch centred at {}, circle at {circle_centre}",
+                switch_rect.center().y
+            );
+        })
+        .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn a_note_pads_its_text_like_a_row() {
+        let ctx = ctx();
+        let text = "Song analysis isn't in the file, so another computer or phone analyses the \
+                    songs again.";
+        let mut note = Rect::NOTHING;
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(400.0);
+            note = set_note(ui, text, |_| {}).rect;
+        });
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        let shape = painted_text(&shapes, text);
+        let painted = shape.galley.rect.translate(shape.pos.to_vec2());
+        assert!(
+            (painted.min.x - (note.min.x + 16.0)).abs() <= 0.5,
+            "text starts at {}, card at {}",
+            painted.min.x,
+            note.min.x
+        );
+        assert!(
+            painted.max.x <= note.max.x - 16.0 + 0.5,
+            "text ends at {}, card at {}",
+            painted.max.x,
+            note.max.x
+        );
+        assert!(painted.min.y >= note.min.y + 16.0 - 0.5);
+        assert!(painted.max.y <= note.max.y - 16.0 + 0.5);
     }
 
     #[test]
