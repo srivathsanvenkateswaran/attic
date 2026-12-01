@@ -7,7 +7,7 @@
 
 use egui::containers::scroll_area::{DragScroll, ScrollBarVisibility, ScrollSource};
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
-use egui::text::LayoutJob;
+use egui::text::{LayoutJob, TextFormat};
 use egui::{
     Align, Color32, CornerRadius, Event, Id, Key, Layout, Pos2, Rect, Response, Sense, TextureId,
     Ui, UiBuilder, Vec2, pos2, vec2,
@@ -560,7 +560,13 @@ fn paint_text(
     } else {
         rect.min.y
     };
-    ui.painter().galley(pos2(rect.min.x, top), galley, color);
+    // A centred job's glyphs sit around x = 0, so it is painted at the rect's centre.
+    let x = if align == Align::Center {
+        rect.center().x
+    } else {
+        rect.min.x
+    };
+    ui.painter().galley(pos2(x, top), galley, color);
 }
 
 /// Paint kit text centred in an exact rect. `LayoutJob::halign` only applies to a `Label`, so a
@@ -1027,7 +1033,11 @@ pub fn tile_grid<T>(
     let response = ui.allocate_response(Vec2::ZERO, Sense::hover());
     ui.vertical(|ui| {
         for (row_index, row) in items.chunks(columns).enumerate() {
-            ui.horizontal(|ui| {
+            // Top-aligned with no item spacing: a centred row drops each cell lower than the one
+            // before, and the default 8 points of spacing on top of the gap pushes the last
+            // column past the grid's width.
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
                 for column in 0..columns {
                     if column > 0 {
                         ui.add_space(space::SHELF_GAP);
@@ -1771,6 +1781,9 @@ fn browse_title_face(width: u16) -> Option<TypeStyle> {
 /// Paint a large browse title at `rect`'s left edge. Narrow the face until the name fits; if even
 /// the narrowest face cuts it, wrap onto two lines at that face before using an ellipsis.
 /// Returns the number of lines and whether the text was cut.
+///
+/// The second line starts only at a space: a name is never split inside a word. A first word too
+/// wide for the line is cut with an ellipsis on one line instead.
 fn paint_browse_title(ui: &Ui, title: &str, color: Color32, rect: Rect) -> (usize, bool) {
     for width in [100, 75, 50] {
         let Some(face) = browse_title_face(width) else {
@@ -1778,12 +1791,9 @@ fn paint_browse_title(ui: &Ui, title: &str, color: Color32, rect: Rect) -> (usiz
         };
         let mut format = face.text_format(color);
         format.line_height = None;
-        let mut job = LayoutJob::single_section(title.to_owned(), format);
-        job.wrap.max_width = rect.width();
-        job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
-        job.wrap.overflow_character = Some('…');
-        let galley = ui.painter().layout_job(job);
+        let galley = ui
+            .painter()
+            .layout_job(one_line_job(title, format, rect.width()));
         if !galley.elided {
             let top = rect.center().y - galley.rect.height() * 0.5;
             ui.painter()
@@ -1792,7 +1802,35 @@ fn paint_browse_title(ui: &Ui, title: &str, color: Color32, rect: Rect) -> (usiz
         }
     }
     let face = browse_title_face(50).expect("the narrow browse face is cut");
-    let mut job = LayoutJob::single_section(title.to_owned(), face.text_format(color));
+    let format = face.text_format(color);
+    let fits = |text: &str| {
+        let mut job = LayoutJob::single_section(text.to_owned(), format.clone());
+        job.wrap.max_width = f32::INFINITY;
+        ui.painter().layout_job(job).rect.width() <= rect.width()
+    };
+    // The longest run of whole words that fits the first line.
+    let first = title
+        .char_indices()
+        .filter(|(_, c)| c.is_whitespace())
+        .map(|(at, _)| title[..at].trim_end())
+        .filter(|head| !head.is_empty())
+        .take_while(|head| fits(head))
+        .last();
+    let Some(first) = first else {
+        let mut one_line = format.clone();
+        one_line.line_height = None;
+        let galley = ui
+            .painter()
+            .layout_job(one_line_job(title, one_line, rect.width()));
+        let cut = galley.elided;
+        let top = rect.center().y - galley.rect.height() * 0.5;
+        ui.painter()
+            .galley(pos2(rect.min.x, top - galley.rect.min.y), galley, color);
+        return (1, cut);
+    };
+    let rest = title[first.len()..].trim_start();
+    // The forced line break keeps the first line as measured; the second is cut if it is too long.
+    let mut job = LayoutJob::single_section(format!("{first}\n{rest}"), format);
     job.wrap.max_width = rect.width();
     job.wrap.max_rows = 2;
     job.wrap.break_anywhere = true;
@@ -1805,6 +1843,16 @@ fn paint_browse_title(ui: &Ui, title: &str, color: Color32, rect: Rect) -> (usiz
         color,
     );
     (2, cut)
+}
+
+/// One line of `text` in `width`, cut with an ellipsis where it runs out.
+fn one_line_job(text: &str, format: TextFormat, width: f32) -> LayoutJob {
+    let mut job = LayoutJob::single_section(text.to_owned(), format);
+    job.wrap.max_width = width;
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job.wrap.overflow_character = Some('…');
+    job
 }
 
 /// A Search browse tile, porting `BrowseTile`. The tile is drawn on the cover's scheme when `seed`
@@ -2305,6 +2353,94 @@ mod tests {
         });
         assert_eq!(rects.len(), 3);
         assert!((rects[0].width() - rects[1].width()).abs() < 0.01);
+    }
+
+    #[test]
+    fn tile_grid_rows_line_up_and_fit_the_width() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut rects = Vec::new();
+        frame(&ctx, egui::RawInput::default(), |ui| {
+            ui.allocate_ui_with_layout(vec2(852.0, 900.0), Layout::top_down(Align::LEFT), |ui| {
+                let left = ui.max_rect().left();
+                tile_grid(ui, &["a", "b", "c", "d", "e", "f"], 5, |ui, label| {
+                    let rect = tile(
+                        ui,
+                        label,
+                        Some("Album"),
+                        TileOpts {
+                            width: None,
+                            ..TileOpts::default()
+                        },
+                        |ui, width| {
+                            ui.allocate_space(vec2(width, width));
+                        },
+                    )
+                    .rect;
+                    rects.push(rect.translate(vec2(-left, 0.0)));
+                });
+            });
+        });
+        assert_eq!(rects.len(), 6);
+        let (cell, _) = tile_grid_geometry(852.0, 5);
+        for (index, rect) in rects.iter().take(5).enumerate() {
+            assert!(
+                (rect.top() - rects[0].top()).abs() < 0.01,
+                "tile {index} at {rect:?}, the first at {:?}",
+                rects[0]
+            );
+            let left = index as f32 * (cell + space::SHELF_GAP);
+            assert!(
+                (rect.left() - left).abs() < 0.1,
+                "tile {index} starts at {}, wanted {left}",
+                rect.left()
+            );
+        }
+        assert!(
+            rects[4].right() <= 852.5,
+            "the last column ends at {:?}",
+            rects[4]
+        );
+    }
+
+    #[test]
+    fn an_artist_tile_centres_its_lines_under_the_art() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut bounds = Rect::NOTHING;
+        let painted = painted_text(&ctx, vec2(400.0, 300.0), |ui| {
+            ui.add_space(0.0);
+            let inner = Rect::from_min_size(pos2(24.0, 0.0), vec2(160.0, 300.0));
+            let mut child = ui.new_child(UiBuilder::new().max_rect(inner));
+            bounds = tile(
+                &mut child,
+                "Artist 5",
+                Some("Artist"),
+                TileOpts {
+                    width: None,
+                    artist: true,
+                    ..TileOpts::default()
+                },
+                |ui, width| {
+                    ui.allocate_space(vec2(width, width));
+                },
+            )
+            .rect;
+        });
+        for line in ["Artist 5", "Artist"] {
+            let (rect, _, _) = painted
+                .iter()
+                .find(|(_, text, _)| text == line)
+                .unwrap_or_else(|| panic!("{line} is painted"));
+            assert!(
+                (rect.center().x - bounds.center().x).abs() <= 1.0,
+                "{line} at {rect:?}, the tile at {bounds:?}"
+            );
+            assert!(
+                bounds.contains_rect(*rect),
+                "{line} at {rect:?} leaves {bounds:?}"
+            );
+        }
     }
 
     #[test]
