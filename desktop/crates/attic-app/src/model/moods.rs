@@ -121,7 +121,10 @@ pub fn mood_tiles(mixes: &[Mix], library: &Library) -> Vec<MoodTile> {
 /// "6 songs, 26 min", "14 songs, 1 hr 13 min", as on the mood and genre pages.
 fn songs_and_duration(tracks: &[Track]) -> String {
     let count = tracks.len();
-    let songs = strings::fmt(strings::song_count(count as i64), &[&count]);
+    let songs = strings::fmt(
+        strings::song_count(count as i64),
+        &[&crate::model::shell::grouped(count as i64)],
+    );
     let minutes = tracks
         .iter()
         .map(|track| track.duration_ms)

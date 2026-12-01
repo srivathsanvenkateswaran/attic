@@ -101,7 +101,10 @@ fn tile(
         cover,
         destination,
         song_count: tracks.len(),
-        subtitle: strings::fmt(strings::song_count(tracks.len() as i64), &[&tracks.len()]),
+        subtitle: strings::fmt(
+            strings::song_count(tracks.len() as i64),
+            &[&crate::model::shell::grouped(tracks.len() as i64)],
+        ),
         artist,
         mosaic_ids: moods::mosaic_covers(tracks),
     }
@@ -170,7 +173,7 @@ pub fn mood_tiles(tiles: &[MoodTile]) -> Vec<BrowseTile> {
             song_count: mood.tracks.len(),
             subtitle: strings::fmt(
                 strings::song_count(mood.tracks.len() as i64),
-                &[&mood.tracks.len()],
+                &[&crate::model::shell::grouped(mood.tracks.len() as i64)],
             ),
             artist: Some(mood.description.clone()),
             mosaic_ids: mood.mosaic_ids.clone(),
@@ -379,6 +382,25 @@ mod tests {
             tracks,
             albums: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_large_folder_groups_its_song_count() {
+        let rows: Vec<RawTrack> = (0..1234)
+            .map(|i| {
+                raw(
+                    i + 1,
+                    "Music/Carvaan/",
+                    &format!("{i}.mp3"),
+                    &format!("Song {i}"),
+                    "Mira",
+                    "Album",
+                )
+            })
+            .collect();
+        let library = library(&rows);
+        let tiles = browse_tiles(&library);
+        assert_eq!(tiles[0].subtitle, "1,234 songs");
     }
 
     #[test]

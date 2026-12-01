@@ -536,7 +536,10 @@ pub fn mood_tile(
                 1,
                 &[],
             );
-            let count = strings::fmt(strings::song_count(songs as i64), &[&songs]);
+            let count = strings::fmt(
+                strings::song_count(songs as i64),
+                &[&crate::model::shell::grouped(songs as i64)],
+            );
             text_colored(
                 ui,
                 TextStyle::LabelMedium,
