@@ -37,6 +37,18 @@ const PIPS_GAP: f32 = 6.0;
 const PIP: f32 = 8.0;
 const ACTIVE_PIP: f32 = 24.0;
 
+/// Step 2's drop card with no folder yet: 136 tall, padding 24, a 56 circle holding the 28 point
+/// glyph, then 12 to the drop line.
+const DROP_CARD_HEIGHT: f32 = 136.0;
+const DROP_CARD_PADDING: f32 = 24.0;
+const DROP_ICON: f32 = 56.0;
+const DROP_GLYPH: f32 = 28.0;
+const DROP_ICON_GAP: f32 = 12.0;
+
+/// The kit's text jobs treat `usize::MAX` lines as "do not wrap"; one less wraps with no practical
+/// line limit, in a measurement and in a label alike.
+const WRAP_ALL_LINES: usize = usize::MAX - 1;
+
 /// What the first run asks the shell to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FirstRunIntent {
@@ -577,8 +589,23 @@ fn step_heading(ui: &mut Ui, model: &OnboardingState) {
         ),
         pos2(column.max.x - attic_kit::space::PAGE_MARGIN, column.max.y),
     );
-    let title_h = measure_text(ui, TextStyle::PlayerTitle, &model.title, text.width(), 1).y;
-    let body_h = measure_text(ui, TextStyle::BodyLarge, model.body, text.width(), 1).y;
+    // The headline and the body both wrap (DESIGN.md, First run).
+    let title_h = measure_text(
+        ui,
+        TextStyle::PlayerTitle,
+        &model.title,
+        text.width(),
+        WRAP_ALL_LINES,
+    )
+    .y;
+    let body_h = measure_text(
+        ui,
+        TextStyle::BodyLarge,
+        model.body,
+        text.width(),
+        WRAP_ALL_LINES,
+    )
+    .y;
     let height = title_h + 14.0 + body_h;
     at(
         ui,
@@ -591,7 +618,7 @@ fn step_heading(ui: &mut Ui, model: &OnboardingState) {
                 &model.title,
                 scheme(ui).on_surface,
                 Align::LEFT,
-                1,
+                WRAP_ALL_LINES,
             );
             ui.add_space(14.0);
             text_aligned(
@@ -600,7 +627,7 @@ fn step_heading(ui: &mut Ui, model: &OnboardingState) {
                 model.body,
                 scheme(ui).on_surface_variant,
                 Align::LEFT,
-                1,
+                WRAP_ALL_LINES,
             );
         },
     );
@@ -655,7 +682,7 @@ fn drop_hint(ui: &mut Ui, line: &str) {
         ),
         vec2(
             (column.width() - 2.0 * attic_kit::space::COMPONENT_MARGIN).max(0.0),
-            136.0,
+            DROP_CARD_HEIGHT,
         ),
     );
     ui.painter().rect_filled(
@@ -663,30 +690,46 @@ fn drop_hint(ui: &mut Ui, line: &str) {
         CornerRadii::same(attic_kit::shapes::EXTRA_LARGE).to_egui(),
         colors.surface_container,
     );
-    ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
-        ui.add_space(40.0);
-        ui.vertical_centered(|ui| {
-            ui.painter().circle_filled(
-                ui.cursor().min + vec2(28.0, 28.0),
-                28.0,
-                colors.secondary_container,
-            );
-            ui.scope_builder(
-                UiBuilder::new().max_rect(Rect::from_min_size(ui.cursor().min, Vec2::splat(56.0))),
-                |ui| symbol_centred(ui, Symbol::FolderOpen, 28.0, colors.on_secondary_container),
-            );
-            ui.add_space(12.0);
-            text_aligned(
-                ui,
-                TextStyle::BodyMedium,
-                line,
-                colors.on_surface_variant,
-                Align::Center,
-                usize::MAX,
-            );
-        });
-    });
-    ui.add_space(136.0);
+    // The circle and the line below it are one block, centred in the card inside its padding.
+    let inner = rect.shrink(DROP_CARD_PADDING);
+    let line_height = measure_text(
+        ui,
+        TextStyle::BodyMedium,
+        line,
+        inner.width(),
+        WRAP_ALL_LINES,
+    )
+    .y;
+    let top = inner.center().y - (DROP_ICON + DROP_ICON_GAP + line_height) * 0.5;
+    let icon = pos2(inner.center().x, top + DROP_ICON * 0.5);
+    ui.painter()
+        .circle_filled(icon, DROP_ICON * 0.5, colors.secondary_container);
+    paint_symbol_centred(
+        ui,
+        icon,
+        Symbol::FolderOpen,
+        DROP_GLYPH,
+        colors.on_secondary_container,
+    );
+    let text_rect = Rect::from_min_max(
+        pos2(inner.min.x, top + DROP_ICON + DROP_ICON_GAP),
+        pos2(inner.max.x, rect.max.y),
+    );
+    // A child that does not move the cursor: the card alone decides the space taken.
+    let mut text_ui = ui.new_child(
+        UiBuilder::new()
+            .max_rect(text_rect)
+            .layout(Layout::top_down(Align::Center)),
+    );
+    text_aligned(
+        &mut text_ui,
+        TextStyle::BodyMedium,
+        line,
+        colors.on_surface_variant,
+        Align::Center,
+        WRAP_ALL_LINES,
+    );
+    ui.advance_cursor_after_rect(rect);
 }
 
 fn folder_row(
@@ -1262,6 +1305,119 @@ mod tests {
             |ui| pressed = draw(ui),
         );
         pressed
+    }
+
+    /// A painted galley: where it is, its text, whether it was cut, and the text of each row.
+    type PaintedText = (Rect, String, bool, Vec<String>);
+
+    /// A headless frame's painted text, rectangles and circles (centre and radius), in paint
+    /// order.
+    type Painted = (Vec<PaintedText>, Vec<Rect>, Vec<(Pos2, f32)>);
+
+    fn painted_frame(width: f32, height: f32, mut draw: impl FnMut(&mut Ui)) -> Painted {
+        let ctx = egui::Context::default();
+        attic_kit::install(&ctx);
+        attic_kit::set_app_scheme(&ctx, &Scheme::app(false));
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, height))),
+            ..RawInput::default()
+        };
+        let mut frame = |input: RawInput| {
+            ctx.run_ui(input, |ui| {
+                let fill = scheme(ui).surface;
+                ui.painter().rect_filled(ui.max_rect(), 0.0, fill);
+                draw(ui);
+            })
+        };
+        // A few frames first, so the layout has settled.
+        for _ in 0..3 {
+            frame(input.clone()).drop_without_applying_deltas();
+        }
+        let output = frame(input);
+        let mut texts = Vec::new();
+        let mut rects = Vec::new();
+        let mut circles = Vec::new();
+        for clipped in &output.shapes {
+            match &clipped.shape {
+                egui::Shape::Text(text) => {
+                    let rows = text
+                        .galley
+                        .rows
+                        .iter()
+                        .map(|row| row.glyphs.iter().map(|glyph| glyph.chr).collect::<String>())
+                        .collect();
+                    texts.push((
+                        text.galley.rect.translate(text.pos.to_vec2()),
+                        text.galley.text().to_owned(),
+                        text.galley.elided,
+                        rows,
+                    ));
+                }
+                egui::Shape::Rect(rect) => rects.push(rect.rect),
+                egui::Shape::Circle(circle) => circles.push((circle.center, circle.radius)),
+                _ => {}
+            }
+        }
+        output.drop_without_applying_deltas();
+        (texts, rects, circles)
+    }
+
+    #[test]
+    fn the_music_step_wraps_its_body_and_centres_the_empty_drop_card() {
+        let scan = ScanStatus::default();
+        let no_folders: [FolderState; 0] = [];
+        let model = onboarding(OnboardingStep::Music, &no_folders, &scan);
+        for (width, height) in [(1280.0, 800.0), (900.0, 640.0)] {
+            let (texts, rects, circles) = painted_frame(width, height, |ui| {
+                let _ = show(ui, &model, &NoCovers);
+            });
+            let (rect, text, elided, rows) = texts
+                .iter()
+                .find(|(_, text, _, _)| text.starts_with("Choose the folders"))
+                .unwrap_or_else(|| panic!("{width}: no subtitle painted"));
+            assert_eq!(text, strings::DESKTOP_ONBOARDING_FOLDERS_BODY);
+            assert!(
+                rows.len() > 1,
+                "{width}: the subtitle at {rect:?} is one row"
+            );
+            assert!(!elided, "{width}: the subtitle is cut with an ellipsis");
+
+            let card = rects
+                .iter()
+                .find(|rect| (rect.height() - DROP_CARD_HEIGHT).abs() < 0.01)
+                .unwrap_or_else(|| panic!("{width}: no drop card painted"));
+            let (icon, _) = circles
+                .iter()
+                .find(|(_, radius)| (*radius - DROP_ICON * 0.5).abs() < 0.01)
+                .unwrap_or_else(|| panic!("{width}: no folder icon circle painted"));
+            assert!(
+                (icon.x - card.center().x).abs() <= 1.0,
+                "{width}: icon at {icon:?}, card at {card:?}"
+            );
+            let hint = texts
+                .iter()
+                .find(|(_, text, _, _)| text == strings::DESKTOP_ONBOARDING_FOLDERS_DROP)
+                .expect("the drop hint is painted")
+                .0;
+            assert!(
+                (hint.center().x - card.center().x).abs() <= 1.0,
+                "{width}: hint at {hint:?}, card at {card:?}"
+            );
+            // The circle, 12, then the line, inside the card's 24 point padding.
+            let icon_top = icon.y - DROP_ICON * 0.5;
+            assert!(
+                icon_top >= card.min.y + DROP_CARD_PADDING - 1.0,
+                "{width}: the icon's top {icon_top} is inside the padding of {card:?}"
+            );
+            assert!(
+                (hint.min.y - (icon.y + DROP_ICON * 0.5 + DROP_ICON_GAP)).abs() <= 1.0,
+                "{width}: hint at {hint:?}, icon at {icon:?}"
+            );
+            assert!(
+                hint.max.y <= card.max.y - DROP_CARD_PADDING + 1.0,
+                "{width}: the hint {hint:?} runs into the padding of {card:?}"
+            );
+        }
     }
 
     fn onboarding(
