@@ -126,6 +126,13 @@ fn root_id() -> Id {
     Id::NULL.with("attic_shell::frame")
 }
 
+/// Where the open analysis pop-over records its surface and button rects for the tests; the
+/// kit's button has no AccessKit node to find it by.
+#[cfg(test)]
+fn analysis_layout_id() -> Id {
+    root_id().with("analysis_popover").with("layout")
+}
+
 /// Draw the frame. `covers` supplies the player bar's art and cover seed.
 pub fn show(
     ui: &mut Ui,
@@ -361,6 +368,10 @@ fn draw_analysis_indicator(ui: &mut Ui, indicator: &AnalysisIndicator, popover_i
     ui.scope_builder(UiBuilder::new().max_rect(glyph_rect), |ui| {
         attic_kit::symbol(ui, glyph, 20.0, false, colors.on_surface_variant);
     });
+    // The pop-over says all the tooltip does, and the tooltip would cover its button.
+    if attic_kit::is_popover_open(ui.ctx(), *popover_id) {
+        return;
+    }
     let text = match card.tooltip_detail.as_deref() {
         Some(detail) => format!("{}\n{}", card.tooltip, detail),
         None => card.tooltip.clone(),
@@ -372,28 +383,21 @@ const ANALYSIS_POPOVER_W: f32 = 320.0;
 const ANALYSIS_CONTENT_W: f32 = 288.0;
 const ANALYSIS_PADDING: f32 = 16.0;
 
-/// Measure one of the pop-over's labels at its actual wrap width and line limit.
-fn analysis_text_height(ui: &Ui, style: TextStyle, text: &str, max_lines: usize) -> f32 {
-    attic_kit::measure_text(ui, style, text, ANALYSIS_CONTENT_W, max_lines).y
-}
-
-/// The content height, before the pop-over's padding. Every gap is the one `draw_analysis_content`
-/// puts between its rows; egui adds eight points of item spacing after each widget.
-fn analysis_content_height(ui: &Ui, card: &AnalysisCard) -> f32 {
-    let mut height =
-        analysis_text_height(ui, TextStyle::TitleMediumEmphasized, &card.title, 4) + 8.0;
-    if let Some(count) = card.count.as_deref() {
-        height += 4.0 + analysis_text_height(ui, TextStyle::BodyMedium, count, 4) + 8.0;
-    }
-    if let Some(note) = card.note.as_deref() {
-        height += analysis_text_height(ui, TextStyle::BodyMedium, note, 4) + 8.0;
-    }
-    height += 14.0 + 10.0 + 8.0;
-    height += 14.0 + analysis_text_height(ui, TextStyle::BodySmall, card.body, 6) + 8.0;
-    if card.button.is_some() {
-        height += 16.0 + 40.0 + 8.0;
-    }
-    height
+/// The content height, before the pop-over's padding. The rows are laid out once, invisibly, by
+/// the same code that draws them, so the surface always ends under the last row.
+fn analysis_content_height(ui: &mut Ui, card: &AnalysisCard, state: &AnalysisIndicator) -> f32 {
+    let mut measure = ui.new_child(
+        UiBuilder::new()
+            .id_salt("attic_shell::analysis_sizing")
+            .max_rect(Rect::from_min_size(
+                Pos2::ZERO,
+                vec2(ANALYSIS_CONTENT_W, f32::INFINITY),
+            ))
+            .invisible()
+            .sizing_pass(),
+    );
+    draw_analysis_content(&mut measure, card, state, &mut Vec::new());
+    measure.min_rect().height()
 }
 
 /// Draw the pop-over's rows into a ui whose width is `ANALYSIS_CONTENT_W`.
@@ -481,7 +485,7 @@ fn draw_analysis_popover(ui: &mut Ui, model: &ShellModel, id: &Id, intents: &mut
         return;
     };
     let window = ctx.viewport_rect();
-    let content_height = analysis_content_height(ui, card);
+    let content_height = analysis_content_height(ui, card, &model.analysis);
     let height = (content_height + ANALYSIS_PADDING * 2.0).min(window.height() - 16.0);
     let size = vec2(ANALYSIS_POPOVER_W, height);
     let rail_foot_y = window.max.y - 16.0 - 40.0;
@@ -519,10 +523,15 @@ fn draw_analysis_popover(ui: &mut Ui, model: &ShellModel, id: &Id, intents: &mut
                 rect.min + vec2(ANALYSIS_PADDING, ANALYSIS_PADDING),
                 vec2(ANALYSIS_CONTENT_W, height - ANALYSIS_PADDING * 2.0),
             );
-            ui.scope_builder(UiBuilder::new().max_rect(content), |ui| {
-                ui.set_clip_rect(rect);
-                draw_analysis_content(ui, card, &state, intents);
-            });
+            let _button = ui
+                .scope_builder(UiBuilder::new().max_rect(content), |ui| {
+                    ui.set_clip_rect(rect);
+                    draw_analysis_content(ui, card, &state, intents)
+                })
+                .inner;
+            #[cfg(test)]
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(analysis_layout_id(), (rect, _button)));
         });
 }
 
@@ -996,33 +1005,76 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_analysis_popover_button_fits_inside_the_surface() {
-        let ctx = Context::default();
-        attic_kit::theme::install(&ctx);
-        attic_kit::set_app_scheme(&ctx, &attic_kit::Scheme::app(false));
-        let model = model();
-        let AnalysisIndicator::Running(card) = &model.analysis else {
-            panic!("the test model has a running analysis");
-        };
-        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let height = analysis_content_height(ui, card) + ANALYSIS_PADDING * 2.0;
-            let rect = Rect::from_min_size(Pos2::ZERO, vec2(ANALYSIS_POPOVER_W, height));
-            let content = Rect::from_min_size(
-                rect.min + vec2(ANALYSIS_PADDING, ANALYSIS_PADDING),
-                vec2(ANALYSIS_CONTENT_W, height - ANALYSIS_PADDING * 2.0),
-            );
-            let button = ui
-                .scope_builder(UiBuilder::new().max_rect(content), |ui| {
-                    draw_analysis_content(ui, card, &model.analysis, &mut Vec::new())
-                })
-                .inner;
-            assert!(
-                rect.contains_rect(button),
-                "button {button:?} lies outside the pop-over {rect:?}"
-            );
+    fn analysis_model(state: AnalysisState) -> ShellModel {
+        let mut model = model();
+        model.analysis = crate::model::shell::build_analysis(&AnalysisSnapshot {
+            state,
+            done: 562,
+            total: 10_842,
+            current: None,
+            pause_reason: None,
         });
-        output.drop_without_applying_deltas();
+        model
+    }
+
+    /// The analysis indicator's centre: the rail's 40 point foot, 16 above the window's bottom.
+    const INDICATOR: Pos2 = pos2(48.0, 764.0);
+
+    #[test]
+    fn the_analysis_popover_holds_its_button_in_every_state() {
+        for state in [
+            AnalysisState::Running,
+            AnalysisState::Paused,
+            AnalysisState::Waiting,
+        ] {
+            let model = analysis_model(state);
+            let (AnalysisIndicator::Running(card)
+            | AnalysisIndicator::Paused(card)
+            | AnalysisIndicator::Waiting(card)) = &model.analysis
+            else {
+                panic!("{state:?} shows the indicator");
+            };
+            assert!(card.button.is_some(), "{state:?} has a button");
+            let mut harness = new_harness(model.clone(), SlotFlags::default(), (1280.0, 800.0));
+            settle(&mut harness);
+            click_at(&harness, INDICATOR);
+            settle(&mut harness);
+            let (surface, button) = harness
+                .ctx
+                .data(|data| data.get_temp::<(Rect, Rect)>(analysis_layout_id()))
+                .expect("the pop-over is open");
+            assert!(
+                surface.contains_rect(button),
+                "{state:?}: the button {button:?} lies outside the pop-over {surface:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_analysis_tooltip_hides_while_the_popover_is_open() {
+        let tip = egui::LayerId::new(
+            Order::Tooltip,
+            root_id().with("analysis").with("tooltip").with("area"),
+        );
+        let mut harness = new_harness(model(), SlotFlags::default(), (1280.0, 800.0));
+        settle(&mut harness);
+        harness.hover_at(INDICATOR);
+        settle(&mut harness);
+        assert!(
+            harness.ctx.memory(|memory| memory.areas().is_visible(&tip)),
+            "resting on the indicator shows its tooltip"
+        );
+
+        click_at(&harness, INDICATOR);
+        settle(&mut harness);
+        assert!(attic_kit::is_popover_open(
+            &harness.ctx,
+            root_id().with("analysis_popover")
+        ));
+        assert!(
+            !harness.ctx.memory(|memory| memory.areas().is_visible(&tip)),
+            "the tooltip covers the open pop-over"
+        );
     }
 
     #[test]
