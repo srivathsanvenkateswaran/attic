@@ -725,6 +725,14 @@ pub fn stroke_shape(painter: &Painter, outline: &[Pos2], stroke: PathStroke) {
     }
 }
 
+/// Stroke an open path such as an arc. Closing it would join the last point back to the first,
+/// and at a sharp angle that join draws a long miter spike out of the shape.
+pub fn stroke_open_path(painter: &Painter, points: &[Pos2], stroke: PathStroke) {
+    if points.len() >= 2 {
+        painter.add(PathShape::line(points.to_vec(), stroke));
+    }
+}
+
 /// Fill and stroke a closed outline, in that order.
 pub fn paint_shape(painter: &Painter, outline: &[Pos2], fill: Color32, stroke: PathStroke) {
     paint_filled(painter, outline, fill);

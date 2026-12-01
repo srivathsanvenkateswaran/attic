@@ -6,7 +6,7 @@ use std::f32::consts::{PI, TAU};
 use egui::{Pos2, Rect, Sense, Ui, Vec2};
 
 use crate::foundation::scheme_scope::scheme;
-use crate::shapes::stroke_shape;
+use crate::shapes::stroke_open_path;
 
 const GAP: f32 = 4.0;
 const STROKE: f32 = 4.0;
@@ -108,7 +108,7 @@ pub fn circular_progress(ui: &mut Ui, fraction: Option<f32>, small: bool) -> egu
         .unwrap_or_else(|| circular_sweep_fraction((ui.input(|input| input.time) * 1000.0) as f32));
     let rest = circular_sweep(center, size, 1.0);
     if rest.len() >= 2 {
-        stroke_shape(
+        stroke_open_path(
             ui.painter(),
             &rest,
             egui::epaint::PathStroke::new(STROKE, colors.secondary_container),
@@ -116,7 +116,7 @@ pub fn circular_progress(ui: &mut Ui, fraction: Option<f32>, small: bool) -> egu
     }
     let done = circular_sweep(center, size, fraction);
     if done.len() >= 2 {
-        stroke_shape(
+        stroke_open_path(
             ui.painter(),
             &done,
             egui::epaint::PathStroke::new(STROKE, colors.primary),
@@ -162,6 +162,28 @@ mod tests {
             let value = circular_sweep_fraction(step as f32 * 10.0);
             assert!((0.1..=0.75).contains(&value));
         }
+    }
+
+    #[test]
+    fn the_ring_arcs_are_open_paths() {
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        crate::set_app_scheme(&ctx, &crate::Scheme::app(false));
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(300.0);
+            circular_progress(ui, Some(0.07), false);
+        });
+        let closed: Vec<bool> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Path(path) => Some(path.closed),
+                _ => None,
+            })
+            .collect();
+        output.drop_without_applying_deltas();
+        assert_eq!(closed.len(), 2, "the track and the done arc");
+        assert!(closed.iter().all(|c| !c), "an arc must not join its ends");
     }
 
     #[test]
