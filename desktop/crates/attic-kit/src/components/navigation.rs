@@ -435,6 +435,8 @@ fn nav_icon_button(
         return layout_box(ui, Vec2::splat(ICON_VISUAL), false).response;
     }
     let (_, visual, response) = nav_box(ui, id, Vec2::splat(ICON_VISUAL), enabled);
+    // The glyph is painted, so name the button for screen readers.
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, description));
     let corners = CornerRadii::same(shapes::pill_radius(visual));
     let color = if enabled {
         tint

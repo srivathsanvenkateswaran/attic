@@ -669,19 +669,22 @@ fn scope_cell(ui: &mut Ui, scope: EqScope, title: &str, detail: &str) {
             colors.secondary_container
         },
     );
-    at(ui, lead, |ui| {
-        attic_kit::symbol(
-            ui,
-            glyph,
-            24.0,
-            filled,
-            if own {
-                colors.on_primary
-            } else {
-                colors.on_secondary_container
-            },
-        );
-    });
+    let mut circle = ui.new_child(
+        UiBuilder::new()
+            .max_rect(lead)
+            .layout(Layout::centered_and_justified(egui::Direction::TopDown)),
+    );
+    attic_kit::symbol(
+        &mut circle,
+        glyph,
+        24.0,
+        filled,
+        if own {
+            colors.on_primary
+        } else {
+            colors.on_secondary_container
+        },
+    );
     let text_x = lead.max.x + 16.0;
     let title_color = if own {
         colors.on_primary_container
@@ -1243,7 +1246,7 @@ pub fn show_page(
 ) -> Vec<EqualiserIntent> {
     let mut intents = Vec::new();
     let offset = view.page_scroll;
-    large_title_page(ui, strings::EQUALISER, offset, false, |ui| {
+    let bar = large_title_page(ui, strings::EQUALISER, offset, true, |ui| {
         let id = ui.scope_id().with("eq_page_scroll");
         let output = scroll_area(ui, id, attic_kit::ScrollOpts::default(), |ui| {
             centered(ui, |ui| {
@@ -1286,6 +1289,10 @@ pub fn show_page(
         });
         view.page_scroll = output.offset;
     });
+    // A page under Settings goes back to it, like the licences.
+    if bar.back {
+        intents.push(EqualiserIntent::Close);
+    }
     if let Some(dialog_state) = &model.editor.dialog {
         preset_name_dialog(ui, dialog_state, &model.editor, view, &mut intents);
     }
@@ -1588,6 +1595,50 @@ mod tests {
                 let _ = show_dialog(ui, &model, &NoCovers, &mut view);
             });
         harness.run();
+    }
+
+    #[derive(Default)]
+    struct PageState {
+        view: EqualiserViewState,
+        intents: Vec<EqualiserIntent>,
+    }
+
+    #[test]
+    fn the_page_back_arrow_closes_it() {
+        use egui_kittest::kittest::Queryable;
+        let model = page();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(1280.0, 800.0))
+            .with_max_steps(240)
+            .with_context_setup(setup(attic_kit::Scheme::app(false)))
+            .build_ui_state(
+                |ui, st: &mut PageState| {
+                    let drawn = show_page(ui, &model, &NoCovers, &mut st.view);
+                    st.intents.extend(drawn);
+                },
+                PageState::default(),
+            );
+        harness.run();
+        let at = harness.get_by_label("Back").rect().center();
+        harness.hover_at(at);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        harness.step();
+        assert!(
+            harness
+                .state()
+                .intents
+                .iter()
+                .any(|intent| matches!(intent, EqualiserIntent::Close)),
+            "{:?}",
+            harness.state().intents
+        );
     }
 
     #[test]
