@@ -18,7 +18,7 @@ use crate::screens::Covers;
 
 use super::{content_column, menu_label, record};
 
-fn scroll_id() -> Id {
+pub(super) fn scroll_id() -> Id {
     Id::NULL.with("attic::screens::settings::scroll")
 }
 
@@ -167,6 +167,7 @@ fn draw_content(
     draw_about(ui, model, intents);
 
     draw_menus(ui, model, state, intents);
+    ui.add_space(attic_kit::space::DOCK_CLEARANCE);
 }
 
 fn draw_theme(ui: &mut Ui, model: &SettingsState, intents: &mut Vec<SettingsIntent>) {
@@ -739,7 +740,6 @@ fn draw_about(ui: &mut Ui, model: &SettingsState, intents: &mut Vec<SettingsInte
                 intents.push(SettingsIntent::OpenAbout);
             }
         } else {
-            let rect = ui.available_rect_before_wrap();
             let row = attic_kit::set_icon_row(
                 ui,
                 SetIcon::Symbol(Symbol::Info),
@@ -752,7 +752,7 @@ fn draw_about(ui: &mut Ui, model: &SettingsState, intents: &mut Vec<SettingsInte
                     attic_kit::text(ui, TextStyle::SettingTitle, model.licences.title);
                 },
             );
-            record("licences", rect);
+            record("licences", row.rect);
             if row.clicked() || row.activated {
                 intents.push(SettingsIntent::OpenLicences);
             }

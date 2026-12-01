@@ -335,6 +335,32 @@ fn the_about_row_wraps_its_description() {
 }
 
 #[test]
+fn the_last_settings_row_has_room_under_it_when_scrolled_to_the_end() {
+    let ctx = ctx(false);
+    let window = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+        ..RawInput::default()
+    };
+    let model = settings_model();
+    let mut view = page::SettingsViewState::default();
+    // The scroll area clamps a too-large offset to the end of its content on the next frame.
+    attic_kit::scroll_to(&ctx, page::scroll_id(), 1.0e6);
+    for _ in 0..3 {
+        probes::clear();
+        ctx.run_ui(window.clone(), |ui| {
+            let _ = page::show(ui, &model, &NoCovers, &mut view);
+        })
+        .drop_without_applying_deltas();
+    }
+    let last = probes::rect("licences").expect("the licences row");
+    let gap = 800.0 - last.max.y;
+    assert!(
+        (gap - attic_kit::space::DOCK_CLEARANCE).abs() <= 0.5,
+        "{gap} points between the last row and the window's bottom edge"
+    );
+}
+
+#[test]
 fn every_page_has_a_screenshot() {
     let model = settings_model();
     let notices = licences::build();
