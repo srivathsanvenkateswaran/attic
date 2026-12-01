@@ -33,6 +33,39 @@ its PowerShell commands. The gate does not need a display or an audio device: th
 through the mixer directly, and
 the platform tests build dialog and tray values without opening a panel or registering an icon.
 
+## Release jobs
+
+`.github/workflows/release.yml` runs on `v*` tags. Its `release` job builds the Android APK and
+publishes the Release as before. The `desktop-macos`, `desktop-windows` and `desktop-linux` jobs use
+the same toolchain, caches and system dependencies as [desktop.yml](../../.github/workflows/desktop.yml),
+bundle their installers and upload an artifact each. They skip formatting, Clippy and tests, which
+the Desktop workflow gates. `desktop-publish` waits for them and adds these files to the Release
+under fixed names, so the website can link to
+`https://github.com/srivathsanvenkateswaran/attic/releases/latest/download/<name>`:
+
+| File | Built from |
+| --- | --- |
+| `Attic-macos-arm64.dmg` | `scripts/bundle-macos.sh` and `scripts/dmg-macos.sh` |
+| `Attic-windows-x64-setup.exe` | `scripts/bundle-windows.ps1` and Inno Setup |
+| `Attic-windows-x64.zip` | `scripts/bundle-windows.ps1` |
+| `Attic-linux-x86_64.AppImage` | `scripts/bundle-linux.sh` |
+| `Attic-desktop-SHA256SUMS.txt` | `sha256sum` of the four files in `desktop-publish` |
+
+Each desktop job reads the workspace version from `desktop/Cargo.toml` and warns when `v<version>`
+does not match the tag. The Inno Setup script takes that version through `/DAppVersion=...`.
+`desktop-publish` only attaches assets; it leaves the Release name and notes from the Android job
+alone.
+
+To attach desktop builds to a Release that already exists, dispatch the workflow with its tag. This
+also covers a tag from before `desktop/` was added. The checkout uses the ref the workflow runs on,
+not the tag:
+
+```
+gh workflow run release.yml -f tag=v1.3.0
+```
+
+The Android job is skipped on a dispatch, so no APK is rebuilt.
+
 ## Native dependencies
 
 `symphonia-adapter-libopus` builds libopus with CMake. The macOS and Windows images normally have
