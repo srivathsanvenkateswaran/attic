@@ -440,7 +440,7 @@ mod tests {
 
     use attic_core::{RawTrack, Track, library_builder};
     use attic_kit::Scheme;
-    use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2};
+    use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Ui, Vec2};
     use egui_kittest::{Harness, kittest::Queryable};
 
     use super::*;
@@ -606,6 +606,125 @@ mod tests {
         attic_kit::install(&ctx);
         attic_kit::set_app_scheme(&ctx, &Scheme::app(false));
         ctx
+    }
+
+    /// Headless frame with the text galleys egui painted, one entry per text shape.
+    fn painted_texts(
+        ctx: &egui::Context,
+        size: Vec2,
+        mut draw: impl FnMut(&mut Ui),
+    ) -> Vec<(Rect, String, bool, Vec<String>)> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |ui| {
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, size)),
+                |ui| draw(ui),
+            );
+        });
+        let mut painted = Vec::new();
+        for clipped in &output.shapes {
+            if let egui::Shape::Text(text) = &clipped.shape {
+                let rows = text
+                    .galley
+                    .rows
+                    .iter()
+                    .map(|row| row.glyphs.iter().map(|glyph| glyph.chr).collect::<String>())
+                    .collect();
+                painted.push((
+                    text.galley.rect.translate(text.pos.to_vec2()),
+                    text.galley.text().to_owned(),
+                    text.galley.elided,
+                    rows,
+                ));
+            }
+        }
+        output.drop_without_applying_deltas();
+        painted
+    }
+
+    fn titles_model(titles: &[&str]) -> SearchModel {
+        let mut model = browse_model();
+        model.tiles = titles
+            .iter()
+            .enumerate()
+            .map(|(index, title)| {
+                tile(
+                    title,
+                    &(index as i64 + 100).to_string(),
+                    Route::Folder((*title).to_string()),
+                )
+            })
+            .collect();
+        model
+    }
+
+    #[test]
+    fn browse_titles_wrap_only_between_words() {
+        let ctx = context();
+        let titles = [
+            "Saregama Carvaan",
+            "Stage & Screen",
+            "Folk, World, & Country",
+            "Supercalifragilisticexpialidocious",
+        ];
+        let model = titles_model(&titles);
+        // The content area beside the rail in a 1280 × 800 and a 900 × 640 window.
+        for (width, height) in [(1184.0, 800.0), (804.0, 640.0)] {
+            let painted = painted_texts(&ctx, Vec2::new(width, height), |ui| {
+                show(ui, &model, &NoCovers, &mut SearchViewState::default());
+            });
+            let rows_of = |title: &str| {
+                let (_, _, elided, rows) = painted
+                    .iter()
+                    .find(|(_, text, _, _)| text.replace('\n', " ") == title)
+                    .unwrap_or_else(|| panic!("{width}: {title} is not painted"));
+                let rows: Vec<String> = rows.iter().map(|row| row.trim().to_owned()).collect();
+                (*elided, rows)
+            };
+            // At 1184 the tiles are 182.67 wide (DESIGN.md, Search) and both names need two lines.
+            let two_lines = if width == 1184.0 {
+                vec![
+                    ("Saregama Carvaan", ["Saregama", "Carvaan"]),
+                    ("Stage & Screen", ["Stage &", "Screen"]),
+                ]
+            } else {
+                Vec::new()
+            };
+            for (title, expected) in two_lines {
+                let (elided, rows) = rows_of(title);
+                assert_eq!(rows, expected, "{width}: {title}");
+                assert!(!elided, "{width}: {title} is cut");
+            }
+            // Every row but a cut last one is a run of whole words from the title.
+            for title in titles {
+                let (elided, rows) = rows_of(title);
+                let words: Vec<&str> = title.split(' ').collect();
+                let mut word = 0;
+                for (index, row) in rows.iter().enumerate() {
+                    if elided && index + 1 == rows.len() {
+                        assert!(row.ends_with('…'), "{width}: {title} is cut without '…'");
+                        break;
+                    }
+                    for part in row.split(' ') {
+                        assert_eq!(
+                            Some(&part),
+                            words.get(word),
+                            "{width}: {title} breaks inside a word, rows {rows:?}"
+                        );
+                        word += 1;
+                    }
+                }
+            }
+            let (elided, rows) = rows_of("Supercalifragilisticexpialidocious");
+            assert!(
+                elided,
+                "{width}: the long word fits, so this checks nothing"
+            );
+            assert_eq!(rows.len(), 1, "{width}: one word is split over {rows:?}");
+        }
     }
 
     fn input(events: Vec<Event>) -> egui::RawInput {

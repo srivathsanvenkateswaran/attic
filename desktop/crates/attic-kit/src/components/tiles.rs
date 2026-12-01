@@ -7,7 +7,7 @@
 
 use egui::containers::scroll_area::{DragScroll, ScrollBarVisibility, ScrollSource};
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
-use egui::text::LayoutJob;
+use egui::text::{LayoutJob, TextFormat};
 use egui::{
     Align, Color32, CornerRadius, Event, Id, Key, Layout, Pos2, Rect, Response, Sense, TextureId,
     Ui, UiBuilder, Vec2, pos2, vec2,
@@ -1781,6 +1781,9 @@ fn browse_title_face(width: u16) -> Option<TypeStyle> {
 /// Paint a large browse title at `rect`'s left edge. Narrow the face until the name fits; if even
 /// the narrowest face cuts it, wrap onto two lines at that face before using an ellipsis.
 /// Returns the number of lines and whether the text was cut.
+///
+/// The second line starts only at a space: a name is never split inside a word. A first word too
+/// wide for the line is cut with an ellipsis on one line instead.
 fn paint_browse_title(ui: &Ui, title: &str, color: Color32, rect: Rect) -> (usize, bool) {
     for width in [100, 75, 50] {
         let Some(face) = browse_title_face(width) else {
@@ -1788,12 +1791,9 @@ fn paint_browse_title(ui: &Ui, title: &str, color: Color32, rect: Rect) -> (usiz
         };
         let mut format = face.text_format(color);
         format.line_height = None;
-        let mut job = LayoutJob::single_section(title.to_owned(), format);
-        job.wrap.max_width = rect.width();
-        job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
-        job.wrap.overflow_character = Some('…');
-        let galley = ui.painter().layout_job(job);
+        let galley = ui
+            .painter()
+            .layout_job(one_line_job(title, format, rect.width()));
         if !galley.elided {
             let top = rect.center().y - galley.rect.height() * 0.5;
             ui.painter()
@@ -1802,7 +1802,35 @@ fn paint_browse_title(ui: &Ui, title: &str, color: Color32, rect: Rect) -> (usiz
         }
     }
     let face = browse_title_face(50).expect("the narrow browse face is cut");
-    let mut job = LayoutJob::single_section(title.to_owned(), face.text_format(color));
+    let format = face.text_format(color);
+    let fits = |text: &str| {
+        let mut job = LayoutJob::single_section(text.to_owned(), format.clone());
+        job.wrap.max_width = f32::INFINITY;
+        ui.painter().layout_job(job).rect.width() <= rect.width()
+    };
+    // The longest run of whole words that fits the first line.
+    let first = title
+        .char_indices()
+        .filter(|(_, c)| c.is_whitespace())
+        .map(|(at, _)| title[..at].trim_end())
+        .filter(|head| !head.is_empty())
+        .take_while(|head| fits(head))
+        .last();
+    let Some(first) = first else {
+        let mut one_line = format.clone();
+        one_line.line_height = None;
+        let galley = ui
+            .painter()
+            .layout_job(one_line_job(title, one_line, rect.width()));
+        let cut = galley.elided;
+        let top = rect.center().y - galley.rect.height() * 0.5;
+        ui.painter()
+            .galley(pos2(rect.min.x, top - galley.rect.min.y), galley, color);
+        return (1, cut);
+    };
+    let rest = title[first.len()..].trim_start();
+    // The forced line break keeps the first line as measured; the second is cut if it is too long.
+    let mut job = LayoutJob::single_section(format!("{first}\n{rest}"), format);
     job.wrap.max_width = rect.width();
     job.wrap.max_rows = 2;
     job.wrap.break_anywhere = true;
@@ -1815,6 +1843,16 @@ fn paint_browse_title(ui: &Ui, title: &str, color: Color32, rect: Rect) -> (usiz
         color,
     );
     (2, cut)
+}
+
+/// One line of `text` in `width`, cut with an ellipsis where it runs out.
+fn one_line_job(text: &str, format: TextFormat, width: f32) -> LayoutJob {
+    let mut job = LayoutJob::single_section(text.to_owned(), format);
+    job.wrap.max_width = width;
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job.wrap.overflow_character = Some('…');
+    job
 }
 
 /// A Search browse tile, porting `BrowseTile`. The tile is drawn on the cover's scheme when `seed`
